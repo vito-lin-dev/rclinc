@@ -6,7 +6,10 @@ use anyhow::Context;
 use rclinc_clipboard::{
     ClipboardBackend, ClipboardChange, Health, OnChange, platform::ControlListener,
 };
-use rclinc_core::{Action, Command, CommandError, Engine, Event, GroupStatus, Input, Severity};
+use rclinc_core::{
+    Action, Command, CommandError, DeviceId, DeviceName, Engine, Event, GroupStatus, Input,
+    Severity,
+};
 use rclinc_net::{EndpointAddr, NetConfig, NetEvent, Network, Peers};
 use tokio::{
     sync::{mpsc, oneshot},
@@ -171,9 +174,33 @@ impl Running {
                     .record(&Event::ProtocolViolation { peer, problem });
                 return Ok(());
             }
+            NetEvent::Paired { device, name } => return self.on_paired(device, name),
+            NetEvent::PairingFailed(device, error) => {
+                self.events.record(&Event::PairingFailed { device, error });
+                return Ok(());
+            }
         };
         let actions = self.engine.handle(input);
         self.perform(actions)
+    }
+
+    /// A device entered our pairing code: make it a member, then tell it.
+    fn on_paired(&mut self, device: DeviceId, name: DeviceName) -> anyhow::Result<()> {
+        let result = self.engine.execute(Command::AddMember { device, name });
+        let admitted = match result {
+            Ok(actions) => {
+                self.perform(actions)?;
+                true
+            }
+            // For instance because an earlier attempt broke off at the very end.
+            Err(CommandError::AlreadyMember) => true,
+            Err(error) => {
+                tracing::warn!(device = %device.short(), "cannot add the paired device: {error}");
+                false
+            }
+        };
+        self.network.admit(device, admitted);
+        Ok(())
     }
 
     fn on_clipboard_change(&mut self, change: ClipboardChange) -> anyhow::Result<()> {

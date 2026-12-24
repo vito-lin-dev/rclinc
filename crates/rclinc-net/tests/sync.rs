@@ -85,6 +85,7 @@ impl Node {
                 self.log.push(Event::ProtocolViolation { peer, problem });
                 return;
             }
+            other => panic!("{other:?}"),
         };
         let actions = self.engine.handle(input);
         self.run(actions);

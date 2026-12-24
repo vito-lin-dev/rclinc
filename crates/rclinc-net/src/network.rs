@@ -11,7 +11,10 @@ use iroh::{
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler, Router},
 };
-use rclinc_core::{ByeReason, DeviceId, DeviceKey, Message, SYNC_ALPN, retry_delay};
+use rclinc_core::{
+    ByeReason, DeviceId, DeviceKey, DeviceName, Message, PAIR_ALPN, PairingCode, PairingError,
+    SYNC_ALPN, retry_delay,
+};
 use tokio::{
     sync::mpsc,
     task::AbortHandle,
@@ -24,6 +27,7 @@ use crate::{
     config::start_mdns,
     connection,
     gate::{Gate, GateHook},
+    pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
     registry::{Outgoing, Registry},
 };
 
@@ -58,6 +62,16 @@ pub enum NetEvent {
     NonMemberRejected(DeviceId),
     /// A device sent something that is not a valid message.
     ProtocolViolation(DeviceId, String),
+    /// A device proved that it knows the pairing code. It waits for
+    /// [`Network::admit`].
+    Paired {
+        /// The device.
+        device: DeviceId,
+        /// How it wants to be called.
+        name: DeviceName,
+    },
+    /// A device used up the pairing code without success.
+    PairingFailed(DeviceId, PairingError),
 }
 
 /// Whom to talk to.
@@ -76,6 +90,9 @@ pub struct Network {
     registry: Arc<Registry>,
     gate: Gate,
     dialers: Mutex<BTreeMap<DeviceId, AbortHandle>>,
+    sponsor: Sponsor,
+    /// Devices on the local network, if discovery works there.
+    nearby: Option<Nearby>,
 }
 
 impl Network {
@@ -87,7 +104,9 @@ impl Network {
     ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
         let (sender, events) = mpsc::channel(EVENT_QUEUE_LENGTH);
         let gate = Gate::default();
+        let sponsor = Sponsor::default();
         let hook = GateHook {
+            sponsor: sponsor.clone(),
             gate: gate.clone(),
             events: sender.clone(),
         };
@@ -97,23 +116,39 @@ impl Network {
             .bind()
             .await
             .map_err(|error| NetError::Start(error.to_string()))?;
-        if config.mdns
-            && let Err(problem) = start_mdns(&endpoint)
-        {
-            // Without a usable network interface; everything else still works.
-            tracing::warn!("cannot look for devices on the local network: {problem}");
-        }
+        let nearby = if config.mdns {
+            // Fails without a usable network interface; everything else still
+            // works.
+            start_mdns(&endpoint)
+                .await
+                .inspect_err(|problem| {
+                    tracing::warn!("cannot look for devices on the local network: {problem}");
+                })
+                .ok()
+        } else {
+            None
+        };
+        let pairing_handler = PairingHandler {
+            local: key.id(),
+            sponsor: sponsor.clone(),
+            events: sender.clone(),
+        };
         let registry = Arc::new(Registry::new(key.id(), sender));
         let handler = SyncHandler {
             registry: registry.clone(),
             gate: gate.clone(),
         };
-        let router = Router::builder(endpoint).accept(SYNC_ALPN, handler).spawn();
+        let router = Router::builder(endpoint)
+            .accept(SYNC_ALPN, handler)
+            .accept(PAIR_ALPN, pairing_handler)
+            .spawn();
         let network = Self {
             router,
             registry,
             gate,
             dialers: Mutex::default(),
+            sponsor,
+            nearby,
         };
         Ok((network, events))
     }
@@ -158,9 +193,56 @@ impl Network {
         self.registry.queue(peer, Outgoing::Close(reason));
     }
 
+    /// Lets one new device pair with the returned code during the next minutes.
+    /// An earlier code becomes void.
+    pub fn open_pairing(&self) -> PairingCode {
+        self.sponsor.open()
+    }
+
+    /// Stops accepting the pairing code.
+    pub fn close_pairing(&self) {
+        self.sponsor.close();
+    }
+
+    /// Whether the pairing code can still lead to success.
+    pub fn is_pairing(&self) -> bool {
+        self.sponsor.is_active()
+    }
+
+    /// Answers [`NetEvent::Paired`]: whether the device is a member now.
+    pub fn admit(&self, device: DeviceId, admitted: bool) {
+        self.sponsor.admit(device, admitted);
+    }
+
+    /// Enters a pairing code at `sponsor`, or at all devices on the local
+    /// network until one accepts it. Returns the sponsor, which has made this
+    /// device a member. Runs independently of `self`.
+    pub fn join_with_code(
+        &self,
+        name: DeviceName,
+        code: PairingCode,
+        sponsor: Option<DeviceId>,
+    ) -> impl Future<Output = Result<DeviceId, JoinError>> + Send + 'static {
+        let joiner = Joiner {
+            endpoint: self.router.endpoint().clone(),
+            local: self.registry.local(),
+            name,
+            code,
+        };
+        let nearby = self.nearby.clone();
+        async move {
+            match (sponsor, nearby) {
+                (Some(sponsor), _) => joiner.join(sponsor).await.map(|()| sponsor),
+                (None, Some(nearby)) => joiner.search(nearby).await,
+                (None, None) => Err(JoinError::NoDiscovery),
+            }
+        }
+    }
+
     /// Says goodbye to everyone and stops the endpoint. Keep receiving events
     /// or drop the receiver while this runs.
     pub async fn shutdown(self) {
+        self.close_pairing();
         self.set_peers(&Peers::default());
         self.registry.close_all(ByeReason::Shutdown);
         let _ = timeout(SHUTDOWN_TIMEOUT, self.registry.all_disconnected()).await;

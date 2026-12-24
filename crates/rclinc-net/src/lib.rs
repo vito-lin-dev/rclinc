@@ -10,8 +10,10 @@ mod config;
 mod connection;
 mod gate;
 mod network;
+mod pairing;
 mod registry;
 
 pub use config::{NetConfig, NetError, RelayChoice};
 pub use iroh::{EndpointAddr, RelayUrl, address_lookup::memory::MemoryLookup};
 pub use network::{NetEvent, Network, Peers, generate_key};
+pub use pairing::JoinError;

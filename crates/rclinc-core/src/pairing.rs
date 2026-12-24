@@ -128,6 +128,9 @@ pub enum PairingError {
     /// The connection broke or the other side fell silent.
     #[error("the connection ended too early")]
     Interrupted,
+    /// The code was right, but the sponsor cannot add the device.
+    #[error("the group does not accept the device; it may have been revoked")]
+    Refused,
     /// The window closed in the meantime.
     #[error("the pairing window has closed")]
     WindowClosed,

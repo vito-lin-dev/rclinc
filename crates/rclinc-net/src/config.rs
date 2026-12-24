@@ -1,15 +1,19 @@
 //! What the endpoint is allowed to use to find and reach other devices.
 
-use std::net::SocketAddr;
+use std::{collections::BTreeSet, net::SocketAddr};
 
 use iroh::{
-    Endpoint, RelayMode, RelayUrl, SecretKey,
+    Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey,
     address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver, memory::MemoryLookup},
     endpoint::{Builder, PortmapperConfig, presets},
 };
-use iroh_mdns_address_lookup::MdnsAddressLookup;
-use rclinc_core::DeviceKey;
+use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
+use rclinc_core::{DeviceId, DeviceKey};
 use thiserror::Error;
+use tokio::sync::watch;
+use tokio_stream::StreamExt;
+
+use crate::pairing::Nearby;
 
 /// Name under which devices announce themselves on the local network.
 const MDNS_SERVICE: &str = "rclinc";
@@ -106,7 +110,7 @@ impl NetConfig {
 
 /// Starts announcing and looking for devices on the local network. The own
 /// service name keeps other iroh programs out of the results.
-pub(crate) fn start_mdns(endpoint: &Endpoint) -> Result<MdnsAddressLookup, String> {
+pub(crate) async fn start_mdns(endpoint: &Endpoint) -> Result<Nearby, String> {
     let mdns = MdnsAddressLookup::builder()
         .service_name(MDNS_SERVICE)
         .build(endpoint.id())
@@ -115,7 +119,30 @@ pub(crate) fn start_mdns(endpoint: &Endpoint) -> Result<MdnsAddressLookup, Strin
         .address_lookup()
         .map_err(|error| error.to_string())?;
     services.add(mdns.clone());
-    Ok(mdns)
+
+    let (sender, nearby) = watch::channel(BTreeSet::new());
+    let mut events = mdns.subscribe().await;
+    tokio::spawn(async move {
+        // Ends when nobody wants to know any more or the endpoint is gone.
+        while let Some(event) = events.next().await {
+            note_nearby(&sender, &event);
+            if sender.is_closed() {
+                break;
+            }
+        }
+    });
+    Ok(nearby)
+}
+
+fn note_nearby(nearby: &watch::Sender<BTreeSet<DeviceId>>, event: &DiscoveryEvent) {
+    let device = |id: &EndpointId| DeviceId::from_bytes(*id.as_bytes());
+    nearby.send_if_modified(|nearby| match event {
+        DiscoveryEvent::Discovered { endpoint_info, .. } => {
+            nearby.insert(device(&endpoint_info.endpoint_id))
+        }
+        DiscoveryEvent::Expired { endpoint_id } => nearby.remove(&device(endpoint_id)),
+        _ => false,
+    });
 }
 
 /// The network could not be started.
@@ -150,6 +177,23 @@ mod tests {
             ..known
         };
         assert_eq!(lookup_services(&nothing).await, 0);
+    }
+
+    #[test]
+    fn nearby_devices_come_and_go() {
+        let id = EndpointId::from(SecretKey::from_bytes(&[1; 32]).public());
+        let device = DeviceId::from_bytes(*id.as_bytes());
+        let (sender, mut nearby) = watch::channel(BTreeSet::new());
+        let found = DiscoveryEvent::Discovered {
+            endpoint_info: iroh::address_lookup::EndpointInfo::new(id),
+            last_updated: None,
+        };
+        note_nearby(&sender, &found);
+        assert_eq!(*nearby.borrow_and_update(), BTreeSet::from([device]));
+        note_nearby(&sender, &found);
+        assert!(!nearby.has_changed().unwrap());
+        note_nearby(&sender, &DiscoveryEvent::Expired { endpoint_id: id });
+        assert!(nearby.borrow_and_update().is_empty());
     }
 
     #[test]

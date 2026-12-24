@@ -6,10 +6,13 @@ use std::{
 };
 
 use iroh::endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, Side};
-use rclinc_core::{DeviceId, SYNC_ALPN};
+use rclinc_core::{DeviceId, PAIR_ALPN, SYNC_ALPN};
 use tokio::sync::mpsc;
 
-use crate::network::{NetEvent, Peers};
+use crate::{
+    network::{NetEvent, Peers},
+    pairing::{self, Sponsor},
+};
 
 /// Close codes of a sync connection.
 pub(crate) mod close_code {
@@ -50,8 +53,11 @@ impl Gate {
 /// First of the two membership checks. It runs as soon as the handshake has
 /// proven the identity of the other side, before any handler sees the
 /// connection. The protocol handler checks again.
+///
+/// Pairing connections do not need membership but an open pairing window.
 #[derive(Debug)]
 pub(crate) struct GateHook {
+    pub(crate) sponsor: Sponsor,
     pub(crate) gate: Gate,
     pub(crate) events: mpsc::Sender<NetEvent>,
 }
@@ -59,7 +65,19 @@ pub(crate) struct GateHook {
 impl EndpointHooks for GateHook {
     async fn after_handshake(&self, connection: &Connection) -> AfterHandshakeOutcome {
         let device = DeviceId::from_bytes(*connection.remote_id().as_bytes());
-        if connection.alpn() != SYNC_ALPN || self.gate.allows(&device, connection.side()) {
+        let side = connection.side();
+        if connection.alpn() == PAIR_ALPN {
+            if side == Side::Client || self.sponsor.is_available() {
+                return AfterHandshakeOutcome::Accept;
+            }
+            // Not an event: devices looking for their sponsor ask everyone.
+            tracing::debug!(peer = %device.short(), "refused pairing, no window is open");
+            return AfterHandshakeOutcome::Reject {
+                error_code: pairing::close_code::NOT_OPEN.into(),
+                reason: b"no pairing window".to_vec(),
+            };
+        }
+        if connection.alpn() == SYNC_ALPN && self.gate.allows(&device, side) {
             return AfterHandshakeOutcome::Accept;
         }
         // Never wait here: strangers must not be able to stall the endpoint.
