@@ -32,7 +32,9 @@ windows-sys = { workspace = true, features = [
 arboard.workspace = true
 wl-clipboard-rs.workspace = true
 # The version arboard uses.
+tokio-stream.workspace = true
 x11rb = { workspace = true, features = ["xfixes"] }
+zbus.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
@@ -41,3 +43,9 @@ objc2-foundation.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio-stream.workspace = true
+
+# The D-Bus side of the GNOME backend is tested on every Unix system, over a
+# direct connection without a message bus.
+[target.'cfg(unix)'.dev-dependencies]
+zbus = { workspace = true, features = ["p2p"] }

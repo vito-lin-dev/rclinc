@@ -37,6 +37,8 @@ source of the locked version, which is what docs.rs renders.
 | spake2 | 0.4.0 | password authenticated key exchange for pairing; **not independently audited** | `Spake2::<Ed25519Group>::{start_a_with_rng, start_b_with_rng, finish}` | MIT OR Apache-2.0 | <https://docs.rs/spake2/0.4.0> |
 | hmac | 0.13.0 | key confirmation in pairing | `Hmac<Sha256>`, `verify_slice` | MIT OR Apache-2.0 | <https://docs.rs/hmac/0.13.0> |
 | rand_core | 0.6.4 | random numbers for pairing; the version spake2 uses | `CryptoRngCore`, `OsRng` | MIT OR Apache-2.0 | <https://docs.rs/rand_core/0.6.4> |
+| zbus | 6.8.0 | D-Bus for the GNOME backend | `interface`, `proxy`, `connection::Builder`, `fdo::DBusProxy` | MIT | <https://docs.rs/zbus/6.8.0> |
+| tokio-stream | 0.1 | iterating over the event streams of zbus and mDNS | `StreamExt::next` | MIT | <https://docs.rs/tokio-stream> |
 
 ### Clipboard APIs
 
@@ -156,3 +158,19 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   not into the group.
 - **The five minutes are measured with the monotonic clock**, which stands still on
   some systems while the computer sleeps.
+- **The GNOME extension is found by introspection.** Asking the shell for the
+  interfaces at the extension's path needs no extra method in the extension.
+- **The daemon interface has a second method, `ExtensionReady`.** GNOME unloads
+  extensions while the screen is locked, so a text arriving then cannot be
+  written. The extension reports when it is back, and the daemon writes the last
+  missed text. The method neither takes nor returns data.
+- **D-Bus calls are handled strictly in order**, so that an older text cannot
+  overtake a newer one. The address of GNOME Shell is therefore tracked in the
+  background instead of being asked for during a call.
+- **The daemon looks for the extension only at start.** Switching backends later
+  would mean two clipboard owners for a while. Restarting the daemon is enough.
+- **The unit tests of the extension run in Node.js** with stand-ins for GNOME's
+  libraries. They are not part of `scripts/check.sh`, because Node.js is not a
+  requirement for building rclinc.
+- **The extension's UUID is `rclinc@localhost`.** The part after the @ should be a
+  domain of the author, and the project has none.

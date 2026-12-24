@@ -121,6 +121,8 @@ fn open_one(
         BackendKind::X11 => crate::linux::x11::open(on_change.clone()),
         #[cfg(target_os = "linux")]
         BackendKind::DataControl => crate::linux::data_control::open(on_change.clone()),
+        #[cfg(target_os = "linux")]
+        BackendKind::Gnome => crate::gnome::open(on_change.clone()),
         #[cfg(target_os = "macos")]
         BackendKind::Macos => crate::macos::open(on_change.clone()),
         #[cfg(windows)]

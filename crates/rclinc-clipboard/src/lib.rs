@@ -6,6 +6,8 @@
 //! termination signals, so that they are covered by the same cross checks.
 #![cfg_attr(not(any(windows, target_os = "macos")), forbid(unsafe_code))]
 
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod gnome;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

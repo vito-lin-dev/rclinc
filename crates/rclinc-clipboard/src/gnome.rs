@@ -1,0 +1,564 @@
+//! GNOME on Wayland, with the help of a GNOME Shell extension.
+//!
+//! Mutter does not let programs watch the clipboard in the background, so the
+//! extension in `gnome-extension/` does it inside the shell and passes changes
+//! on over D-Bus. In the other direction it accepts texts to put into the
+//! clipboard. Neither side has a method that reads the clipboard, and each
+//! accepts calls only from the other one.
+
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use rclinc_core::{ClipText, Sensitivity};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, WeakUnboundedSender},
+    time::timeout,
+};
+use zbus::{fdo, message::Header};
+
+use crate::{ClipboardChange, Health, OnChange};
+
+/// The interface of the extension.
+#[zbus::proxy(
+    interface = "org.gnome.Shell.Extensions.Rclinc",
+    default_service = "org.gnome.Shell",
+    default_path = "/org/gnome/Shell/Extensions/Rclinc"
+)]
+trait Extension {
+    fn write_text(&self, text: &str) -> zbus::Result<()>;
+}
+
+/// State shared by the D-Bus service, the writer and the backend handle.
+struct Shared {
+    on_change: OnChange,
+    health: Mutex<Health>,
+    /// Bus address of GNOME Shell, the only one whose calls are accepted.
+    shell: Mutex<Option<String>>,
+    /// The last text, if the extension did not take it. The shell unloads
+    /// extensions while the screen is locked, for example.
+    missed_write: Mutex<Option<ClipText>>,
+    writes: WeakUnboundedSender<ClipText>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a call may come from GNOME Shell. On a message bus the sender is
+/// filled in by the bus and cannot be forged.
+fn is_from_shell(sender: Option<&str>, shell: Option<&str>) -> bool {
+    match (sender, shell) {
+        (Some(sender), Some(shell)) => sender == shell,
+        _ => false,
+    }
+}
+
+/// What the extension can call: `org.rclinc.Daemon1`.
+struct Service(Arc<Shared>);
+
+impl Service {
+    fn check_caller(&self, header: &Header<'_>) -> fdo::Result<()> {
+        let sender = header.sender().map(|name| name.as_str());
+        if is_from_shell(sender, lock(&self.0.shell).as_deref()) {
+            return Ok(());
+        }
+        Err(fdo::Error::AccessDenied(
+            "only GNOME Shell may call this".to_owned(),
+        ))
+    }
+}
+
+// Handled strictly in order, or an older text could overtake a newer one. This
+// requires that no method waits for another D-Bus call.
+#[zbus::interface(name = "org.rclinc.Daemon1", spawn = false)]
+impl Service {
+    /// The clipboard has new text. It is left empty if it is sensitive.
+    fn clipboard_changed(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        text: String,
+        sensitive: bool,
+    ) -> fdo::Result<()> {
+        let text = ClipText::new(text);
+        self.check_caller(&header)?;
+        // The clipboard has moved on; an older text must not come back.
+        lock(&self.0.missed_write).take();
+        (self.0.on_change)(ClipboardChange {
+            text,
+            sensitivity: if sensitive {
+                Sensitivity::Sensitive
+            } else {
+                Sensitivity::NotSensitive
+            },
+        });
+        Ok(())
+    }
+
+    /// The extension was loaded, or it noticed that we are running.
+    fn extension_ready(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.check_caller(&header)?;
+        if let (Some(text), Some(writes)) =
+            (lock(&self.0.missed_write).take(), self.0.writes.upgrade())
+        {
+            let _ = writes.send(text);
+        }
+        Ok(())
+    }
+}
+
+/// Hands texts to the extension until the backend is dropped.
+async fn write_texts(
+    extension: ExtensionProxy<'_>,
+    mut writes: UnboundedReceiver<ClipText>,
+    shared: &Shared,
+    patience: Duration,
+) {
+    while let Some(mut text) = writes.recv().await {
+        // Only the newest text matters.
+        while let Ok(newer) = writes.try_recv() {
+            text = newer;
+        }
+        let problem = match timeout(patience, extension.write_text(text.as_str())).await {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!("the GNOME Shell extension failed: {error}")),
+            Err(_) => Some("the GNOME Shell extension does not answer".to_owned()),
+        };
+        *lock(&shared.health) = match problem {
+            None => Health::Good,
+            Some(problem) => {
+                *lock(&shared.missed_write) = Some(text);
+                Health::Degraded(problem)
+            }
+        };
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) use session::open;
+
+#[cfg(target_os = "linux")]
+mod session {
+    //! Life on the session bus.
+
+    use std::{thread, time::Duration};
+
+    use tokio::{
+        sync::mpsc::{UnboundedSender, unbounded_channel},
+        time::{Instant, sleep},
+    };
+    use tokio_stream::StreamExt;
+    use zbus::fdo::{DBusProxy, RequestNameFlags};
+
+    use super::*;
+    use crate::{BackendStatus, ClipboardBackend, WriteError};
+
+    /// How long the extension may take to answer.
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    const SERVICE_NAME: &str = "org.rclinc.Daemon1";
+    const SERVICE_PATH: &str = "/org/rclinc/Daemon1";
+    const SHELL_NAME: &str = "org.gnome.Shell";
+
+    struct Gnome {
+        writes: UnboundedSender<ClipText>,
+        shared: Arc<Shared>,
+    }
+
+    impl ClipboardBackend for Gnome {
+        fn write(&self, text: &ClipText) -> Result<(), WriteError> {
+            self.writes
+                .send(text.clone())
+                .map_err(|_| WriteError("the D-Bus thread has ended".to_owned()))
+        }
+
+        fn status(&self) -> BackendStatus {
+            BackendStatus {
+                name: "gnome",
+                health: lock(&self.shared.health).clone(),
+            }
+        }
+    }
+
+    /// Fails if the extension does not show up within a few seconds.
+    pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, String> {
+        let (writes, incoming) = unbounded_channel();
+        let shared = Arc::new(Shared {
+            on_change,
+            health: Mutex::new(Health::Good),
+            shell: Mutex::default(),
+            missed_write: Mutex::default(),
+            writes: writes.downgrade(),
+        });
+        let backend = Gnome {
+            writes,
+            shared: shared.clone(),
+        };
+        let (opened, result) = std::sync::mpsc::channel();
+        let run = move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            let runtime = match runtime {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    let _ = opened.send(Err(error.to_string()));
+                    return;
+                }
+            };
+            runtime.block_on(async {
+                match connect(shared.clone()).await {
+                    Ok((connection, extension)) => {
+                        let _ = opened.send(Ok(()));
+                        tokio::select! {
+                            () = write_texts(extension, incoming, &shared, PATIENCE) => {}
+                            () = follow_shell(&connection, &shared) => {
+                                *lock(&shared.health) =
+                                    Health::Degraded("lost the session bus".to_owned());
+                            }
+                        }
+                    }
+                    Err(problem) => {
+                        let _ = opened.send(Err(problem));
+                    }
+                }
+            });
+        };
+        thread::Builder::new()
+            .name("clipboard-gnome".to_owned())
+            .spawn(run)
+            .map_err(|error| format!("gnome: {error}"))?;
+        result
+            .recv()
+            .unwrap_or_else(|_| Err("the D-Bus thread crashed".to_owned()))
+            .map_err(|problem| format!("gnome: {problem}"))?;
+        Ok(Box::new(backend))
+    }
+
+    async fn connect(
+        shared: Arc<Shared>,
+    ) -> Result<(zbus::Connection, ExtensionProxy<'static>), String> {
+        let connect = async {
+            let connection = zbus::connection::Builder::session()
+                .serve_at(SERVICE_PATH, Service(shared.clone()))
+                .build()
+                .await?;
+            let extension = ExtensionProxy::new(&connection).await?;
+            zbus::Result::Ok((connection, extension))
+        };
+        let (connection, extension) = connect
+            .await
+            .map_err(|error| format!("cannot use the session bus: {error}"))?;
+        wait_for_extension(&extension).await?;
+        *lock(&shared.shell) = shell_address(&connection).await;
+        // Only now, so that the extension does not call us before we know it.
+        connection
+            .request_name_with_flags(SERVICE_NAME, RequestNameFlags::DO_NOT_QUEUE)
+            .await
+            .map_err(|error| format!("cannot get the name {SERVICE_NAME}: {error}"))?;
+        Ok((connection, extension))
+    }
+
+    /// Asks the shell which interfaces exist at the path of the extension. This
+    /// does not need a method of its own in the extension.
+    async fn wait_for_extension(extension: &ExtensionProxy<'_>) -> Result<(), String> {
+        let extension = extension.inner();
+        let give_up = Instant::now() + PATIENCE;
+        loop {
+            if let Ok(Ok(description)) = timeout(PATIENCE, extension.introspect()).await
+                && description.contains(extension.interface().as_str())
+            {
+                return Ok(());
+            }
+            if Instant::now() >= give_up {
+                return Err("the GNOME Shell extension is not running".to_owned());
+            }
+            sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn shell_address(connection: &zbus::Connection) -> Option<String> {
+        let bus = DBusProxy::new(connection).await.ok()?;
+        let owner = bus.get_name_owner(SHELL_NAME.try_into().ok()?).await.ok()?;
+        Some(owner.to_string())
+    }
+
+    /// Keeps the address of the shell up to date. Ends with the connection.
+    async fn follow_shell(connection: &zbus::Connection, shared: &Shared) {
+        let Ok(bus) = DBusProxy::new(connection).await else {
+            return;
+        };
+        let changes = bus.receive_name_owner_changed_with_args(&[(0, SHELL_NAME)]);
+        let Ok(mut changes) = changes.await else {
+            return;
+        };
+        // It may have changed before we were listening.
+        *lock(&shared.shell) = shell_address(connection).await;
+        while let Some(change) = changes.next().await {
+            if let Ok(change) = change.args() {
+                *lock(&shared.shell) = change.new_owner().as_ref().map(|name| name.to_string());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        os::unix::net::UnixStream,
+        sync::mpsc::{Receiver, channel},
+    };
+
+    use tokio::sync::mpsc::unbounded_channel;
+    use zbus::{Connection, Message, connection::Builder};
+
+    use super::*;
+
+    const PATH: &str = "/org/rclinc/Daemon1";
+    const INTERFACE: &str = "org.rclinc.Daemon1";
+    const SHELL: &str = ":1.7";
+
+    fn shared(writes: WeakUnboundedSender<ClipText>) -> (Arc<Shared>, Receiver<ClipboardChange>) {
+        let (sender, changes) = channel();
+        let shared = Shared {
+            on_change: Arc::new(move |change| {
+                let _ = sender.send(change);
+            }),
+            health: Mutex::new(Health::Good),
+            shell: Mutex::new(Some(SHELL.to_owned())),
+            missed_write: Mutex::default(),
+            writes,
+        };
+        (Arc::new(shared), changes)
+    }
+
+    /// Two connected ends without a bus. The first one serves `interface`.
+    async fn connected<I: zbus::object_server::Interface>(
+        path: &'static str,
+        interface: I,
+    ) -> (Connection, Connection) {
+        let (server, client) = UnixStream::pair().unwrap();
+        let server = Builder::unix_stream(server)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at(path, interface)
+            .build();
+        let client = Builder::unix_stream(client).p2p().build();
+        let (server, client) = tokio::join!(server, client);
+        (server.unwrap(), client.unwrap())
+    }
+
+    /// Calls the service with a sender of our choice, which only works because
+    /// there is no bus. Returns the name of the error, if any.
+    async fn call<B: serde::Serialize + zbus::DynamicType>(
+        connection: &Connection,
+        sender: Option<&str>,
+        method: &str,
+        body: &B,
+    ) -> Option<String> {
+        let mut builder = Message::method_call(PATH, method).interface(INTERFACE);
+        if let Some(sender) = sender {
+            builder = builder.sender(sender);
+        }
+        let message = builder.build(body).unwrap();
+        let serial = message.primary_header().serial_num();
+        let mut replies = zbus::MessageStream::from(connection);
+        connection.send(&message).await.unwrap();
+        loop {
+            let reply = next(&mut replies).await;
+            let header = reply.header();
+            if header.reply_serial() == Some(serial) {
+                return header.error_name().map(|name| name.to_string());
+            }
+        }
+    }
+
+    async fn next(messages: &mut zbus::MessageStream) -> Message {
+        use tokio_stream::StreamExt;
+        let message = timeout(Duration::from_secs(10), messages.next());
+        message.await.unwrap().unwrap().unwrap()
+    }
+
+    #[test]
+    fn invariant_s10_only_the_shell_passes_the_caller_check() {
+        assert!(is_from_shell(Some(":1.7"), Some(":1.7")));
+        assert!(!is_from_shell(Some(":1.8"), Some(":1.7")));
+        assert!(!is_from_shell(Some(":1.70"), Some(":1.7")));
+        assert!(!is_from_shell(None, Some(":1.7")));
+        assert!(!is_from_shell(Some(":1.7"), None));
+        assert!(!is_from_shell(None, None));
+    }
+
+    #[tokio::test]
+    async fn invariant_s10_calls_from_others_are_refused() {
+        let (writes, mut written) = unbounded_channel();
+        let (shared, changes) = shared(writes.downgrade());
+        *lock(&shared.missed_write) = Some(ClipText::new("missed"));
+        let (_server, client) = connected(PATH, Service(shared)).await;
+        for sender in [None, Some(":1.8")] {
+            let error = call(&client, sender, "ClipboardChanged", &("text", false)).await;
+            assert_eq!(
+                error.as_deref(),
+                Some("org.freedesktop.DBus.Error.AccessDenied")
+            );
+            let error = call(&client, sender, "ExtensionReady", &()).await;
+            assert!(error.is_some());
+        }
+        assert!(changes.try_recv().is_err());
+        assert!(written.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn invariant_s10_the_service_has_no_method_to_read_the_clipboard() {
+        let (writes, _) = unbounded_channel();
+        let (shared, _changes) = shared(writes.downgrade());
+        let (_server, client) = connected(PATH, Service(shared)).await;
+        let proxy = zbus::fdo::IntrospectableProxy::builder(&client)
+            .destination(INTERFACE)
+            .path(PATH)
+            .build()
+            .await
+            .unwrap();
+        let description = proxy.introspect().await.unwrap();
+        let ours = description.split(&format!("\"{INTERFACE}\"")).nth(1);
+        let ours = ours.unwrap().split("</interface>").next().unwrap();
+        let methods: Vec<_> = ours
+            .split("<method name=\"")
+            .skip(1)
+            .map(|method| method.split('"').next().unwrap())
+            .collect();
+        assert_eq!(methods, ["ClipboardChanged", "ExtensionReady"]);
+        for forbidden in ["direction=\"out\"", "<signal", "<property"] {
+            assert!(!ours.contains(forbidden), "{ours}");
+        }
+    }
+
+    /// The extension declares its interface in JavaScript.
+    #[test]
+    fn invariant_s10_the_extension_offers_nothing_but_writing() {
+        let source = include_str!("../../../gnome-extension/extension.js");
+        let methods: Vec<_> = source.split("<method name=\"").skip(1).collect();
+        assert_eq!(methods.len(), 1);
+        assert!(methods[0].starts_with("WriteText\""));
+        for forbidden in ["direction=\"out\"", "<signal", "<property"] {
+            assert!(!source.contains(forbidden), "{forbidden}");
+        }
+        // Both sides have to agree on the names.
+        for name in ["org.gnome.Shell.Extensions.Rclinc", INTERFACE, PATH] {
+            assert!(source.contains(name), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn changes_arrive_in_order_with_their_sensitivity() {
+        let (writes, _) = unbounded_channel();
+        let (shared, changes) = shared(writes.downgrade());
+        let (_server, client) = connected(PATH, Service(shared)).await;
+        for number in 0..20 {
+            let body = (format!("text {number}"), number % 2 == 1);
+            let error = call(&client, Some(SHELL), "ClipboardChanged", &body).await;
+            assert_eq!(error, None);
+        }
+        for number in 0..20 {
+            let change = changes.try_recv().unwrap();
+            assert_eq!(change.text.as_str(), format!("text {number}"));
+            let expected = [Sensitivity::NotSensitive, Sensitivity::Sensitive];
+            assert_eq!(change.sensitivity, expected[number % 2]);
+        }
+    }
+
+    #[tokio::test]
+    async fn invariant_s7_calls_with_unexpected_arguments_are_errors() {
+        let (writes, _) = unbounded_channel();
+        let (shared, changes) = shared(writes.downgrade());
+        let (_server, client) = connected(PATH, Service(shared)).await;
+        let shell = Some(SHELL);
+        assert!(
+            call(&client, shell, "ClipboardChanged", &())
+                .await
+                .is_some()
+        );
+        let body = (7_u32, "x");
+        assert!(
+            call(&client, shell, "ClipboardChanged", &body)
+                .await
+                .is_some()
+        );
+        assert!(call(&client, shell, "ReadClipboard", &()).await.is_some());
+        assert!(changes.try_recv().is_err());
+        let body = ("still works", false);
+        assert_eq!(call(&client, shell, "ClipboardChanged", &body).await, None);
+    }
+
+    /// Stands in for the extension.
+    struct FakeExtension {
+        written: tokio::sync::mpsc::UnboundedSender<String>,
+        answers: Arc<Mutex<bool>>,
+    }
+
+    #[zbus::interface(name = "org.gnome.Shell.Extensions.Rclinc")]
+    impl FakeExtension {
+        async fn write_text(&self, text: String) {
+            if !*lock(&self.answers) {
+                std::future::pending::<()>().await;
+            }
+            let _ = self.written.send(text);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_extension_degrades_the_backend_until_it_is_back() {
+        let (written, mut arrived) = unbounded_channel();
+        let answers = Arc::new(Mutex::new(false));
+        let extension = FakeExtension {
+            written,
+            answers: answers.clone(),
+        };
+        let path = "/org/gnome/Shell/Extensions/Rclinc";
+        let (_server, client) = connected(path, extension).await;
+        let proxy = ExtensionProxy::new(&client).await.unwrap();
+
+        let (writes, incoming) = unbounded_channel();
+        let (shared, _changes) = shared(writes.downgrade());
+        let writer = shared.clone();
+        let task = tokio::spawn(async move {
+            write_texts(proxy, incoming, &writer, Duration::from_millis(200)).await;
+        });
+        writes.send(ClipText::new("hello")).unwrap();
+        let degraded = async {
+            while *lock(&shared.health) == Health::Good {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), degraded).await.unwrap();
+
+        // Once the extension reports back it gets the text it missed.
+        *lock(&answers) = true;
+        let (_service, shell) = connected(PATH, Service(shared.clone())).await;
+        assert_eq!(call(&shell, Some(SHELL), "ExtensionReady", &()).await, None);
+        let text = timeout(Duration::from_secs(10), arrived.recv());
+        assert_eq!(text.await.unwrap().as_deref(), Some("hello"));
+
+        // Dropping the backend ends the writer.
+        drop(writes);
+        timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(*lock(&shared.health), Health::Good);
+        assert!(lock(&shared.missed_write).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_newer_copy_replaces_a_missed_write() {
+        let (writes, mut written) = unbounded_channel();
+        let (shared, _changes) = shared(writes.downgrade());
+        *lock(&shared.missed_write) = Some(ClipText::new("old"));
+        let (_server, client) = connected(PATH, Service(shared)).await;
+        let body = ("new", false);
+        call(&client, Some(SHELL), "ClipboardChanged", &body).await;
+        call(&client, Some(SHELL), "ExtensionReady", &()).await;
+        assert!(written.try_recv().is_err());
+    }
+}
