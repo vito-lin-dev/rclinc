@@ -1,0 +1,160 @@
+//! The real program, talking to daemons that run inside the test. No daemon is
+//! started through the program, because that would use the real clipboard.
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+mod support;
+
+use std::process::Stdio;
+
+use rclinc_core::Command as EngineCommand;
+use rclinc_daemon::control::PairingReport;
+use rclinc_net::MemoryLookup;
+use support::{Device, MARKER, PATIENCE, two_devices};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    process::{Child, Command},
+    time::timeout,
+};
+
+fn rclinc(device: &Device, arguments: &str) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
+    command
+        .arg("--data-dir")
+        .arg(device.path())
+        .args(arguments.split_whitespace())
+        .env_remove("RCLINC_LOG")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    command
+}
+
+/// Runs the program to its end. Returns success, output and error output.
+async fn run(device: &Device, arguments: &str) -> (bool, String, String) {
+    let output = timeout(PATIENCE, rclinc(device, arguments).output());
+    let output = output.await.unwrap().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// Starts `pair start` and reads the code it shows.
+async fn show_code(device: &Device) -> (Child, String) {
+    let mut child = rclinc(device, "pair start").spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
+    let find = async {
+        loop {
+            let line = lines.next_line().await.unwrap().unwrap();
+            if let Some((_, code)) = line.split_once("pair join ") {
+                return code.to_owned();
+            }
+        }
+    };
+    let code = timeout(PATIENCE, find).await.unwrap();
+    (child, code)
+}
+
+async fn founder_and_stranger() -> (Device, Device) {
+    let lookup = MemoryLookup::new();
+    let (a, b) = (Device::new(&lookup).await, Device::new(&lookup).await);
+    a.command(EngineCommand::Init { name: None }).await;
+    (a, b)
+}
+
+#[tokio::test]
+async fn two_terminals_can_pair() {
+    let (mut a, mut b) = founder_and_stranger().await;
+    let (a_id, b_id) = (a.id().await, b.id().await);
+    let (sponsor, code) = show_code(&a).await;
+    let (ok, output, errors) = run(&b, &format!("pair join {code} --peer {a_id}")).await;
+    assert!(ok, "{errors}");
+    assert!(output.contains(&a_id.to_string()), "{output}");
+    let output = timeout(PATIENCE, sponsor.wait_with_output());
+    let output = output.await.unwrap().unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(&b_id.to_string()), "{text}");
+
+    b.wait_for_status(|status| status.online == 1).await;
+    let (_, peers, _) = run(&b, "peers").await;
+    assert_eq!(peers.lines().count(), 2, "{peers}");
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn a_failed_pairing_ends_both_programs_with_an_error() {
+    let (mut a, mut b) = founder_and_stranger().await;
+    let (mut sponsor, code) = show_code(&a).await;
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    let arguments = format!("pair join {wrong} --peer {}", a.id().await);
+    let (ok, _, errors) = run(&b, &arguments).await;
+    assert!(!ok && errors.contains("the code was wrong"), "{errors}");
+    let status = timeout(PATIENCE, sponsor.wait()).await.unwrap().unwrap();
+    assert!(!status.success());
+    let mut errors = String::new();
+    let stream = sponsor.stderr.as_mut().unwrap();
+    stream.read_to_string(&mut errors).await.unwrap();
+    assert!(errors.contains("the code is void"), "{errors}");
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interrupting_pair_start_voids_the_code() {
+    let (mut a, mut b) = founder_and_stranger().await;
+    let (mut sponsor, _) = show_code(&a).await;
+    assert_eq!(a.pairing().await, PairingReport::Waiting);
+    let id = sponsor.id().unwrap().to_string();
+    let kill = Command::new("kill").args(["-INT", &id]).status();
+    assert!(kill.await.unwrap().success());
+    let status = timeout(PATIENCE, sponsor.wait()).await.unwrap().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(a.pairing().await, PairingReport::Expired);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn texts_are_printed_only_on_request() {
+    let (mut a, mut b) = two_devices().await;
+    let text = format!("{MARKER}cli");
+    let (ok, output, errors) = run(&a, &format!("push {text}")).await;
+    assert!(ok, "{errors}");
+    assert_eq!((output, errors), (String::new(), String::new()));
+    b.wait_for_text(&text).await;
+
+    let (_, listing, _) = run(&b, "history").await;
+    assert!(listing.contains(&format!("{} bytes", text.len())));
+    assert!(!listing.contains(&text), "{listing}");
+    let (_, shown, _) = run(&b, "history --show").await;
+    assert!(shown.contains(&text), "{shown}");
+
+    let (ok, _, _) = run(&a, "clear").await;
+    assert!(ok);
+    support::eventually(async || b.history().await.is_empty()).await;
+    let (_, status, _) = run(&b, "status").await;
+    assert!(status.contains("mock (ok)"), "{status}");
+    assert!(
+        status.contains("2 members, 1 of them connected"),
+        "{status}"
+    );
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn without_a_daemon_only_the_files_are_used() {
+    let lookup = MemoryLookup::new();
+    let mut device = Device::new(&lookup).await;
+    let id = device.id().await;
+    device.stop().await;
+    assert_eq!(run(&device, "id").await.1.trim(), id.to_string());
+    assert!(run(&device, "init --name box").await.0);
+    let (ok, _, errors) = run(&device, "init").await;
+    assert!(!ok && errors.contains("already belongs"), "{errors}");
+    for command in ["push text", "pair start", "pair join 123456", "events"] {
+        let (ok, _, errors) = run(&device, command).await;
+        assert!(!ok && errors.contains("not running"), "{command}: {errors}");
+    }
+}

@@ -206,11 +206,11 @@ async fn sponsor(data_dir: &Path) -> anyhow::Result<()> {
         Response::PairingCode(code) => code,
         response => return print(response),
     };
-    write_out(&format!(
-        "Run this on the new device within {} minutes:\n\n    rclinc pair join {code}\n\n",
-        PAIRING_WINDOW.as_secs() / 60
-    ))?;
     let outcome = async {
+        write_out(&format!(
+            "Run this on the new device within {} minutes:\n\n    rclinc pair join {code}\n\n",
+            PAIRING_WINDOW.as_secs() / 60
+        ))?;
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
             match ask(data_dir, Request::PairStatus).await? {
@@ -220,11 +220,13 @@ async fn sponsor(data_dir: &Path) -> anyhow::Result<()> {
         }
     };
     tokio::select! {
-        response = outcome => print(response?),
+        // Listen for signals before the code is shown.
+        biased;
         _ = platform::terminated() => {
             ask(data_dir, Request::PairStop).await?;
             bail!("cancelled; the code is void")
         }
+        response = outcome => print(response?),
     }
 }
 
