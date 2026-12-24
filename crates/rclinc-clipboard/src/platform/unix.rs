@@ -1,0 +1,109 @@
+//! Unix domain socket and termination signals.
+
+use std::{
+    fs::{self, DirBuilder, Permissions},
+    io,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+use tokio::{
+    net::{UnixListener, UnixStream},
+    signal::unix::{SignalKind, signal},
+};
+
+/// A connection between command line and daemon.
+pub type ControlStream = UnixStream;
+
+/// Accepts connections from the command line.
+#[derive(Debug)]
+pub struct ControlListener {
+    listener: UnixListener,
+    path: PathBuf,
+}
+
+fn socket_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("run").join("control.sock")
+}
+
+impl ControlListener {
+    /// Starts listening. The caller must hold the lock on `data_dir`, because
+    /// a socket left behind by a crashed daemon is replaced.
+    ///
+    /// The socket is created inside a directory that has been private from the
+    /// start, so nobody else can connect before its own mode is set.
+    pub fn bind(data_dir: &Path) -> io::Result<Self> {
+        let path = socket_path(data_dir);
+        let directory = data_dir.join("run");
+        match DirBuilder::new().mode(0o700).create(&directory) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+            _ => fs::set_permissions(&directory, Permissions::from_mode(0o700))?,
+        }
+        match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let listener = UnixListener::bind(&path)?;
+        fs::set_permissions(&path, Permissions::from_mode(0o600))?;
+        Ok(Self { listener, path })
+    }
+
+    /// Waits for the next connection.
+    pub async fn accept(&self) -> io::Result<ControlStream> {
+        self.listener.accept().await.map(|(stream, _)| stream)
+    }
+}
+
+impl Drop for ControlListener {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Connects to the daemon using `data_dir`.
+pub async fn connect_control(data_dir: &Path) -> io::Result<ControlStream> {
+    UnixStream::connect(socket_path(data_dir)).await
+}
+
+/// Completes when the process is asked to end.
+pub async fn terminated() -> io::Result<()> {
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[tokio::test]
+    async fn invariant_s11_control_socket_is_private() {
+        let data_dir = tempfile::tempdir().unwrap();
+        // A directory that is too open, as an older version might have left.
+        fs::create_dir(data_dir.path().join("run")).unwrap();
+        let listener = ControlListener::bind(data_dir.path()).unwrap();
+        let path = socket_path(data_dir.path());
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        drop(listener);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_socket_left_behind_is_replaced() {
+        let data_dir = tempfile::tempdir().unwrap();
+        fs::create_dir(data_dir.path().join("run")).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(socket_path(data_dir.path())).unwrap());
+        assert!(connect_control(data_dir.path()).await.is_err());
+        let _listener = ControlListener::bind(data_dir.path()).unwrap();
+        assert!(connect_control(data_dir.path()).await.is_ok());
+    }
+}

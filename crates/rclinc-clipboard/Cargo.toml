@@ -8,3 +8,16 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rclinc-core.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "signal"] }
+
+[target.'cfg(windows)'.dependencies]
+interprocess.workspace = true
+sha2.workspace = true
+widestring = "1.2"
+
+[dev-dependencies]
+tempfile.workspace = true
