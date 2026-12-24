@@ -20,6 +20,14 @@ source of the locked version, which is what docs.rs renders.
 | iroh | 1.7.0 | transport; the specification mentions 1.6.0, 1.7.0 is the current release | see "iroh API" below | MIT OR Apache-2.0 | <https://docs.rs/iroh/1.7.0> |
 | tokio | 1.55.0 | async runtime | `sync::{mpsc, watch}`, `time::timeout`, `spawn` | MIT | <https://docs.rs/tokio/1.55.0> |
 | tracing | 0.1.45 | logging facade | `warn!`, `debug!` | MIT | <https://docs.rs/tracing/0.1.45> |
+| anyhow | 1.0.105 | errors of the executable | `Context`, `bail!` | MIT OR Apache-2.0 | <https://docs.rs/anyhow/1.0.105> |
+| clap | 4.6.10 | command line | derive API | MIT OR Apache-2.0 | <https://docs.rs/clap/4.6.10> |
+| directories | 6.0.0 | default data directory | `ProjectDirs::data_local_dir` | MIT OR Apache-2.0 | <https://docs.rs/directories/6.0.0> |
+| interprocess | 2.4.11 | named pipe on Windows only | `ListenerOptions`, `SecurityDescriptor::deserialize` | MIT OR Apache-2.0 | <https://docs.rs/interprocess/2.4.11> |
+| widestring | 1.2 | argument type of `SecurityDescriptor::deserialize`, Windows only | `U16CString::from_str` | MIT OR Apache-2.0 | <https://docs.rs/widestring> |
+| tempfile | 3.27.0 | atomic, private file creation; temporary directories in tests | `NamedTempFile::new_in`, `persist` | MIT OR Apache-2.0 | <https://docs.rs/tempfile/3.27.0> |
+| toml | 1.2.3 | settings file | `from_str` | MIT OR Apache-2.0 | <https://docs.rs/toml/1.2.3> |
+| tracing-subscriber | 0.3.24 | log output | `fmt`, `EnvFilter` | MIT | <https://docs.rs/tracing-subscriber/0.3.24> |
 
 ### iroh API
 
@@ -79,3 +87,22 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   the opening exchange. The alternative is unbounded memory use.
 - **Reconnect pauses only reset after a connection lasted five seconds**, so that
   two devices refusing each other do not reconnect every second.
+- **Control channel and termination signals live in `rclinc-clipboard::platform`.**
+  The specification keeps platform-specific code in that crate, where the cross
+  checks reach it without a C cross compiler.
+- **The Unix control socket sits in a directory with mode 0700.** `interprocess`
+  cannot set the mode of a socket on macOS. A private directory leaves no
+  moment in which another user could connect, and the socket gets 0600 as well.
+- **`identity.key` is created through `tempfile`**, which uses mode 0600 from the
+  start on Unix and needs no conditional compilation. Only the test that checks
+  the mode is compiled for Unix alone.
+- **A `lock` file guards the data directory.** Two endpoints with one key would
+  disturb each other, and commands without a daemon must not race with one.
+- **A join in progress is part of the stored state**, so `rclinc join` works
+  without a daemon and survives a restart.
+- **Events are kept in memory**, the latest 200, and written to the log. The list
+  of files on disk in the specification has no place for them.
+- **Failing to save the state stops the daemon.** Going on could reuse Lamport
+  timestamps after a restart.
+- **The default device name is derived from the id**, not from the host name,
+  which may contain personal data. `rclinc init --name` sets another one.

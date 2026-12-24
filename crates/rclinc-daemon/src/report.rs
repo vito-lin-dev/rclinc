@@ -1,0 +1,142 @@
+//! What the daemon tells the command line about itself.
+
+use rclinc_core::{ClipText, DeviceId, DeviceName, Engine, GroupStatus, LamportTs};
+use serde::{Deserialize, Serialize};
+
+/// Answer to `rclinc status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusReport {
+    /// Id of the device.
+    pub id: DeviceId,
+    /// Name of the device.
+    pub name: DeviceName,
+    /// Relation to a group.
+    pub group: GroupReport,
+    /// Running daemon only.
+    pub clipboard: Option<ClipboardReport>,
+    /// Number of members including this device.
+    pub members: usize,
+    /// Number of members this device is synchronised with right now.
+    pub online: usize,
+    /// Entries in the history.
+    pub history: usize,
+    /// Clipboard changes dropped because they were sensitive.
+    pub dropped_sensitive: u64,
+    /// Clipboard changes dropped because they were too large.
+    pub dropped_too_large: u64,
+    /// Texts synchronised by a backend that cannot recognise sensitive ones.
+    pub unknown_sensitivity: u64,
+}
+
+/// Relation of the device to a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupReport {
+    /// Not part of a group.
+    None,
+    /// Waiting to be let in by a member.
+    Joining(DeviceId),
+    /// Member of a group.
+    Member,
+    /// Revoked.
+    Revoked,
+}
+
+/// State of the clipboard backend.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardReport {
+    /// Name of the backend.
+    pub backend: String,
+    /// Why it works only partially, if it does.
+    pub degraded: Option<String>,
+}
+
+/// One line of `rclinc peers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerReport {
+    /// Id of the member.
+    pub id: DeviceId,
+    /// Its name.
+    pub name: DeviceName,
+    /// Who introduced it.
+    pub introducer: DeviceId,
+    /// Whether the introducer has been revoked since.
+    pub introducer_revoked: bool,
+    /// Whether it is synchronised right now. `None` for the device itself.
+    pub online: Option<bool>,
+}
+
+/// One line of `rclinc history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryReport {
+    /// Timestamp of the entry.
+    pub ts: LamportTs,
+    /// Name of the device it was copied on.
+    pub origin: String,
+    /// Length in bytes.
+    pub length: usize,
+    /// First hex digits of the hash.
+    pub hash: String,
+    /// The text, only if it was asked for.
+    pub text: Option<ClipText>,
+}
+
+/// Describes the engine.
+pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> StatusReport {
+    let members = engine.membership().members();
+    let counters = engine.counters();
+    StatusReport {
+        id: engine.id(),
+        name: engine.name().clone(),
+        group: match engine.status() {
+            GroupStatus::Member => GroupReport::Member,
+            GroupStatus::Revoked => GroupReport::Revoked,
+            GroupStatus::Uninitialized { joining: None } => GroupReport::None,
+            GroupStatus::Uninitialized {
+                joining: Some(peer),
+            } => GroupReport::Joining(peer),
+        },
+        clipboard,
+        members: members.count(),
+        online: peers(engine)
+            .iter()
+            .filter(|p| p.online == Some(true))
+            .count(),
+        history: engine.history().items().len(),
+        dropped_sensitive: counters.sensitive,
+        dropped_too_large: counters.too_large,
+        unknown_sensitivity: counters.unknown_sensitivity,
+    }
+}
+
+/// Lists the members.
+pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
+    let membership = engine.membership();
+    membership
+        .members()
+        .map(|(id, member)| PeerReport {
+            id: *id,
+            name: member.name.clone(),
+            introducer: member.introducer,
+            introducer_revoked: membership.is_revoked(&member.introducer),
+            online: (*id != engine.id()).then(|| engine.is_synced_with(id)),
+        })
+        .collect()
+}
+
+/// Lists the history, newest first.
+pub(crate) fn history(engine: &Engine, show: bool) -> Vec<HistoryReport> {
+    let origin = |id: &DeviceId| {
+        let member = engine.membership().joined(id);
+        member.map_or_else(|| id.short(), |member| member.name.to_string())
+    };
+    let items = engine.history().items().iter();
+    items
+        .map(|item| HistoryReport {
+            ts: item.ts,
+            origin: origin(&item.origin),
+            length: item.text.len(),
+            hash: item.hash.short(),
+            text: show.then(|| item.text.clone()),
+        })
+        .collect()
+}

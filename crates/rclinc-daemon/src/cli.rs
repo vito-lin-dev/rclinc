@@ -1,0 +1,346 @@
+//! The command line.
+
+use std::{
+    io::{self, Write},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
+use rclinc_clipboard::{ClipboardBackend, NoClipboard, platform};
+use rclinc_core::{ClipText, Command, DeviceId, DeviceName};
+use rclinc_net::NetConfig;
+use tracing_subscriber::EnvFilter;
+
+use crate::{
+    Daemon, DaemonSetup, DataDir,
+    config::BackendChoice,
+    control::{
+        self, GroupReport, HistoryReport, LoggedEvent, PeerReport, Request, Response, StatusReport,
+    },
+    daemon::answer_offline,
+};
+
+/// Share the text clipboard between your own computers.
+#[derive(Debug, Parser)]
+#[command(name = "rclinc", version)]
+struct Cli {
+    /// Directory for key, state and settings instead of the default one.
+    #[arg(long, global = true, value_name = "DIR")]
+    data_dir: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Subcommands,
+}
+
+#[derive(Debug, Subcommand)]
+enum Subcommands {
+    /// Create a key and found a new group with this device as first member.
+    Init {
+        /// Name of this device.
+        #[arg(long)]
+        name: Option<DeviceNameArg>,
+    },
+    /// Show the id of this device.
+    Id,
+    /// Run the daemon in the foreground.
+    Daemon,
+    /// Show backend, health, members, connections and counters.
+    Status,
+    /// List the members, or add one.
+    Peers {
+        #[command(subcommand)]
+        command: Option<PeersCommand>,
+    },
+    /// Join the group of a member that already added this device.
+    Join {
+        /// Id of the member.
+        device: DeviceId,
+    },
+    /// List the history without its texts.
+    History {
+        /// Show the texts as well.
+        #[arg(long)]
+        show: bool,
+    },
+    /// Clear the history on all devices.
+    Clear,
+    /// Permanently remove a member.
+    Revoke {
+        /// Id of the member.
+        device: DeviceId,
+        /// Also remove everything it introduced, directly or indirectly.
+        #[arg(long)]
+        cascade: bool,
+    },
+    /// Show recent events.
+    Events,
+    /// Treat a text as copied on this device.
+    Push {
+        /// The text. It ends up in your shell history.
+        text: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum PeersCommand {
+    /// Add a device to the group.
+    Add {
+        /// Id of the new device, as shown there by `rclinc id`.
+        device: DeviceId,
+        /// Name for the new device.
+        #[arg(long)]
+        name: DeviceNameArg,
+    },
+}
+
+/// Lets clap validate device names.
+#[derive(Debug, Clone)]
+struct DeviceNameArg(DeviceName);
+
+impl std::str::FromStr for DeviceNameArg {
+    type Err = rclinc_core::NameError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        DeviceName::new(text).map(Self)
+    }
+}
+
+/// Runs the command given on the command line.
+pub fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let filter = EnvFilter::try_from_env("RCLINC_LOG")
+        .unwrap_or_else(|_| EnvFilter::new("warn,rclinc_daemon=info,rclinc_net=info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(io::stderr)
+        .init();
+    let data_dir = match cli.data_dir {
+        Some(path) => path,
+        None => directories::ProjectDirs::from("", "", "rclinc")
+            .context("cannot determine the data directory; use --data-dir")?
+            .data_local_dir()
+            .to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
+    runtime.block_on(async {
+        match cli.command {
+            Subcommands::Daemon => run_daemon(&data_dir).await,
+            command => {
+                let response = ask(&data_dir, into_request(command)).await?;
+                print(response)
+            }
+        }
+    })
+}
+
+/// Translates everything but `daemon`, which is not a request.
+fn into_request(command: Subcommands) -> Request {
+    match command {
+        Subcommands::Init { name } => Request::Command(Command::Init {
+            name: name.map(|name| name.0),
+        }),
+        Subcommands::Daemon | Subcommands::Id => Request::Id,
+        Subcommands::Status => Request::Status,
+        Subcommands::Peers { command: None } => Request::Peers,
+        Subcommands::Peers {
+            command: Some(PeersCommand::Add { device, name }),
+        } => Request::Command(Command::AddMember {
+            device,
+            name: name.0,
+        }),
+        Subcommands::Join { device } => Request::Command(Command::Join(device)),
+        Subcommands::History { show } => Request::History { show },
+        Subcommands::Clear => Request::Command(Command::ClearHistory),
+        Subcommands::Revoke { device, cascade } => {
+            Request::Command(Command::Revoke { device, cascade })
+        }
+        Subcommands::Events => Request::Events,
+        Subcommands::Push { text } => Request::Command(Command::Push(ClipText::new(text))),
+    }
+}
+
+/// Asks the running daemon, or works on the files if there is none.
+async fn ask(data_dir: &Path, request: Request) -> anyhow::Result<Response> {
+    if let Some(response) = control::request(data_dir, &request).await? {
+        return Ok(response);
+    }
+    match DataDir::open(data_dir)? {
+        Ok(data_dir) => answer_offline(&data_dir, request),
+        Err(_) => bail!("the daemon is starting or stopping; try again in a moment"),
+    }
+}
+
+async fn run_daemon(path: &Path) -> anyhow::Result<()> {
+    let Ok(data_dir) = DataDir::open(path)? else {
+        bail!("a daemon is already running for {}", path.display());
+    };
+    let config = data_dir.load_config()?;
+    let setup = DaemonSetup {
+        data_dir,
+        clipboard: Box::new(move |_on_change| match config.clipboard.backend {
+            BackendChoice::Auto | BackendChoice::None => {
+                Box::new(NoClipboard) as Box<dyn ClipboardBackend>
+            }
+        }),
+        network: NetConfig::default(),
+    };
+    Daemon::start(setup)
+        .await?
+        .run_until(platform::terminated())
+        .await
+}
+
+fn print(response: Response) -> anyhow::Result<()> {
+    let text = match response {
+        Response::Failed(reason) => bail!(reason),
+        Response::Done => return Ok(()),
+        Response::Id(id) => format!("{id}\n"),
+        Response::Status(status) => format_status(&status),
+        Response::Peers(peers) => peers.iter().map(format_peer).collect(),
+        Response::History(entries) => entries.iter().map(format_entry).collect(),
+        Response::Events(events) => {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let now = now.map_or(0, |now| now.as_secs());
+            events
+                .iter()
+                .map(|event| format_event(event, now))
+                .collect()
+        }
+    };
+    match io::stdout().write_all(text.as_bytes()) {
+        // The reader, `head` for instance, has seen enough.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result.context("cannot print the answer"),
+    }
+}
+
+fn format_status(status: &StatusReport) -> String {
+    let group = match status.group {
+        GroupReport::None => "not in a group".to_owned(),
+        GroupReport::Joining(peer) => format!("joining through {peer}"),
+        GroupReport::Member => format!(
+            "{} members, {} of them connected",
+            status.members, status.online
+        ),
+        GroupReport::Revoked => "THIS DEVICE HAS BEEN REVOKED, nothing is synchronised".to_owned(),
+    };
+    let (daemon, clipboard) = match &status.clipboard {
+        None => ("not running", "-".to_owned()),
+        Some(clipboard) => (
+            "running",
+            match &clipboard.degraded {
+                None => format!("{} (ok)", clipboard.backend),
+                Some(reason) => format!("{} (degraded: {reason})", clipboard.backend),
+            },
+        ),
+    };
+    format!(
+        "device     {} ({})\n\
+         daemon     {daemon}\n\
+         group      {group}\n\
+         clipboard  {clipboard}\n\
+         history    {} entries\n\
+         dropped    {} sensitive, {} too large\n\
+         unchecked  {} texts whose sensitivity the backend could not determine\n",
+        status.id,
+        status.name,
+        status.history,
+        status.dropped_sensitive,
+        status.dropped_too_large,
+        status.unknown_sensitivity,
+    )
+}
+
+fn format_peer(peer: &PeerReport) -> String {
+    let state = match peer.online {
+        None => "this device",
+        Some(true) => "online",
+        Some(false) => "offline",
+    };
+    let introducer = if peer.introducer == peer.id {
+        "founded the group".to_owned()
+    } else if peer.introducer_revoked {
+        format!("introduced by {} (REVOKED)", peer.introducer.short())
+    } else {
+        format!("introduced by {}", peer.introducer.short())
+    };
+    format!("{}  {}  {state}  {introducer}\n", peer.id, peer.name)
+}
+
+fn format_entry(entry: &HistoryReport) -> String {
+    let mut line = format!(
+        "{}@{}  {}  {} bytes  {}\n",
+        entry.ts.counter,
+        entry.ts.device.short(),
+        entry.origin,
+        entry.length,
+        entry.hash
+    );
+    if let Some(text) = &entry.text {
+        line.push_str(text.as_str());
+        line.push('\n');
+    }
+    line
+}
+
+fn format_event(event: &LoggedEvent, now: u64) -> String {
+    let age = now.saturating_sub(event.time);
+    let age = match age {
+        0..60 => format!("{age}s"),
+        60..3600 => format!("{}m", age / 60),
+        3600..86400 => format!("{}h", age / 3600),
+        _ => format!("{}d", age / 86400),
+    };
+    let level = if event.warning { "WARN" } else { "info" };
+    format!("{age:>4} ago  {level}  {}\n", event.text)
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn the_command_line_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn every_command_accepts_a_data_directory() {
+        let id = "ab".repeat(32);
+        for command in [
+            "init --name box",
+            "id",
+            "daemon",
+            "status",
+            "peers",
+            &format!("peers add {id} --name box"),
+            &format!("join {id}"),
+            "history --show",
+            "clear",
+            &format!("revoke {id} --cascade"),
+            "events",
+            "push text",
+        ] {
+            let line = format!("rclinc {command} --data-dir /somewhere");
+            let cli = Cli::try_parse_from(line.split(' ')).unwrap();
+            assert_eq!(cli.data_dir, Some(PathBuf::from("/somewhere")), "{line}");
+        }
+    }
+
+    #[test]
+    fn event_ages_are_rounded_down() {
+        let event = |time| LoggedEvent {
+            time,
+            warning: true,
+            text: "x".to_owned(),
+        };
+        let age = |time| format_event(&event(time), 100_000);
+        assert_eq!(age(99_999), "  1s ago  WARN  x\n");
+        assert_eq!(age(96_000), "  1h ago  WARN  x\n");
+        assert_eq!(age(200_000), "  0s ago  WARN  x\n");
+    }
+}

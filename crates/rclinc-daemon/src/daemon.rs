@@ -1,0 +1,301 @@
+//! The running daemon: one task that feeds the engine and does what it says.
+
+use anyhow::Context;
+use rclinc_clipboard::{
+    ClipboardBackend, ClipboardChange, Health, OnChange, platform::ControlListener,
+};
+use rclinc_core::{Action, Command, CommandError, Engine, Event, GroupStatus, Input, Severity};
+use rclinc_net::{EndpointAddr, NetConfig, NetEvent, Network, Peers};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
+
+use crate::{
+    DataDir,
+    control::{self, ClipboardReport, PendingRequest, Request, Response},
+    events::EventLog,
+    report,
+};
+
+/// Creates the clipboard backend once the receiver of its reports is known.
+pub type ClipboardFactory = Box<dyn FnOnce(OnChange) -> Box<dyn ClipboardBackend> + Send>;
+
+/// What a daemon needs to start.
+pub struct DaemonSetup {
+    /// Key, state and settings.
+    pub data_dir: DataDir,
+    /// The clipboard to synchronise.
+    pub clipboard: ClipboardFactory,
+    /// How to reach other devices.
+    pub network: NetConfig,
+}
+
+/// Handle to a running daemon. Dropping it without [`Daemon::stop`] stops the
+/// daemon as well, but does not wait for it.
+#[derive(Debug)]
+pub struct Daemon {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<anyhow::Result<()>>,
+    address: EndpointAddr,
+}
+
+impl Daemon {
+    /// Starts a daemon. Works without any network connection.
+    pub async fn start(setup: DaemonSetup) -> anyhow::Result<Self> {
+        let DaemonSetup {
+            data_dir,
+            clipboard,
+            network,
+        } = setup;
+        let key = data_dir.load_or_create_key()?;
+        let state = data_dir.load_state(&key)?;
+        let engine = Engine::new(key.clone(), state).context("the state file is inconsistent")?;
+        let listener =
+            ControlListener::bind(data_dir.path()).context("cannot open the control channel")?;
+        let (network, net_events) = Network::start(&key, &network).await?;
+        let address = network.local_addr();
+
+        let (change_sender, changes) = mpsc::unbounded_channel();
+        let clipboard = clipboard(Box::new(move |change| {
+            let _ = change_sender.send(change);
+        }));
+        let (request_sender, requests) = mpsc::channel(16);
+        let server = tokio::spawn(control::serve(listener, request_sender));
+        let (stop, stopped) = oneshot::channel();
+
+        let running = Running {
+            data_dir,
+            engine,
+            network,
+            clipboard,
+            events: EventLog::default(),
+            peers: Peers::default(),
+        };
+        tracing::info!(id = %running.engine.id(), "daemon started");
+        let task = tokio::spawn(async move {
+            let (data_dir, result) = running.run(net_events, changes, requests, stopped).await;
+            server.abort();
+            let _ = server.await;
+            // The socket is gone. Giving up the lock any earlier would let us
+            // remove the socket of the next daemon.
+            drop(data_dir);
+            result
+        });
+        Ok(Self {
+            stop,
+            task,
+            address,
+        })
+    }
+
+    /// Addresses under which daemons on this machine can reach this one.
+    pub fn address(&self) -> EndpointAddr {
+        self.address.clone()
+    }
+
+    /// Says goodbye to the other members and stops.
+    pub async fn stop(self) -> anyhow::Result<()> {
+        let _ = self.stop.send(());
+        self.task.await.context("the daemon crashed")?
+    }
+
+    /// Waits until the daemon fails or `shutdown` completes, then stops it.
+    pub async fn run_until(
+        mut self,
+        shutdown: impl Future<Output = std::io::Result<()>>,
+    ) -> anyhow::Result<()> {
+        tokio::select! {
+            result = &mut self.task => result.context("the daemon crashed")?,
+            result = shutdown => {
+                result.context("cannot listen for signals")?;
+                self.stop().await
+            }
+        }
+    }
+}
+
+struct Running {
+    data_dir: DataDir,
+    engine: Engine,
+    network: Network,
+    clipboard: Box<dyn ClipboardBackend>,
+    events: EventLog,
+    /// What the network was last told.
+    peers: Peers,
+}
+
+impl Running {
+    async fn run(
+        mut self,
+        mut net_events: mpsc::Receiver<NetEvent>,
+        mut changes: mpsc::UnboundedReceiver<ClipboardChange>,
+        mut requests: mpsc::Receiver<PendingRequest>,
+        mut stopped: oneshot::Receiver<()>,
+    ) -> (DataDir, anyhow::Result<()>) {
+        self.update_peers();
+        let result = loop {
+            let step = tokio::select! {
+                _ = &mut stopped => break Ok(()),
+                Some(event) = net_events.recv() => self.on_net_event(event),
+                Some(change) = changes.recv() => self.on_clipboard_change(change),
+                Some((request, sender)) = requests.recv() => {
+                    self.answer(request).map(|response| {
+                        let _ = sender.send(response);
+                    })
+                }
+            };
+            if step.is_err() {
+                break step;
+            }
+        };
+        drop(net_events);
+        self.network.shutdown().await;
+        tracing::info!("daemon stopped");
+        (self.data_dir, result)
+    }
+
+    fn on_net_event(&mut self, event: NetEvent) -> anyhow::Result<()> {
+        let input = match event {
+            NetEvent::Connected(peer) => Input::PeerConnected(peer),
+            NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
+            NetEvent::Message(from, message) => Input::MessageReceived { from, message },
+            NetEvent::NonMemberRejected(device) => {
+                self.events.record(&Event::NonMemberRejected { device });
+                return Ok(());
+            }
+            NetEvent::ProtocolViolation(peer, problem) => {
+                self.events
+                    .record(&Event::ProtocolViolation { peer, problem });
+                return Ok(());
+            }
+        };
+        let actions = self.engine.handle(input);
+        self.perform(actions)
+    }
+
+    fn on_clipboard_change(&mut self, change: ClipboardChange) -> anyhow::Result<()> {
+        let actions = self.engine.handle(Input::ClipboardChanged {
+            text: change.text,
+            sensitivity: change.sensitivity,
+        });
+        self.perform(actions)
+    }
+
+    /// Does what the engine asks for, in order. Failing to save the state is
+    /// fatal: going on could reuse timestamps after a restart.
+    fn perform(&mut self, actions: Vec<Action>) -> anyhow::Result<()> {
+        self.update_peers();
+        for action in actions {
+            match action {
+                Action::SaveState => {
+                    self.data_dir.save_state(&self.engine.persistent_state())?;
+                }
+                Action::WriteClipboard(text) => {
+                    tracing::debug!(?text, "writing to the clipboard");
+                    if let Err(error) = self.clipboard.write(&text) {
+                        tracing::warn!("{error}");
+                    }
+                }
+                Action::Send { to, message } => {
+                    for peer in to {
+                        self.network.send(peer, message.clone());
+                    }
+                }
+                Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
+                Action::Event(event) => self.events.record(&event),
+            }
+        }
+        Ok(())
+    }
+
+    fn update_peers(&mut self) {
+        let peers = Peers {
+            devices: self.engine.allowed_peers(),
+            accept_incoming: self.engine.status() == GroupStatus::Member,
+        };
+        if peers != self.peers {
+            self.network.set_peers(&peers);
+            self.peers = peers;
+        }
+    }
+
+    fn answer(&mut self, request: Request) -> anyhow::Result<Response> {
+        Ok(match request {
+            Request::Status => {
+                let status = self.clipboard.status();
+                let clipboard = ClipboardReport {
+                    backend: status.name.to_owned(),
+                    degraded: match status.health {
+                        Health::Good => None,
+                        Health::Degraded(reason) => Some(reason),
+                    },
+                };
+                Response::Status(report::status(&self.engine, Some(clipboard)))
+            }
+            Request::Events => Response::Events(self.events.to_vec()),
+            Request::Command(command) => match self.engine.execute(command) {
+                Ok(actions) => {
+                    self.perform(actions)?;
+                    Response::Done
+                }
+                Err(error) => Response::Failed(error.to_string()),
+            },
+            request => answer_from_engine(&self.engine, &request),
+        })
+    }
+}
+
+/// Answers requests that need nothing but the engine.
+fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
+    match request {
+        Request::Id => Response::Id(engine.id()),
+        Request::Status => Response::Status(report::status(engine, None)),
+        Request::Peers => Response::Peers(report::peers(engine)),
+        Request::History { show } => Response::History(report::history(engine, *show)),
+        Request::Events | Request::Command(_) => {
+            Response::Failed("the daemon is not running; start it with `rclinc daemon`".to_owned())
+        }
+    }
+}
+
+/// Handles a request while no daemon is running, working on the files only.
+pub(crate) fn answer_offline(data_dir: &DataDir, request: Request) -> anyhow::Result<Response> {
+    let key = data_dir.load_or_create_key()?;
+    let state = data_dir.load_state(&key)?;
+    let mut engine = Engine::new(key, state).context("the state file is inconsistent")?;
+    match request {
+        // The history lives in the daemon's memory.
+        Request::History { .. } | Request::Command(Command::Push(_)) => {
+            Ok(answer_from_engine(&engine, &Request::Events))
+        }
+        Request::Command(command) => Ok(match execute_offline(data_dir, &mut engine, command)? {
+            Ok(()) => Response::Done,
+            Err(error) => Response::Failed(error.to_string()),
+        }),
+        request => Ok(answer_from_engine(&engine, &request)),
+    }
+}
+
+fn execute_offline(
+    data_dir: &DataDir,
+    engine: &mut Engine,
+    command: Command,
+) -> anyhow::Result<Result<(), CommandError>> {
+    let actions = match engine.execute(command) {
+        Ok(actions) => actions,
+        Err(error) => return Ok(Err(error)),
+    };
+    for action in actions {
+        match action {
+            Action::SaveState => data_dir.save_state(&engine.persistent_state())?,
+            Action::Event(event) if event.severity() == Severity::Warning => {
+                tracing::warn!("{event}");
+            }
+            // There are no connections and there is no clipboard; members learn
+            // about the change when the daemon connects.
+            _ => {}
+        }
+    }
+    Ok(Ok(()))
+}

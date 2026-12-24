@@ -1,2 +1,17 @@
-//! Wires core, clipboard and network together into the rclinc daemon.
+//! The rclinc daemon and its command line.
+//!
+//! This crate wires the engine, the network and the clipboard together and
+//! keeps files. Rules about what is synchronised live in `rclinc-core`.
 #![forbid(unsafe_code)]
+
+pub mod cli;
+mod config;
+pub mod control;
+mod daemon;
+mod data_dir;
+mod events;
+mod report;
+
+pub use config::Config;
+pub use daemon::{ClipboardFactory, Daemon, DaemonSetup};
+pub use data_dir::DataDir;
