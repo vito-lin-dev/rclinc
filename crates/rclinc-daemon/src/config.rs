@@ -1,5 +1,7 @@
 //! User settings from `config.toml`.
 
+use std::net::SocketAddr;
+
 use anyhow::{Context, bail};
 use rclinc_clipboard::{BackendKind, BackendOptions};
 use rclinc_net::{NetConfig, RelayChoice};
@@ -13,6 +15,8 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     /// `[discovery]`
     pub discovery: DiscoveryConfig,
+    /// `[network]`
+    pub network: NetworkConfig,
     /// `[relay]`
     pub relay: RelayConfig,
     /// `[windows]`
@@ -78,6 +82,15 @@ impl Default for DiscoveryConfig {
     }
 }
 
+/// Where to listen.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetworkConfig {
+    /// Listen only on this address, for example with a fixed port that a
+    /// firewall lets through. By default all interfaces and a random port.
+    pub bind: Option<SocketAddr>,
+}
+
 /// What to use when no direct connection is possible.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -132,6 +145,7 @@ impl Config {
             mdns: self.discovery.mdns,
             dns: self.discovery.dns,
             relay,
+            bind: self.network.bind,
             ..NetConfig::default()
         })
     }
@@ -195,6 +209,9 @@ mod tests {
         let expected = vec!["https://relay.example".parse().unwrap()];
         assert_eq!(custom.relay, RelayChoice::Custom(expected));
 
+        let bound = network("[network]\nbind = \"127.0.0.1:7000\"").unwrap();
+        assert_eq!(bound.bind, Some(([127, 0, 0, 1], 7000).into()));
+
         assert!(network(&format!("[relay]\n{urls}")).is_err());
         assert!(network("[relay]\nmode = \"custom\"").is_err());
         assert!(network("[relay]\nmode = \"custom\"\nurls = [\"::\"]").is_err());
@@ -204,6 +221,7 @@ mod tests {
     fn mistakes_are_reported() {
         for mistake in [
             "[clipbord]",
+            "[network]\nbind = \"localhost\"",
             "[clipboard]\nbackend = \"x12\"",
             "[windows]\nx = 1",
         ] {
