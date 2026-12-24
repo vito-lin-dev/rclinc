@@ -43,3 +43,10 @@ One entry per finished milestone.
 - Last commit: `d3df5c6`
 - Tests: 101 passed, 0 ignored
 - Open items: none
+
+## M7
+
+- Finished: 2026-12-25 02:41 +0800
+- Last commit: `7f1ce9b`
+- Tests: 112 passed, 1 ignored
+- Open items: none; cross checks for Linux and Windows pass, no backend was executed
