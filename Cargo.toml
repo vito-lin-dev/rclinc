@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rclinc-core",
+    "crates/rclinc-clipboard",
+    "crates/rclinc-net",
+    "crates/rclinc-daemon",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+rclinc-core = { path = "crates/rclinc-core" }
+rclinc-clipboard = { path = "crates/rclinc-clipboard" }
+rclinc-net = { path = "crates/rclinc-net" }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"

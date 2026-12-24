@@ -1,0 +1,10 @@
+[package]
+name = "rclinc-net"
+description = "iroh based networking for rclinc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

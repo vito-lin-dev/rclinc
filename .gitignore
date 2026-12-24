@@ -1,0 +1,7 @@
+/target/
+*.key
+/data/
+.DS_Store
+.idea/
+.vscode/
+*.swp

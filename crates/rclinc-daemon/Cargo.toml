@@ -1,0 +1,14 @@
+[package]
+name = "rclinc-daemon"
+description = "The rclinc daemon and command line tool"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rclinc"
+path = "src/main.rs"
