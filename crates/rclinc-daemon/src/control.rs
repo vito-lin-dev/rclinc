@@ -8,7 +8,7 @@ use std::{io, path::Path, time::Duration};
 use anyhow::{Context, bail};
 use rclinc_clipboard::platform::{ControlListener, ControlStream, connect_control};
 use rclinc_core::{
-    Command, DeviceId,
+    Command, DeviceId, PairingCode,
     codec::{HEADER_BYTES, decode_payload, encode_frame, payload_length},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -21,7 +21,9 @@ use zeroize::Zeroizing;
 
 pub use crate::{
     events::LoggedEvent,
-    report::{ClipboardReport, GroupReport, HistoryReport, PeerReport, StatusReport},
+    report::{
+        ClipboardReport, GroupReport, HistoryReport, PairingReport, PeerReport, StatusReport,
+    },
 };
 
 /// Large enough for `push` with a text of the maximum size.
@@ -30,7 +32,7 @@ const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
 /// Large enough for a full history of texts of the maximum size.
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
-/// How long either side may take to answer.
+/// How long either side may take for anything that needs no other device.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What the command line can ask for.
@@ -51,6 +53,30 @@ pub enum Request {
     Events,
     /// Change something.
     Command(Command),
+    /// Get a pairing code to enter on a new device.
+    PairStart,
+    /// How the pairing started last is going.
+    PairStatus,
+    /// Make the pairing code void.
+    PairStop,
+    /// Enter a pairing code shown by a member.
+    PairJoin {
+        /// The code.
+        code: PairingCode,
+        /// The member; searched on the local network if absent.
+        peer: Option<DeviceId>,
+    },
+}
+
+impl Request {
+    /// How long the daemon may take to answer.
+    fn patience(&self) -> Duration {
+        match self {
+            // Includes the search for the other device.
+            Self::PairJoin { .. } => Duration::from_secs(60),
+            _ => TIMEOUT,
+        }
+    }
 }
 
 /// What the daemon answers.
@@ -66,6 +92,12 @@ pub enum Response {
     History(Vec<HistoryReport>),
     /// Answer to [`Request::Events`].
     Events(Vec<LoggedEvent>),
+    /// Answer to [`Request::PairStart`].
+    PairingCode(PairingCode),
+    /// Answer to [`Request::PairStatus`].
+    Pairing(PairingReport),
+    /// Answer to [`Request::PairJoin`]: joining through this member.
+    Paired(DeviceId),
     /// The command was carried out.
     Done,
     /// The request failed for the given reason.
@@ -115,7 +147,7 @@ pub async fn request(data_dir: &Path, request: &Request) -> anyhow::Result<Optio
         write_frame(&mut stream, request, MAX_REQUEST_BYTES).await?;
         read_frame(&mut stream, MAX_RESPONSE_BYTES).await
     };
-    match timeout(TIMEOUT, exchange).await {
+    match timeout(request.patience() + TIMEOUT, exchange).await {
         Ok(response) => response
             .context("the daemon did not answer properly")
             .map(Some),
@@ -130,10 +162,8 @@ pub(crate) async fn serve(listener: ControlListener, requests: mpsc::Sender<Pend
             Ok(stream) => {
                 let requests = requests.clone();
                 tokio::spawn(async move {
-                    match timeout(TIMEOUT, answer(stream, requests)).await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(error)) => tracing::debug!("control connection: {error:#}"),
-                        Err(_) => tracing::debug!("control connection timed out"),
+                    if let Err(error) = answer(stream, requests).await {
+                        tracing::debug!("control connection: {error:#}");
                     }
                 });
             }
@@ -150,8 +180,12 @@ async fn answer(
     mut stream: ControlStream,
     requests: mpsc::Sender<PendingRequest>,
 ) -> anyhow::Result<()> {
-    let request = read_frame(&mut stream, MAX_REQUEST_BYTES).await?;
+    let request = read_frame(&mut stream, MAX_REQUEST_BYTES);
+    let request: Request = timeout(TIMEOUT, request).await??;
+    let patience = request.patience();
     let (sender, response) = oneshot::channel();
     requests.send((request, sender)).await?;
-    write_frame(&mut stream, &response.await?, MAX_RESPONSE_BYTES).await
+    let response = timeout(patience, response).await??;
+    let answer = write_frame(&mut stream, &response, MAX_RESPONSE_BYTES);
+    timeout(TIMEOUT, answer).await?
 }

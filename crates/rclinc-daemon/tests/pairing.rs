@@ -1,0 +1,122 @@
+//! Pairing complete daemons with a one-time code.
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+mod support;
+
+use rclinc_core::{Command, PairingCode, Sensitivity};
+use rclinc_daemon::control::{PairingReport, Request, Response};
+use rclinc_net::MemoryLookup;
+use support::{Device, name};
+
+/// A device with a group and one without.
+async fn member_and_stranger() -> (Device, Device) {
+    let lookup = MemoryLookup::new();
+    let (member, stranger) = (Device::new(&lookup).await, Device::new(&lookup).await);
+    member.command(Command::Init { name: None }).await;
+    (member, stranger)
+}
+
+fn wrong(code: &PairingCode) -> PairingCode {
+    PairingCode::try_from(u32::from(code.clone()) ^ 1).unwrap()
+}
+
+fn assert_failed(response: Response, reason: &str) {
+    match response {
+        Response::Failed(text) => assert!(text.contains(reason), "{text}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_right_code_makes_a_member_that_synchronises() {
+    let (mut a, mut b) = member_and_stranger().await;
+    let (a_id, b_id) = (a.id().await, b.id().await);
+    let code = a.open_pairing().await;
+    assert_eq!(a.pairing().await, PairingReport::Waiting);
+    assert_eq!(b.enter_code(code, a_id).await, Response::Paired(a_id));
+    assert!(matches!(
+        a.pairing().await,
+        PairingReport::Paired { device, .. } if device == b_id
+    ));
+    b.wait_for_status(|status| status.online == 1).await;
+
+    a.clipboard.copy("from a", Sensitivity::NotSensitive);
+    b.wait_for_text("from a").await;
+    b.clipboard.copy("from b", Sensitivity::NotSensitive);
+    a.wait_for_text("from b").await;
+
+    // No stranger was turned away on the way: the member list was complete
+    // before the new device connected.
+    let events = a.events().await;
+    assert!(events.iter().all(|event| !event.warning), "{events:?}");
+    let joined = format!("device {b_id}");
+    let count = events.iter().filter(|e| e.text.contains(&joined)).count();
+    assert_eq!(count, 1);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn invariant_s9_a_wrong_code_is_reported_and_voids_the_code() {
+    let (mut a, mut b) = member_and_stranger().await;
+    let (a_id, b_id) = (a.id().await, b.id().await);
+    let code = a.open_pairing().await;
+    let response = b.enter_code(wrong(&code), a_id).await;
+    assert_failed(response, "the code was wrong");
+    support::eventually(async || matches!(a.pairing().await, PairingReport::Failed(_))).await;
+    let events = a.events().await;
+    let failure = format!("pairing with {b_id} failed");
+    let reported = events
+        .iter()
+        .any(|e| e.warning && e.text.contains(&failure));
+    assert!(reported, "{events:?}");
+
+    let response = b.enter_code(code, a_id).await;
+    assert_failed(response, "no open pairing window");
+    assert_eq!(a.status().await.members, 1);
+    assert_eq!(b.status().await.members, 0);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn a_cancelled_code_is_void() {
+    let (mut a, mut b) = member_and_stranger().await;
+    let code = a.open_pairing().await;
+    assert_eq!(a.request(Request::PairStop).await, Response::Done);
+    assert_eq!(a.pairing().await, PairingReport::Expired);
+    let response = b.enter_code(code, a.id().await).await;
+    assert_failed(response, "no open pairing window");
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn a_revoked_device_cannot_come_back_with_a_code() {
+    let (mut a, mut b) = member_and_stranger().await;
+    let device = b.id().await;
+    let add = Command::AddMember {
+        device,
+        name: name("b"),
+    };
+    a.command(add).await;
+    let cascade = false;
+    a.command(Command::Revoke { device, cascade }).await;
+    let code = a.open_pairing().await;
+    let response = b.enter_code(code, a.id().await).await;
+    assert_failed(response, "may have been revoked");
+    assert_eq!(a.status().await.members, 1);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn pairing_needs_a_member_on_one_side_and_a_stranger_on_the_other() {
+    let (mut a, mut b) = member_and_stranger().await;
+    let (a_id, b_id) = (a.id().await, b.id().await);
+    let response = b.request(Request::PairStart).await;
+    assert_failed(response, "does not belong to a group");
+    let code = a.open_pairing().await;
+    let response = a.enter_code(code.clone(), b_id).await;
+    assert_failed(response, "already belongs to a group");
+    let response = b.enter_code(code, b_id).await;
+    assert_failed(response, "the id of this device");
+    assert_eq!(a.id().await, a_id);
+    tokio::join!(a.stop(), b.stop());
+}

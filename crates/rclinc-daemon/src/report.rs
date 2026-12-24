@@ -41,6 +41,24 @@ pub enum GroupReport {
     Revoked,
 }
 
+/// Answer to a question about a pairing code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PairingReport {
+    /// Nobody has used the code yet.
+    Waiting,
+    /// The device is a member now.
+    Paired {
+        /// The device.
+        device: DeviceId,
+        /// Its name.
+        name: DeviceName,
+    },
+    /// Somebody used up the code without success.
+    Failed(String),
+    /// The code is no longer valid.
+    Expired,
+}
+
 /// State of the clipboard backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipboardReport {

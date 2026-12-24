@@ -5,10 +5,13 @@
 use std::{path::Path, time::Duration};
 
 use rclinc_clipboard::MockClipboard;
-use rclinc_core::{Command, DeviceId, DeviceName};
+use rclinc_core::{Command, DeviceId, DeviceName, PairingCode};
 use rclinc_daemon::{
     Daemon, DaemonSetup, DataDir,
-    control::{self, HistoryReport, LoggedEvent, PeerReport, Request, Response, StatusReport},
+    control::{
+        self, HistoryReport, LoggedEvent, PairingReport, PeerReport, Request, Response,
+        StatusReport,
+    },
 };
 use rclinc_net::{MemoryLookup, NetConfig};
 use tempfile::TempDir;
@@ -86,6 +89,25 @@ impl Device {
         }
     }
 
+    pub async fn open_pairing(&self) -> PairingCode {
+        match self.request(Request::PairStart).await {
+            Response::PairingCode(code) => code,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub async fn enter_code(&self, code: PairingCode, sponsor: DeviceId) -> Response {
+        let peer = Some(sponsor);
+        self.request(Request::PairJoin { code, peer }).await
+    }
+
+    pub async fn pairing(&self) -> PairingReport {
+        match self.request(Request::PairStatus).await {
+            Response::Pairing(report) => report,
+            other => panic!("{other:?}"),
+        }
+    }
+
     pub async fn status(&self) -> StatusReport {
         match self.request(Request::Status).await {
             Response::Status(status) => status,
@@ -122,13 +144,7 @@ impl Device {
 
     /// Asks for the status until it is as expected.
     pub async fn wait_for_status(&self, expected: impl Fn(&StatusReport) -> bool) {
-        let poll = async {
-            let mut interval = tokio::time::interval(Duration::from_millis(20));
-            while !expected(&self.status().await) {
-                interval.tick().await;
-            }
-        };
-        timeout(PATIENCE, poll).await.unwrap();
+        eventually(async || expected(&self.status().await)).await;
     }
 
     /// Waits until the clipboard contains `text`.
@@ -137,6 +153,17 @@ impl Device {
             .await
             .unwrap();
     }
+}
+
+/// Asks again and again until the answer is yes.
+pub async fn eventually(condition: impl AsyncFn() -> bool) {
+    let poll = async {
+        let mut interval = tokio::time::interval(Duration::from_millis(20));
+        while !condition().await {
+            interval.tick().await;
+        }
+    };
+    timeout(PATIENCE, poll).await.unwrap();
 }
 
 pub fn name(name: &str) -> DeviceName {

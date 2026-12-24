@@ -3,19 +3,20 @@
 use std::{
     io::{self, Write},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
-use rclinc_core::{ClipText, Command, DeviceId, DeviceName};
+use rclinc_core::{ClipText, Command, DeviceId, DeviceName, PAIRING_WINDOW, PairingCode};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
     Daemon, DaemonSetup, DataDir,
     control::{
-        self, GroupReport, HistoryReport, LoggedEvent, PeerReport, Request, Response, StatusReport,
+        self, GroupReport, HistoryReport, LoggedEvent, PairingReport, PeerReport, Request,
+        Response, StatusReport,
     },
     daemon::answer_offline,
 };
@@ -50,6 +51,11 @@ enum Subcommands {
     Peers {
         #[command(subcommand)]
         command: Option<PeersCommand>,
+    },
+    /// Add a device to the group with a one-time code.
+    Pair {
+        #[command(subcommand)]
+        command: PairCommand,
     },
     /// Join the group of a member that already added this device.
     Join {
@@ -93,6 +99,20 @@ enum PeersCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum PairCommand {
+    /// On a member: show a code and wait for the new device to enter it.
+    Start,
+    /// On the new device: enter the code shown by a member.
+    Join {
+        /// The six digits.
+        code: PairingCode,
+        /// Id of the member, if it is not on the same local network.
+        #[arg(long, value_name = "DEVICE")]
+        peer: Option<DeviceId>,
+    },
+}
+
 /// Lets clap validate device names.
 #[derive(Debug, Clone)]
 struct DeviceNameArg(DeviceName);
@@ -125,6 +145,9 @@ pub fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         match cli.command {
             Subcommands::Daemon => run_daemon(&data_dir).await,
+            Subcommands::Pair {
+                command: PairCommand::Start,
+            } => sponsor(&data_dir).await,
             command => {
                 let response = ask(&data_dir, into_request(command)).await?;
                 print(response)
@@ -133,7 +156,8 @@ pub fn main() -> anyhow::Result<()> {
     })
 }
 
-/// Translates everything but `daemon`, which is not a request.
+/// Translates everything that is a single request, which `daemon` and
+/// `pair start` are not.
 fn into_request(command: Subcommands) -> Request {
     match command {
         Subcommands::Init { name } => Request::Command(Command::Init {
@@ -148,6 +172,12 @@ fn into_request(command: Subcommands) -> Request {
             device,
             name: name.0,
         }),
+        Subcommands::Pair {
+            command: PairCommand::Start,
+        } => Request::PairStart,
+        Subcommands::Pair {
+            command: PairCommand::Join { code, peer },
+        } => Request::PairJoin { code, peer },
         Subcommands::Join { device } => Request::Command(Command::Join(device)),
         Subcommands::History { show } => Request::History { show },
         Subcommands::Clear => Request::Command(Command::ClearHistory),
@@ -167,6 +197,34 @@ async fn ask(data_dir: &Path, request: Request) -> anyhow::Result<Response> {
     match DataDir::open(data_dir)? {
         Ok(data_dir) => answer_offline(&data_dir, request),
         Err(_) => bail!("the daemon is starting or stopping; try again in a moment"),
+    }
+}
+
+/// Shows a pairing code and waits until it has been used.
+async fn sponsor(data_dir: &Path) -> anyhow::Result<()> {
+    let code = match ask(data_dir, Request::PairStart).await? {
+        Response::PairingCode(code) => code,
+        response => return print(response),
+    };
+    write_out(&format!(
+        "Run this on the new device within {} minutes:\n\n    rclinc pair join {code}\n\n",
+        PAIRING_WINDOW.as_secs() / 60
+    ))?;
+    let outcome = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            match ask(data_dir, Request::PairStatus).await? {
+                Response::Pairing(PairingReport::Waiting) => {}
+                response => return anyhow::Ok(response),
+            }
+        }
+    };
+    tokio::select! {
+        response = outcome => print(response?),
+        _ = platform::terminated() => {
+            ask(data_dir, Request::PairStop).await?;
+            bail!("cancelled; the code is void")
+        }
     }
 }
 
@@ -192,6 +250,16 @@ fn print(response: Response) -> anyhow::Result<()> {
         Response::Failed(reason) => bail!(reason),
         Response::Done => return Ok(()),
         Response::Id(id) => format!("{id}\n"),
+        Response::PairingCode(code) => format!("{code}\n"),
+        Response::Pairing(PairingReport::Waiting) => "waiting for the new device\n".to_owned(),
+        Response::Pairing(PairingReport::Paired { device, name }) => {
+            format!("added {name} ({device})\n")
+        }
+        Response::Pairing(PairingReport::Failed(reason)) => {
+            bail!("pairing failed: {reason}; the code is void")
+        }
+        Response::Pairing(PairingReport::Expired) => bail!("the code is no longer valid"),
+        Response::Paired(sponsor) => format!("paired, joining the group through {sponsor}\n"),
         Response::Status(status) => format_status(&status),
         Response::Peers(peers) => peers.iter().map(format_peer).collect(),
         Response::History(entries) => entries.iter().map(format_entry).collect(),
@@ -204,6 +272,10 @@ fn print(response: Response) -> anyhow::Result<()> {
                 .collect()
         }
     };
+    write_out(&text)
+}
+
+fn write_out(text: &str) -> anyhow::Result<()> {
     match io::stdout().write_all(text.as_bytes()) {
         // The reader, `head` for instance, has seen enough.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
@@ -314,6 +386,9 @@ mod tests {
             "peers",
             &format!("peers add {id} --name box"),
             &format!("join {id}"),
+            "pair start",
+            "pair join 012345",
+            &format!("pair join 012345 --peer {id}"),
             "history --show",
             "clear",
             &format!("revoke {id} --cascade"),

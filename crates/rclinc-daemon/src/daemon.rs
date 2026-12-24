@@ -8,17 +8,18 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Engine, Event, GroupStatus, Input,
-    Severity,
+    PAIRING_WINDOW, PairingCode, Severity,
 };
-use rclinc_net::{EndpointAddr, NetConfig, NetEvent, Network, Peers};
+use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers};
 use tokio::{
     sync::{mpsc, oneshot},
-    task::JoinHandle,
+    task::{JoinError as JoinTaskError, JoinHandle, JoinSet},
+    time::Instant,
 };
 
 use crate::{
     DataDir,
-    control::{self, ClipboardReport, PendingRequest, Request, Response},
+    control::{self, ClipboardReport, PairingReport, PendingRequest, Request, Response},
     events::EventLog,
     report,
 };
@@ -75,6 +76,8 @@ impl Daemon {
             network,
             clipboard,
             events: EventLog::default(),
+            sponsoring: None,
+            joins: JoinSet::new(),
             peers: Peers::default(),
         };
         tracing::info!(id = %running.engine.id(), "daemon started");
@@ -128,6 +131,16 @@ struct Running {
     events: EventLog,
     /// What the network was last told.
     peers: Peers,
+    /// The pairing code handed out last.
+    sponsoring: Option<Sponsoring>,
+    /// An attempt to pair by entering a code. At most one.
+    joins: JoinSet<(Result<DeviceId, JoinError>, oneshot::Sender<Response>)>,
+}
+
+struct Sponsoring {
+    closes_at: Instant,
+    /// Set once the code has been used.
+    outcome: Option<PairingReport>,
 }
 
 impl Running {
@@ -144,11 +157,16 @@ impl Running {
                 _ = &mut stopped => break Ok(()),
                 Some(event) = net_events.recv() => self.on_net_event(event),
                 Some(change) = changes.recv() => self.on_clipboard_change(change),
-                Some((request, sender)) = requests.recv() => {
-                    self.answer(request).map(|response| {
+                Some(joined) = self.joins.join_next() => self.on_joined(joined),
+                Some((request, sender)) = requests.recv() => match request {
+                    Request::PairJoin { code, peer } => {
+                        self.start_joining(code, peer, sender);
+                        Ok(())
+                    }
+                    request => self.answer(request).map(|response| {
                         let _ = sender.send(response);
-                    })
-                }
+                    }),
+                },
             };
             if step.is_err() {
                 break step;
@@ -177,6 +195,7 @@ impl Running {
             NetEvent::Paired { device, name } => return self.on_paired(device, name),
             NetEvent::PairingFailed(device, error) => {
                 self.events.record(&Event::PairingFailed { device, error });
+                self.finish_sponsoring(PairingReport::Failed(error.to_string()));
                 return Ok(());
             }
         };
@@ -186,7 +205,10 @@ impl Running {
 
     /// A device entered our pairing code: make it a member, then tell it.
     fn on_paired(&mut self, device: DeviceId, name: DeviceName) -> anyhow::Result<()> {
-        let result = self.engine.execute(Command::AddMember { device, name });
+        let result = self.engine.execute(Command::AddMember {
+            device,
+            name: name.clone(),
+        });
         let admitted = match result {
             Ok(actions) => {
                 self.perform(actions)?;
@@ -199,7 +221,88 @@ impl Running {
                 false
             }
         };
+        if admitted {
+            self.finish_sponsoring(PairingReport::Paired { device, name });
+        }
         self.network.admit(device, admitted);
+        Ok(())
+    }
+
+    fn finish_sponsoring(&mut self, outcome: PairingReport) {
+        if let Some(sponsoring) = &mut self.sponsoring {
+            sponsoring.outcome = Some(outcome);
+        }
+    }
+
+    fn start_sponsoring(&mut self) -> Response {
+        let problem = match self.engine.status() {
+            GroupStatus::Member => None,
+            GroupStatus::Uninitialized { .. } => Some(CommandError::NotInitialized),
+            GroupStatus::Revoked => Some(CommandError::Revoked),
+        };
+        if let Some(problem) = problem {
+            return Response::Failed(problem.to_string());
+        }
+        self.sponsoring = Some(Sponsoring {
+            closes_at: Instant::now() + PAIRING_WINDOW,
+            outcome: None,
+        });
+        Response::PairingCode(self.network.open_pairing())
+    }
+
+    fn pairing_report(&self) -> PairingReport {
+        match &self.sponsoring {
+            Some(sponsoring) => match &sponsoring.outcome {
+                Some(outcome) => outcome.clone(),
+                None if Instant::now() < sponsoring.closes_at => PairingReport::Waiting,
+                None => PairingReport::Expired,
+            },
+            None => PairingReport::Expired,
+        }
+    }
+
+    /// Enters a code in the background; `sender` gets the answer.
+    fn start_joining(
+        &mut self,
+        code: PairingCode,
+        sponsor: Option<DeviceId>,
+        sender: oneshot::Sender<Response>,
+    ) {
+        let problem = match self.engine.status() {
+            _ if sponsor == Some(self.engine.id()) => Some(CommandError::SameDevice.to_string()),
+            GroupStatus::Member => Some(CommandError::AlreadyInitialized.to_string()),
+            GroupStatus::Revoked => Some(CommandError::Revoked.to_string()),
+            GroupStatus::Uninitialized { .. } if !self.joins.is_empty() => {
+                Some("another attempt to pair is still running".to_owned())
+            }
+            GroupStatus::Uninitialized { .. } => None,
+        };
+        if let Some(problem) = problem {
+            let _ = sender.send(Response::Failed(problem));
+            return;
+        }
+        let name = self.engine.name().clone();
+        let join = self.network.join_with_code(name, code, sponsor);
+        self.joins.spawn(async move { (join.await, sender) });
+    }
+
+    /// The sponsor has added us: fetch the member list from it.
+    fn on_joined(
+        &mut self,
+        joined: Result<(Result<DeviceId, JoinError>, oneshot::Sender<Response>), JoinTaskError>,
+    ) -> anyhow::Result<()> {
+        let (result, sender) = joined.context("pairing crashed")?;
+        let response = match result {
+            Err(error) => Response::Failed(error.to_string()),
+            Ok(sponsor) => match self.engine.execute(Command::Join(sponsor)) {
+                Err(error) => Response::Failed(error.to_string()),
+                Ok(actions) => {
+                    self.perform(actions)?;
+                    Response::Paired(sponsor)
+                }
+            },
+        };
+        let _ = sender.send(response);
         Ok(())
     }
 
@@ -263,6 +366,13 @@ impl Running {
                 Response::Status(report::status(&self.engine, Some(clipboard)))
             }
             Request::Events => Response::Events(self.events.to_vec()),
+            Request::PairStart => self.start_sponsoring(),
+            Request::PairStatus => Response::Pairing(self.pairing_report()),
+            Request::PairStop => {
+                self.network.close_pairing();
+                self.sponsoring = None;
+                Response::Done
+            }
             Request::Command(command) => match self.engine.execute(command) {
                 Ok(actions) => {
                     self.perform(actions)?;
@@ -282,7 +392,12 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         Request::Status => Response::Status(report::status(engine, None)),
         Request::Peers => Response::Peers(report::peers(engine)),
         Request::History { show } => Response::History(report::history(engine, *show)),
-        Request::Events | Request::Command(_) => {
+        Request::Events
+        | Request::Command(_)
+        | Request::PairStart
+        | Request::PairStatus
+        | Request::PairStop
+        | Request::PairJoin { .. } => {
             Response::Failed("the daemon is not running; start it with `rclinc daemon`".to_owned())
         }
     }
