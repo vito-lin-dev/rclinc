@@ -57,3 +57,10 @@ One entry per finished milestone.
 - Last commit: `c0e2836`
 - Tests: 116 passed, 2 ignored
 - Open items: discovery through multicast is implemented but its test is ignored and was not run
+
+## M9
+
+- Finished: 2026-12-25 02:55 +0800
+- Last commit: `4c5920e`
+- Tests: 144 passed, 2 ignored
+- Open items: none; cross checks for Linux and Windows pass; the search over mDNS was only tested with simulated announcements
