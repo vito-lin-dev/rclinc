@@ -7,7 +7,10 @@
 
 mod clock;
 pub mod codec;
+mod connection;
 mod device;
+mod engine;
+mod event;
 mod hex;
 mod history;
 mod item;
@@ -16,7 +19,12 @@ mod message;
 mod record;
 
 pub use clock::{ClockExhausted, LamportClock, LamportTs, MAX_COUNTER};
+pub use connection::{Keep, MAX_RETRY_DELAY, choose_connection, retry_delay};
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
+pub use engine::{
+    Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState,
+};
+pub use event::{Event, Severity};
 pub use history::{HISTORY_LEN, History, merge_items};
 pub use item::{
     ClipText, ContentHash, Item, ItemError, MAX_TEXT_BYTES, Refusal, Sensitivity, check_local_text,

@@ -1,0 +1,444 @@
+//! Behaviour of the engine in specific situations.
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+mod support;
+
+use rclinc_core::{
+    ClipText, Command, CommandError, DeviceId, Event, GroupStatus, HISTORY_LEN, Hello, Input, Item,
+    ItemError, LamportTs, MAX_COUNTER, MAX_TEXT_BYTES, Message, Record, Sensitivity,
+};
+use support::{MARKER, World, key, name};
+
+fn changed(text: &str, sensitivity: Sensitivity) -> Input {
+    Input::ClipboardChanged {
+        text: ClipText::new(text),
+        sensitivity,
+    }
+}
+
+fn revoke(device: DeviceId) -> Command {
+    Command::Revoke {
+        device,
+        cascade: false,
+    }
+}
+
+#[test]
+fn a_copied_text_reaches_the_other_clipboards() {
+    let mut world = World::group(3);
+    world.copy(1, "hello 世界");
+    world.settle();
+    for n in 0..3 {
+        assert_eq!(world.history(n), ["hello 世界"]);
+        assert_eq!(world.nodes[n].clipboard.as_deref(), Some("hello 世界"));
+    }
+}
+
+#[test]
+fn own_writes_are_not_sent_again() {
+    let mut world = World::group(2);
+    world.copy(0, "a");
+    world.settle();
+    assert_eq!(world.sent_items(0), 1);
+    assert_eq!(world.sent_items(1), 0);
+}
+
+#[test]
+fn a_late_report_about_an_older_write_is_not_mistaken_for_a_copy() {
+    let mut world = World::group(2);
+    world
+        .command(0, Command::Push(ClipText::new("first")))
+        .unwrap();
+    world
+        .command(0, Command::Push(ClipText::new("second")))
+        .unwrap();
+    // Both items are written before the first change report comes in.
+    world.settle();
+    assert_eq!(world.sent_items(1), 0);
+    assert_eq!(world.history(1), ["second", "first"]);
+}
+
+#[test]
+fn copying_a_text_again_moves_it_to_the_top() {
+    let mut world = World::group(2);
+    for text in ["a", "b", "a", "a"] {
+        world.copy(0, text);
+        world.settle();
+    }
+    assert_eq!(world.history(1), ["a", "b"]);
+    assert_eq!(world.sent_items(0), 3, "the repeated copy is not sent");
+}
+
+#[test]
+fn a_user_can_copy_back_a_text_that_was_received_earlier() {
+    let mut world = World::group(2);
+    for text in ["remote 1", "remote 2"] {
+        world.copy(0, text);
+        world.settle();
+    }
+    world.copy(1, "remote 1");
+    world.settle();
+    assert_eq!(world.history(0), ["remote 1", "remote 2"]);
+    assert_eq!(world.nodes[0].clipboard.as_deref(), Some("remote 1"));
+}
+
+#[test]
+fn invariant_s5_sensitive_text_enters_no_history_and_is_not_sent() {
+    let mut world = World::group(2);
+    let sent = world.nodes[0].sent.len();
+    let secret = format!("{MARKER}secret");
+    world.input(0, changed(&secret, Sensitivity::Sensitive));
+    world.settle();
+    assert!(world.history(0).is_empty());
+    assert!(world.history(1).is_empty());
+    assert_eq!(world.nodes[0].sent.len(), sent);
+    assert_eq!(world.nodes[0].engine.counters().sensitive, 1);
+}
+
+#[test]
+fn unsuitable_texts_are_dropped_and_counted() {
+    let mut world = World::group(2);
+    let too_large = "a".repeat(MAX_TEXT_BYTES + 1);
+    world.input(0, changed("", Sensitivity::NotSensitive));
+    world.input(0, changed(&too_large, Sensitivity::NotSensitive));
+    world.input(0, changed("fine", Sensitivity::Unknown));
+    world.settle();
+    assert_eq!(world.history(1), ["fine"]);
+    let counters = world.nodes[0].engine.counters();
+    assert_eq!(
+        (
+            counters.sensitive,
+            counters.too_large,
+            counters.unknown_sensitivity
+        ),
+        (0, 1, 1)
+    );
+    assert_eq!(
+        world.command(0, Command::Push(ClipText::new(too_large))),
+        Err(CommandError::UnsuitableText)
+    );
+}
+
+#[test]
+fn a_history_of_maximum_size_items_is_fetched_after_a_restart() {
+    let mut world = World::group(2);
+    for n in 0..HISTORY_LEN {
+        let text = format!("{n}").repeat(MAX_TEXT_BYTES);
+        world
+            .command(0, Command::Push(ClipText::new(text)))
+            .unwrap();
+        world.settle();
+    }
+    let before = world.history(1);
+    assert_eq!(before.len(), HISTORY_LEN);
+
+    world.restart(1);
+    assert!(world.history(1).is_empty());
+    world.connect_all();
+    world.settle();
+    assert!(world.history(1) == before);
+}
+
+#[test]
+fn a_restarted_device_continues_its_clock() {
+    let mut world = World::group(2);
+    world.copy(0, "before");
+    world.settle();
+    let before = world.nodes[1].engine.persistent_state().counter;
+    world.restart(1);
+    // Still offline: the new item must nevertheless be the newest one.
+    world.copy(1, "after");
+    world.settle();
+    assert!(world.nodes[1].engine.history().top().unwrap().ts.counter > before);
+    world.connect_all();
+    world.settle();
+    assert_eq!(world.history(0), ["after", "before"]);
+}
+
+#[test]
+fn clearing_reaches_everyone_and_leaves_the_clipboard_alone() {
+    let mut world = World::group(3);
+    world.copy(0, "a");
+    world.settle();
+    world.disconnect(0, 2);
+    world.disconnect(1, 2);
+    world.command(1, Command::ClearHistory).unwrap();
+    world.settle();
+    assert!(world.history(0).is_empty());
+    assert_eq!(world.history(2), ["a"], "still offline");
+
+    world.connect_all();
+    world.settle();
+    for n in 0..3 {
+        assert!(world.history(n).is_empty());
+        assert_eq!(world.nodes[n].clipboard.as_deref(), Some("a"));
+    }
+    // The mark survives a restart.
+    world.restart(1);
+    world.connect_all();
+    world.settle();
+    assert!(world.history(1).is_empty());
+}
+
+#[test]
+fn new_members_are_announced_with_their_introducer() {
+    let mut world = World::new(3);
+    world.command(0, Command::Init).unwrap();
+    for (introducer, device) in [(0, 1), (1, 2)] {
+        world.add_member(introducer, device);
+        let sponsor = world.id(introducer);
+        world.command(device, Command::Join(sponsor)).unwrap();
+        world.connect(introducer, device);
+        world.settle();
+    }
+    let expected = Event::DeviceJoined {
+        device: world.id(2),
+        name: name(2),
+        introducer: world.id(1),
+        introducer_revoked: false,
+    };
+    assert!(world.nodes[0].events.contains(&expected));
+    assert_eq!(world.nodes[2].engine.status(), GroupStatus::Member);
+    // Device 0 trusts device 2 without ever having paired with it.
+    assert!(world.nodes[0].engine.allowed_peers().contains(&world.id(2)));
+}
+
+#[test]
+fn a_revoked_device_is_disconnected_and_learns_about_it() {
+    let mut world = World::group(3);
+    let revoked = world.id(2);
+    world.command(0, revoke(revoked)).unwrap();
+    world.settle();
+    assert!(!world.is_connected(0, 2));
+    assert!(!world.is_connected(1, 2));
+    assert!(world.is_connected(0, 1));
+    assert_eq!(world.nodes[2].engine.status(), GroupStatus::Revoked);
+    assert!(world.nodes[2].events.contains(&Event::LocalDeviceRevoked));
+
+    world.copy(0, "after the revocation");
+    world.copy(2, "from the revoked device");
+    world.settle();
+    assert_eq!(world.history(1), ["after the revocation"]);
+    assert!(world.history(2).is_empty());
+    assert_eq!(
+        world.command(2, Command::ClearHistory),
+        Err(CommandError::Revoked)
+    );
+}
+
+#[test]
+fn a_device_revoked_while_offline_gets_no_history() {
+    let mut world = World::group(3);
+    // Device 1 has not heard of the revocation when device 2 connects to it.
+    world.disconnect(0, 1);
+    world.disconnect(1, 2);
+    world.disconnect(0, 2);
+    let revoked = world.id(2);
+    world.command(0, revoke(revoked)).unwrap();
+    world.copy(0, "secret plans");
+    world.settle();
+    world.connect(0, 1);
+    world.settle();
+    let sent = world.nodes[1].sent.len();
+    world.connect(1, 2);
+    world.settle();
+    assert!(!world.is_connected(1, 2));
+    assert_eq!(world.nodes[1].sent.len(), sent);
+    assert!(world.history(2).is_empty());
+}
+
+#[test]
+fn membership_is_settled_before_any_history_is_sent() {
+    let mut world = World::group(2);
+    world.copy(0, "secret plans");
+    world.settle();
+    world.disconnect(0, 1);
+    // Device 1 knows of its own revocation, device 0 does not yet.
+    let own = world.id(1);
+    world.restart(1);
+    let records = {
+        let ts = LamportTs {
+            counter: 50,
+            device: own,
+        };
+        vec![Record::revoke(&key(1), own, ts)]
+    };
+    let hello = Hello {
+        version: 1,
+        name: name(1),
+        counter: 50,
+        cleared_up_to: None,
+        history: Vec::new(),
+        membership: [0; 32],
+    };
+    let sent = world.nodes[0].sent.len();
+    world.input(0, Input::PeerConnected(own));
+    for message in [Message::Hello(hello), Message::MembershipRecords(records)] {
+        world.input(0, Input::MessageReceived { from: own, message });
+    }
+    let after = &world.nodes[0].sent[sent..];
+    assert!(matches!(
+        after,
+        [
+            Message::Hello(_),
+            Message::MembershipRecords(_),
+            Message::Bye { .. }
+        ]
+    ));
+}
+
+#[test]
+fn cascading_revocation_removes_introduced_devices() {
+    let mut world = World::group(2);
+    for (by, device) in [(1, 5), (0, 6)] {
+        world.add_member(by, device);
+        world.settle();
+    }
+    let device = world.id(1);
+    let cascade = Command::Revoke {
+        device,
+        cascade: true,
+    };
+    world.command(0, cascade).unwrap();
+    let members: Vec<_> = world.nodes[0].engine.membership().members().collect();
+    assert_eq!(members.len(), 2);
+    assert!(world.nodes[0].engine.membership().is_revoked(&key(5).id()));
+    assert_eq!(
+        world.command(0, revoke(device)),
+        Err(CommandError::DeviceRevoked)
+    );
+}
+
+#[test]
+fn joining_requires_having_been_added() {
+    let mut world = World::new(2);
+    world.command(0, Command::Init).unwrap();
+    let sponsor = world.id(0);
+    world.command(1, Command::Join(sponsor)).unwrap();
+    // A sponsor that sends records without the new device is not accepted.
+    let genesis = world.nodes[0]
+        .engine
+        .membership()
+        .records()
+        .cloned()
+        .collect();
+    world.input(1, Input::PeerConnected(sponsor));
+    let hello = Hello {
+        version: 1,
+        name: name(0),
+        counter: 1,
+        cleared_up_to: None,
+        history: Vec::new(),
+        membership: [9; 32],
+    };
+    for message in [Message::Hello(hello), Message::MembershipRecords(genesis)] {
+        let from = sponsor;
+        world.input(1, Input::MessageReceived { from, message });
+    }
+    assert!(matches!(
+        world.nodes[1].events[..],
+        [Event::JoinFailed { .. }]
+    ));
+    assert_eq!(
+        world.nodes[1].engine.status(),
+        GroupStatus::Uninitialized { joining: None }
+    );
+}
+
+#[test]
+fn commands_are_refused_in_the_wrong_state() {
+    let mut world = World::group(2);
+    let (own, other) = (world.id(0), world.id(1));
+    assert_eq!(
+        world.command(0, Command::Init),
+        Err(CommandError::AlreadyInitialized)
+    );
+    assert_eq!(
+        world.command(0, Command::Join(other)),
+        Err(CommandError::AlreadyInitialized)
+    );
+    let add = Command::AddMember {
+        device: other,
+        name: name(1),
+    };
+    assert_eq!(world.command(0, add), Err(CommandError::AlreadyMember));
+    assert_eq!(
+        world.command(0, revoke(key(9).id())),
+        Err(CommandError::NotMember)
+    );
+
+    let mut fresh = World::new(1);
+    assert_eq!(
+        fresh.command(0, Command::ClearHistory),
+        Err(CommandError::NotInitialized)
+    );
+    assert_eq!(
+        fresh.command(0, Command::Join(own)),
+        Err(CommandError::SameDevice)
+    );
+}
+
+#[test]
+fn bad_items_are_dropped_one_by_one() {
+    let mut world = World::group(2);
+    let (sender, stranger) = (world.id(1), key(9).id());
+    let item = |counter, device| {
+        let ts = LamportTs { counter, device };
+        Item::new(ts, ClipText::new(format!("item {counter}")))
+    };
+    let mut forged = item(21, sender);
+    forged.text = ClipText::new("something else");
+    let items = vec![
+        item(20, sender),
+        forged,
+        item(22, stranger),
+        item(23, sender),
+    ];
+    world.input(
+        0,
+        Input::MessageReceived {
+            from: sender,
+            message: Message::HistoryItems(items),
+        },
+    );
+    assert_eq!(world.history(0), ["item 23", "item 20"]);
+    let dropped: Vec<_> = world.nodes[0]
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::ItemDropped { error, .. } => Some(*error),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dropped, [ItemError::HashMismatch, ItemError::UnknownOrigin]);
+}
+
+#[test]
+fn protocol_violations_end_the_connection() {
+    let up_to = LamportTs {
+        counter: MAX_COUNTER + 1,
+        device: key(1).id(),
+    };
+    let violations = [
+        Message::Hello(Hello {
+            version: 1,
+            name: name(1),
+            counter: 1,
+            cleared_up_to: None,
+            history: Vec::new(),
+            membership: [0; 32],
+        }),
+        Message::ClearHistory { up_to },
+    ];
+    for message in violations {
+        let mut world = World::group(2);
+        let from = world.id(1);
+        world.input(0, Input::MessageReceived { from, message });
+        world.settle();
+        assert!(!world.is_connected(0, 1));
+        assert!(matches!(
+            world.nodes[0].events.last(),
+            Some(Event::ProtocolViolation { .. })
+        ));
+    }
+}

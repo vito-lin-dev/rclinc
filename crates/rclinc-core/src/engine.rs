@@ -1,0 +1,879 @@
+//! The sync engine: a state machine without any I/O.
+//!
+//! Inputs go in, actions come out. The caller executes the actions in order
+//! and must finish [`Action::SaveState`] before sending anything after it, so
+//! that a timestamp is never reused after a crash.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::{
+    ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Event, Hello, History, Item,
+    ItemError, LamportClock, LamportTs, MAX_COUNTER, Membership, MembershipChange,
+    MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, Record, Refusal, Sensitivity,
+    check_local_text,
+};
+
+/// How many of our own clipboard writes may await their change report.
+const MAX_PENDING_WRITES: usize = 16;
+
+/// Everything the engine needs to survive a restart. Contains no clipboard
+/// content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistentState {
+    /// Name of this device.
+    pub name: DeviceName,
+    /// Lamport counter.
+    pub counter: u64,
+    /// Clear mark.
+    pub cleared_up_to: Option<LamportTs>,
+    /// Membership records.
+    pub records: Vec<Record>,
+}
+
+impl PersistentState {
+    /// State of a device that has not joined any group.
+    pub fn new(name: DeviceName) -> Self {
+        Self {
+            name,
+            counter: 0,
+            cleared_up_to: None,
+            records: Vec::new(),
+        }
+    }
+}
+
+/// Something that happened outside the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    /// The local clipboard has new text.
+    ClipboardChanged {
+        /// The text. Backends may leave it empty if it is sensitive.
+        text: ClipText,
+        /// What the backend knows about its sensitivity.
+        sensitivity: Sensitivity,
+    },
+    /// A connection to a device is ready for messages.
+    PeerConnected(DeviceId),
+    /// The connection to a device is gone.
+    PeerDisconnected(DeviceId),
+    /// A message arrived.
+    MessageReceived {
+        /// The device at the other end of the connection.
+        from: DeviceId,
+        /// The message.
+        message: Message,
+    },
+}
+
+/// Something the user asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Found a new group with this device as its first member.
+    Init,
+    /// Join the group of a member that already added this device.
+    Join(DeviceId),
+    /// Add a device to the group.
+    AddMember {
+        /// The new device.
+        device: DeviceId,
+        /// Its name.
+        name: DeviceName,
+    },
+    /// Revoke a member.
+    Revoke {
+        /// The member to revoke.
+        device: DeviceId,
+        /// Also revoke everything it introduced.
+        cascade: bool,
+    },
+    /// Clear the history on all devices.
+    ClearHistory,
+    /// Treat a text as copied on this device.
+    Push(ClipText),
+}
+
+/// Why a command was not carried out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum CommandError {
+    /// The device has no group yet.
+    #[error("this device does not belong to a group yet; run `rclinc init` or join one")]
+    NotInitialized,
+    /// The device already has a group.
+    #[error("this device already belongs to a group")]
+    AlreadyInitialized,
+    /// This device has been revoked.
+    #[error("this device has been revoked; it needs a new identity to join again")]
+    Revoked,
+    /// The device is already a member.
+    #[error("that device is already a member")]
+    AlreadyMember,
+    /// The device has been revoked and can never return.
+    #[error("that device has been revoked; it needs a new identity to join again")]
+    DeviceRevoked,
+    /// The device is not a member.
+    #[error("that device is not a member")]
+    NotMember,
+    /// The command makes no sense for the local device.
+    #[error("that is the id of this device")]
+    SameDevice,
+    /// The text cannot be synchronised.
+    #[error("the text is empty or larger than 1 MiB")]
+    UnsuitableText,
+    /// The records could not be extended.
+    #[error(transparent)]
+    Membership(#[from] MembershipError),
+    /// The logical clock cannot advance any more.
+    #[error(transparent)]
+    ClockExhausted(#[from] crate::ClockExhausted),
+}
+
+/// Something the caller has to do for the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Store [`Engine::persistent_state`] before executing later actions.
+    SaveState,
+    /// Put a text into the local clipboard.
+    WriteClipboard(ClipText),
+    /// Send a message to one or more connected devices.
+    Send {
+        /// The receivers.
+        to: Vec<DeviceId>,
+        /// The message.
+        message: Message,
+    },
+    /// Say goodbye, then close the connection to a device.
+    Disconnect {
+        /// The device.
+        peer: DeviceId,
+        /// The reason to give.
+        reason: ByeReason,
+    },
+    /// Record an event.
+    Event(Event),
+}
+
+/// Relation of this device to a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupStatus {
+    /// No group yet; `joining` names the member we try to join through.
+    Uninitialized {
+        /// The member to contact, if a join is under way.
+        joining: Option<DeviceId>,
+    },
+    /// Member of a group.
+    Member,
+    /// Revoked. Nothing is synchronised any more.
+    Revoked,
+}
+
+/// Counts of local clipboard changes that needed special treatment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Counters {
+    /// Dropped because they were marked as sensitive.
+    pub sensitive: u64,
+    /// Dropped because they were too large.
+    pub too_large: u64,
+    /// Synchronised although the backend cannot recognise sensitive content.
+    pub unknown_sensitivity: u64,
+}
+
+/// Progress of the conversation with one connected device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Phase {
+    /// Our `Hello` is out, theirs is missing.
+    AwaitHello,
+    /// Membership differs; their records are missing. Remembers what their
+    /// `Hello` said for when they arrive.
+    AwaitRecords {
+        known: Vec<LamportTs>,
+        cleared_up_to: Option<LamportTs>,
+    },
+    /// Membership is settled; history flows freely.
+    Active,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Peer {
+    phase: Phase,
+    /// Digest of the record set the peer will have after processing what we
+    /// sent, as far as we know.
+    announced_membership: MembershipDigest,
+    /// The clear mark the peer has learnt from us.
+    announced_clear: Option<LamportTs>,
+}
+
+/// The state machine.
+#[derive(Debug)]
+pub struct Engine {
+    key: DeviceKey,
+    id: DeviceId,
+    name: DeviceName,
+    clock: LamportClock,
+    history: History,
+    membership: Membership,
+    joining: Option<DeviceId>,
+    peers: BTreeMap<DeviceId, Peer>,
+    /// Hashes of texts written to the clipboard whose change report is still
+    /// to come, oldest first.
+    pending_writes: VecDeque<ContentHash>,
+    counters: Counters,
+    state_changed: bool,
+}
+
+impl Engine {
+    /// Restores an engine. The history starts empty and is fetched from the
+    /// other members once they connect.
+    pub fn new(key: DeviceKey, state: PersistentState) -> Result<Self, MembershipError> {
+        let id = key.id();
+        let membership = if state.records.is_empty() {
+            Membership::default()
+        } else {
+            let membership = Membership::adopt(state.records, &[])?;
+            if !membership.has_joined(&id) {
+                return Err(MembershipError::NotIncluded);
+            }
+            membership
+        };
+        Ok(Self {
+            key,
+            id,
+            name: state.name,
+            clock: LamportClock::new(state.counter),
+            history: History::new(state.cleared_up_to),
+            membership,
+            joining: None,
+            peers: BTreeMap::new(),
+            pending_writes: VecDeque::new(),
+            counters: Counters::default(),
+            state_changed: false,
+        })
+    }
+
+    /// The part of the state that has to be stored.
+    pub fn persistent_state(&self) -> PersistentState {
+        PersistentState {
+            name: self.name.clone(),
+            counter: self.clock.counter(),
+            cleared_up_to: self.history.cleared_up_to(),
+            records: self.membership.records().cloned().collect(),
+        }
+    }
+
+    /// Id of this device.
+    pub fn id(&self) -> DeviceId {
+        self.id
+    }
+
+    /// Name of this device.
+    pub fn name(&self) -> &DeviceName {
+        &self.name
+    }
+
+    /// The shared history.
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// The membership records and what they mean.
+    pub fn membership(&self) -> &Membership {
+        &self.membership
+    }
+
+    /// Counts of dropped and unclassifiable clipboard changes.
+    pub fn counters(&self) -> Counters {
+        self.counters
+    }
+
+    /// Relation of this device to a group.
+    pub fn status(&self) -> GroupStatus {
+        if self.membership.is_member(&self.id) {
+            GroupStatus::Member
+        } else if self.membership.is_revoked(&self.id) {
+            GroupStatus::Revoked
+        } else {
+            GroupStatus::Uninitialized {
+                joining: self.joining,
+            }
+        }
+    }
+
+    /// Whether `peer` finished the opening exchange and is synchronised.
+    pub fn is_synced_with(&self, peer: &DeviceId) -> bool {
+        self.peers
+            .get(peer)
+            .is_some_and(|peer| peer.phase == Phase::Active)
+    }
+
+    /// The devices this device may exchange messages with: the other members,
+    /// or the one member a join goes through. Everyone else must be refused
+    /// before any message is exchanged.
+    pub fn allowed_peers(&self) -> Vec<DeviceId> {
+        match self.status() {
+            GroupStatus::Member => {
+                let members = self.membership.members().map(|(device, _)| *device);
+                members.filter(|device| *device != self.id).collect()
+            }
+            GroupStatus::Uninitialized { joining } => joining.into_iter().collect(),
+            GroupStatus::Revoked => Vec::new(),
+        }
+    }
+
+    /// Processes an input and returns what has to be done about it.
+    pub fn handle(&mut self, input: Input) -> Vec<Action> {
+        let mut out = Vec::new();
+        match input {
+            Input::ClipboardChanged { text, sensitivity } => {
+                self.on_clipboard_changed(text, sensitivity, &mut out);
+            }
+            Input::PeerConnected(peer) => self.on_connected(peer, &mut out),
+            Input::PeerDisconnected(peer) => {
+                self.peers.remove(&peer);
+            }
+            Input::MessageReceived { from, message } => {
+                self.on_message(from, message, &mut out);
+            }
+        }
+        self.finish(out)
+    }
+
+    /// Carries out a command and returns what has to be done about it.
+    pub fn execute(&mut self, command: Command) -> Result<Vec<Action>, CommandError> {
+        let mut out = Vec::new();
+        match command {
+            Command::Init => {
+                self.require_uninitialized()?;
+                let ts = self.tick()?;
+                let genesis = Record::genesis(&self.key, self.name.clone(), ts);
+                self.joining = None;
+                self.add_records([genesis], &mut out)?;
+            }
+            Command::Join(peer) => {
+                self.require_uninitialized()?;
+                if peer == self.id {
+                    return Err(CommandError::SameDevice);
+                }
+                self.joining = Some(peer);
+                // Forget about a previous attempt through someone else.
+                let others: Vec<_> = self.peers.keys().copied().collect();
+                for other in others.into_iter().filter(|other| *other != peer) {
+                    self.disconnect(other, ByeReason::Shutdown, &mut out);
+                }
+            }
+            Command::AddMember { device, name } => {
+                self.require_member()?;
+                if self.membership.is_revoked(&device) {
+                    return Err(CommandError::DeviceRevoked);
+                }
+                if self.membership.is_member(&device) {
+                    return Err(CommandError::AlreadyMember);
+                }
+                let ts = self.tick()?;
+                let record = Record::join(&self.key, device, name, ts);
+                self.add_records([record], &mut out)?;
+            }
+            Command::Revoke { device, cascade } => {
+                self.require_member()?;
+                self.revoke(device, cascade, &mut out)?;
+            }
+            Command::ClearHistory => {
+                self.require_member()?;
+                let up_to = self.tick()?;
+                self.raise_clear_mark(up_to, None, &mut out);
+            }
+            Command::Push(text) => {
+                self.require_member()?;
+                check_local_text(&text, Sensitivity::NotSensitive)
+                    .map_err(|_| CommandError::UnsuitableText)?;
+                self.add_local_text(text, &mut out)?;
+            }
+        }
+        Ok(self.finish(out))
+    }
+
+    /// Puts the save action first, before anything that relies on it.
+    fn finish(&mut self, mut out: Vec<Action>) -> Vec<Action> {
+        if std::mem::take(&mut self.state_changed) {
+            out.insert(0, Action::SaveState);
+        }
+        out
+    }
+
+    fn tick(&mut self) -> Result<LamportTs, crate::ClockExhausted> {
+        let ts = self.clock.tick(self.id)?;
+        self.state_changed = true;
+        Ok(ts)
+    }
+
+    fn observe(&mut self, counter: u64) {
+        let before = self.clock.counter();
+        self.clock.observe(counter);
+        self.state_changed |= self.clock.counter() != before;
+    }
+
+    fn require_member(&self) -> Result<(), CommandError> {
+        match self.status() {
+            GroupStatus::Member => Ok(()),
+            GroupStatus::Revoked => Err(CommandError::Revoked),
+            GroupStatus::Uninitialized { .. } => Err(CommandError::NotInitialized),
+        }
+    }
+
+    fn require_uninitialized(&self) -> Result<(), CommandError> {
+        match self.status() {
+            GroupStatus::Uninitialized { .. } => Ok(()),
+            GroupStatus::Revoked => Err(CommandError::Revoked),
+            GroupStatus::Member => Err(CommandError::AlreadyInitialized),
+        }
+    }
+
+    // --- local clipboard -------------------------------------------------
+
+    fn on_clipboard_changed(
+        &mut self,
+        text: ClipText,
+        sensitivity: Sensitivity,
+        out: &mut Vec<Action>,
+    ) {
+        if self.is_own_write(&text) || self.status() != GroupStatus::Member {
+            return;
+        }
+        match check_local_text(&text, sensitivity) {
+            Err(Refusal::Sensitive) => self.counters.sensitive += 1,
+            Err(Refusal::TooLarge) => self.counters.too_large += 1,
+            Err(Refusal::Empty) => {}
+            Ok(()) => {
+                if sensitivity == Sensitivity::Unknown {
+                    self.counters.unknown_sensitivity += 1;
+                }
+                if self.add_local_text(text, out).is_err() {
+                    out.push(Action::Event(Event::ClockExhausted));
+                }
+            }
+        }
+    }
+
+    /// Recognises the change report caused by our own write.
+    ///
+    /// Comparing with the newest history entry is not enough: if two remote
+    /// items arrive in quick succession, the report for the first one comes in
+    /// when the second one is already the newest. Backends may skip reports
+    /// for texts that were replaced right away, so a match also settles all
+    /// older writes, and a foreign text settles all of them.
+    fn is_own_write(&mut self, text: &ClipText) -> bool {
+        let hash = ContentHash::of(text.as_str());
+        match self.pending_writes.iter().position(|write| *write == hash) {
+            Some(index) => {
+                self.pending_writes.drain(..=index);
+                true
+            }
+            None => {
+                self.pending_writes.clear();
+                false
+            }
+        }
+    }
+
+    fn add_local_text(
+        &mut self,
+        text: ClipText,
+        out: &mut Vec<Action>,
+    ) -> Result<(), crate::ClockExhausted> {
+        if self.history.top_hash() == Some(ContentHash::of(text.as_str())) {
+            return Ok(());
+        }
+        let item = Item::new(self.tick()?, text);
+        self.history.merge(vec![item.clone()]);
+        self.send_to_active(None, Message::ItemPush(item), out);
+        Ok(())
+    }
+
+    // --- connections -----------------------------------------------------
+
+    fn on_connected(&mut self, peer: DeviceId, out: &mut Vec<Action>) {
+        if !self.allowed_peers().contains(&peer) {
+            out.push(Action::Disconnect {
+                peer,
+                reason: ByeReason::NotMember,
+            });
+            return;
+        }
+        let hello = Hello {
+            version: PROTOCOL_VERSION,
+            name: self.name.clone(),
+            counter: self.clock.counter(),
+            cleared_up_to: self.history.cleared_up_to(),
+            history: self.history.items().iter().map(|item| item.ts).collect(),
+            membership: self.membership.digest(),
+        };
+        self.peers.insert(
+            peer,
+            Peer {
+                phase: Phase::AwaitHello,
+                announced_membership: hello.membership,
+                announced_clear: hello.cleared_up_to,
+            },
+        );
+        send(peer, Message::Hello(hello), out);
+    }
+
+    fn on_message(&mut self, from: DeviceId, message: Message, out: &mut Vec<Action>) {
+        // Messages may still be in flight when a connection is given up.
+        let Some(phase) = self.peers.get(&from).map(|peer| peer.phase.clone()) else {
+            return;
+        };
+        match (phase, message) {
+            (_, Message::Bye { .. }) => {
+                self.peers.remove(&from);
+            }
+            (Phase::AwaitHello, Message::Hello(hello)) => self.on_hello(from, hello, out),
+            (
+                Phase::AwaitRecords {
+                    known,
+                    cleared_up_to,
+                },
+                Message::MembershipRecords(records),
+            ) => {
+                self.on_records(from, records, out);
+                // The records may have ended the relationship.
+                if self.peers.contains_key(&from) {
+                    self.activate(from, &known, cleared_up_to, out);
+                }
+            }
+            (Phase::Active, Message::MembershipRecords(records)) => {
+                self.on_records(from, records, out);
+            }
+            (Phase::Active, Message::HistoryItems(items)) => self.on_items(from, items, out),
+            (Phase::Active, Message::ItemPush(item)) => self.on_items(from, vec![item], out),
+            (Phase::Active, Message::ClearHistory { up_to }) => {
+                if up_to.counter > MAX_COUNTER {
+                    self.violation(from, "clear mark out of range", out);
+                } else {
+                    self.observe(up_to.counter);
+                    self.raise_clear_mark(up_to, Some(from), out);
+                }
+            }
+            _ => self.violation(from, "unexpected message", out),
+        }
+    }
+
+    fn on_hello(&mut self, from: DeviceId, hello: Hello, out: &mut Vec<Action>) {
+        if hello.version != PROTOCOL_VERSION {
+            self.violation(from, "unsupported protocol version", out);
+            return;
+        }
+        let clear_counter = hello.cleared_up_to.map_or(0, |ts| ts.counter);
+        if hello.counter.max(clear_counter) > MAX_COUNTER {
+            self.violation(from, "clock out of range", out);
+            return;
+        }
+        self.observe(hello.counter.max(clear_counter));
+
+        // Compare with what our own Hello said, not with the current digest:
+        // both ends must reach the same verdict on whether records follow.
+        let announced = self.peers.get(&from).map(|peer| peer.announced_membership);
+        if announced == Some(hello.membership) {
+            self.activate(from, &hello.history, hello.cleared_up_to, out);
+        } else {
+            self.send_records(from, out);
+            if let Some(peer) = self.peers.get_mut(&from) {
+                peer.phase = Phase::AwaitRecords {
+                    known: hello.history,
+                    cleared_up_to: hello.cleared_up_to,
+                };
+            }
+        }
+    }
+
+    /// Membership is settled: exchange history and enter the steady state.
+    fn activate(
+        &mut self,
+        peer: DeviceId,
+        known: &[LamportTs],
+        cleared_up_to: Option<LamportTs>,
+        out: &mut Vec<Action>,
+    ) {
+        if let Some(up_to) = cleared_up_to {
+            self.raise_clear_mark(up_to, Some(peer), out);
+        }
+        let Some(state) = self.peers.get_mut(&peer) else {
+            return;
+        };
+        state.phase = Phase::Active;
+
+        // Catch up on changes made since our Hello went out.
+        let clear_mark = self.history.cleared_up_to();
+        let stale_clear = clear_mark > state.announced_clear.max(cleared_up_to);
+        let stale_membership = state.announced_membership != self.membership.digest();
+        if stale_membership {
+            self.send_records(peer, out);
+        }
+        if let (true, Some(up_to)) = (stale_clear, clear_mark) {
+            send(peer, Message::ClearHistory { up_to }, out);
+        }
+        let missing = self.history.items().iter();
+        let missing = missing.filter(|item| !known.contains(&item.ts)).cloned();
+        for batch in Message::history_batches(missing.collect()) {
+            send(peer, batch, out);
+        }
+    }
+
+    fn violation(&mut self, peer: DeviceId, problem: &str, out: &mut Vec<Action>) {
+        out.push(Action::Event(Event::ProtocolViolation {
+            peer,
+            problem: problem.to_owned(),
+        }));
+        self.disconnect(peer, ByeReason::ProtocolError, out);
+    }
+
+    fn disconnect(&mut self, peer: DeviceId, reason: ByeReason, out: &mut Vec<Action>) {
+        if self.peers.remove(&peer).is_some() {
+            out.push(Action::Disconnect { peer, reason });
+        }
+    }
+
+    fn send_to_active(&self, except: Option<DeviceId>, message: Message, out: &mut Vec<Action>) {
+        let to: Vec<_> = self
+            .peers
+            .iter()
+            .filter(|(id, peer)| Some(**id) != except && peer.phase == Phase::Active)
+            .map(|(id, _)| *id)
+            .collect();
+        if !to.is_empty() {
+            out.push(Action::Send { to, message });
+        }
+    }
+
+    // --- history ---------------------------------------------------------
+
+    /// Merges items from a peer. New ones are passed on, so that devices reach
+    /// each other's items even if they are not directly connected.
+    fn on_items(&mut self, from: DeviceId, items: Vec<Item>, out: &mut Vec<Action>) {
+        let mut accepted = Vec::new();
+        for item in items {
+            let origin_known = self.membership.has_joined(&item.origin);
+            let verdict = item.validate().and(if origin_known {
+                Ok(())
+            } else {
+                Err(ItemError::UnknownOrigin)
+            });
+            match verdict {
+                Ok(()) => {
+                    self.observe(item.ts.counter);
+                    accepted.push(item);
+                }
+                Err(error) => {
+                    out.push(Action::Event(Event::ItemDropped { peer: from, error }));
+                }
+            }
+        }
+
+        let old_top = self.history.top().map(|item| item.ts);
+        let added = self.history.merge(accepted);
+        for item in added {
+            self.send_to_active(Some(from), Message::ItemPush(item), out);
+        }
+        if let Some(top) = self.history.top()
+            && Some(top.ts) != old_top
+            && top.origin != self.id
+        {
+            if self.pending_writes.len() == MAX_PENDING_WRITES {
+                self.pending_writes.pop_front();
+            }
+            self.pending_writes.push_back(top.hash);
+            out.push(Action::WriteClipboard(top.text.clone()));
+        }
+    }
+
+    fn raise_clear_mark(
+        &mut self,
+        up_to: LamportTs,
+        from: Option<DeviceId>,
+        out: &mut Vec<Action>,
+    ) {
+        if self.history.clear(up_to) {
+            self.state_changed = true;
+            self.send_to_active(from, Message::ClearHistory { up_to }, out);
+        }
+    }
+
+    // --- membership ------------------------------------------------------
+
+    fn revoke(
+        &mut self,
+        device: DeviceId,
+        cascade: bool,
+        out: &mut Vec<Action>,
+    ) -> Result<(), CommandError> {
+        let mut targets = Vec::new();
+        if self.membership.is_member(&device) {
+            targets.push(device);
+        }
+        // Cascading also works after the device itself was revoked, which is
+        // when stray devices it introduced tend to be discovered.
+        if cascade {
+            targets.extend(self.membership.introduced_by(&device, &self.id));
+        }
+        if targets.is_empty() {
+            return Err(if self.membership.is_revoked(&device) {
+                CommandError::DeviceRevoked
+            } else {
+                CommandError::NotMember
+            });
+        }
+        let mut records = Vec::new();
+        for target in targets {
+            let ts = self.tick()?;
+            records.push(Record::revoke(&self.key, target, ts));
+        }
+        self.add_records(records, out)
+    }
+
+    /// Adds records signed by this device.
+    fn add_records(
+        &mut self,
+        records: impl IntoIterator<Item = Record>,
+        out: &mut Vec<Action>,
+    ) -> Result<(), CommandError> {
+        let change = self.membership.merge(records)?;
+        self.after_membership_change(&change, None, out);
+        Ok(())
+    }
+
+    fn on_records(&mut self, from: DeviceId, records: Vec<Record>, out: &mut Vec<Action>) {
+        if self.joining == Some(from) {
+            self.adopt_group(from, records, out);
+            return;
+        }
+        // If the peer already has everything we have, it will also have the
+        // union once we merged its records, and needs no copy of it.
+        let up_to_date = self
+            .peers
+            .get(&from)
+            .is_some_and(|peer| peer.announced_membership == self.membership.digest());
+        match self.membership.merge(records) {
+            Ok(change) => {
+                if change.rejected > 0 {
+                    out.push(Action::Event(Event::RecordsDropped {
+                        peer: from,
+                        count: change.rejected,
+                    }));
+                }
+                let digest = self.membership.digest();
+                if let (true, Some(peer)) = (up_to_date, self.peers.get_mut(&from)) {
+                    peer.announced_membership = digest;
+                }
+                self.after_membership_change(&change, Some(from), out);
+            }
+            Err(error) => {
+                out.push(Action::Event(Event::MembershipRefused {
+                    peer: from,
+                    error,
+                }));
+                self.disconnect(from, ByeReason::ProtocolError, out);
+            }
+        }
+    }
+
+    /// Takes over the group of the member this device joins through.
+    fn adopt_group(&mut self, sponsor: DeviceId, records: Vec<Record>, out: &mut Vec<Action>) {
+        self.joining = None;
+        match Membership::adopt(records, &[self.id, sponsor]) {
+            Ok(membership) => {
+                self.membership = membership;
+                self.state_changed = true;
+                let digest = self.membership.digest();
+                if let Some(peer) = self.peers.get_mut(&sponsor) {
+                    peer.announced_membership = digest;
+                }
+                self.report_joined(vec![self.id], out);
+            }
+            Err(error) => {
+                out.push(Action::Event(Event::JoinFailed {
+                    peer: sponsor,
+                    error,
+                }));
+                self.disconnect(sponsor, ByeReason::ProtocolError, out);
+            }
+        }
+    }
+
+    fn after_membership_change(
+        &mut self,
+        change: &MembershipChange,
+        from: Option<DeviceId>,
+        out: &mut Vec<Action>,
+    ) {
+        if !change.changed {
+            return;
+        }
+        self.state_changed = true;
+        self.report_joined(change.joined.clone(), out);
+        for revocation in &change.revoked {
+            out.push(Action::Event(Event::DeviceRevoked {
+                device: revocation.device,
+                issuer: revocation.issuer,
+            }));
+        }
+
+        // Tell everyone before cutting anyone off, so that a revoked device
+        // that is connected right now learns about it.
+        let receivers: Vec<_> = self
+            .peers
+            .iter()
+            .filter(|(id, peer)| Some(**id) != from && peer.phase == Phase::Active)
+            .map(|(id, _)| *id)
+            .collect();
+        for peer in receivers {
+            self.send_records(peer, out);
+        }
+
+        let revoked = self.membership.is_revoked(&self.id);
+        if revoked && change.revoked.iter().any(|r| r.device == self.id) {
+            out.push(Action::Event(Event::LocalDeviceRevoked));
+        }
+        let allowed = self.allowed_peers();
+        let reason = if revoked {
+            ByeReason::SenderRevoked
+        } else {
+            ByeReason::NotMember
+        };
+        let connected: Vec<_> = self.peers.keys().copied().collect();
+        for peer in connected {
+            if !allowed.contains(&peer) {
+                self.disconnect(peer, reason, out);
+            }
+        }
+    }
+
+    fn report_joined(&self, devices: Vec<DeviceId>, out: &mut Vec<Action>) {
+        for device in devices {
+            if let Some(member) = self.membership.joined(&device) {
+                out.push(Action::Event(Event::DeviceJoined {
+                    device,
+                    name: member.name.clone(),
+                    introducer: member.introducer,
+                    introducer_revoked: self.membership.is_revoked(&member.introducer),
+                }));
+            }
+        }
+    }
+
+    fn send_records(&mut self, peer: DeviceId, out: &mut Vec<Action>) {
+        let records = self.membership.records().cloned().collect();
+        send(peer, Message::MembershipRecords(records), out);
+        let digest = self.membership.digest();
+        if let Some(state) = self.peers.get_mut(&peer) {
+            state.announced_membership = digest;
+        }
+    }
+}
+
+fn send(to: DeviceId, message: Message, out: &mut Vec<Action>) {
+    out.push(Action::Send {
+        to: vec![to],
+        message,
+    });
+}

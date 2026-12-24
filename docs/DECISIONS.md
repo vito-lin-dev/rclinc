@@ -44,3 +44,17 @@ source of the locked version, which is what docs.rs renders.
 - **`--cascade` spares the device issuing it and everything it introduced.**
   Otherwise revoking the founder with `--cascade` would always revoke the whole
   group, including the device giving the order.
+- **New items, clears and records are passed on to other connected members.**
+  The specification only broadcasts items created locally, which leaves two
+  devices apart until a reconnect if they are connected only through a third.
+  Only news is passed on, so forwarding ends by itself.
+- **Echo detection remembers pending writes** in addition to comparing with the
+  newest entry. When two remote items arrive in quick succession, the change
+  report for the first comes in while the second is already the newest, and
+  would otherwise be broadcast again as a local copy.
+- **The clock is saved whenever it changes**, not only on local events. After a
+  restart a copied text must be newer than everything seen before.
+- **`push` before the device belongs to a group is an error**, and clipboard
+  changes are ignored until then.
+- **A redial by the same device replaces the older connection.** The rule about
+  the smaller id only decides between connections dialed by different devices.
