@@ -46,16 +46,26 @@ fn own_writes_are_not_sent_again() {
 #[test]
 fn a_late_report_about_an_older_write_is_not_mistaken_for_a_copy() {
     let mut world = World::group(2);
-    world
-        .command(0, Command::Push(ClipText::new("first")))
-        .unwrap();
-    world
-        .command(0, Command::Push(ClipText::new("second")))
-        .unwrap();
-    // Both items are written before the first change report comes in.
-    world.settle();
+    let from = world.id(0);
+    for (counter, text) in [(50, "first"), (51, "second")] {
+        let ts = LamportTs {
+            counter,
+            device: from,
+        };
+        let message = Message::ItemPush(Item::new(ts, ClipText::new(text)));
+        world.input(1, Input::MessageReceived { from, message });
+    }
+    // Both items were written before the first change report comes in.
+    for text in ["first", "second"] {
+        world.input(1, changed(text, Sensitivity::NotSensitive));
+    }
     assert_eq!(world.sent_items(1), 0);
     assert_eq!(world.history(1), ["second", "first"]);
+
+    // Once the reports are settled the same text counts as a copy again.
+    world.input(1, changed("first", Sensitivity::NotSensitive));
+    assert_eq!(world.sent_items(1), 1);
+    assert_eq!(world.history(1), ["first", "second"]);
 }
 
 #[test]
