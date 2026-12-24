@@ -28,3 +28,11 @@ source of the locked version, which is what docs.rs renders.
   makes the order total even if a faulty device reuses a timestamp.
 - **Device names must not contain control characters.** They come from other
   devices and are printed on terminals.
+- **Missing history is sent in several `HistoryItems` messages if needed.** The
+  specification allows ten items of 1 MiB in a message but limits a message to
+  2 MiB, so a full history of large texts cannot fit into one.
+- **Signed bytes are laid out by hand** instead of reusing the wire encoding.
+  Signatures stay valid if the wire encoding ever changes, and signing cannot
+  fail.
+- **The record's timestamp must belong to its signer** and respect the counter
+  cap, otherwise the record is treated like one with a bad signature.

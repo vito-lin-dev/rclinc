@@ -6,10 +6,14 @@
 #![forbid(unsafe_code)]
 
 mod clock;
+pub mod codec;
 mod device;
 mod hex;
 mod history;
 mod item;
+mod membership;
+mod message;
+mod record;
 
 pub use clock::{ClockExhausted, LamportClock, LamportTs, MAX_COUNTER};
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
@@ -17,3 +21,6 @@ pub use history::{HISTORY_LEN, History, merge_items};
 pub use item::{
     ClipText, ContentHash, Item, ItemError, MAX_TEXT_BYTES, Refusal, Sensitivity, check_local_text,
 };
+pub use membership::MAX_RECORDS;
+pub use message::{ByeReason, Hello, MembershipDigest, Message, PROTOCOL_VERSION, SYNC_ALPN};
+pub use record::{Record, Statement};
