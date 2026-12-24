@@ -22,3 +22,10 @@ One entry per finished milestone.
 - Last commit: `619f46f`
 - Tests: 45 passed, 0 ignored
 - Open items: none
+
+## M4
+
+- Finished: 2026-12-25 02:25 +0800
+- Last commit: `aa75464`
+- Tests: 70 passed, 0 ignored
+- Open items: none
