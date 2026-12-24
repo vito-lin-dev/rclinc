@@ -64,3 +64,10 @@ One entry per finished milestone.
 - Last commit: `4c5920e`
 - Tests: 144 passed, 2 ignored
 - Open items: none; cross checks for Linux and Windows pass; the search over mDNS was only tested with simulated announcements
+
+## M10
+
+- Finished: 2026-12-25 03:01 +0800
+- Last commit: `9b20c1c`
+- Tests: 152 passed, 2 ignored
+- Open items: the extension was never loaded into GNOME Shell and the backend never ran on a real session bus; syntax check and 11 unit tests in Node.js pass; cross checks for Linux and Windows pass
