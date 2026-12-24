@@ -1,9 +1,214 @@
 # rclinc
 
-rclinc shares the text clipboard between your own computers: copy on one,
-paste on another, whether or not they are on the same network.
+rclinc shares the text clipboard between your own computers: copy on one, paste
+on another, whether or not they are on the same network. Linux, Windows and macOS
+devices can be mixed.
 
-This is an early version under development. See `docs/` for progress.
+- Devices connect directly and end-to-end encrypted through
+  [iroh](https://www.iroh.computer/). There is no account and no server that sees
+  your texts.
+- The last 10 texts form a history that is the same on all devices.
+- Texts and history live in memory only and are never written to disk by rclinc.
+- What password managers mark as sensitive stays on the device.
+
+This is the first version. The macOS, Linux, Windows and GNOME clipboard backends
+compile but **have not been tried on real clipboards yet**; see
+[docs/REPORT.md](docs/REPORT.md).
+
+## Install
+
+You need a stable [Rust toolchain](https://rustup.rs/) and a C compiler.
+
+```bash
+cargo build --release
+```
+
+The program is `target/release/rclinc`. Copy it to a directory in your `PATH`.
+
+## Quick start
+
+On the first device:
+
+```bash
+rclinc init --name laptop
+rclinc daemon
+```
+
+The daemon runs in the foreground. It needs your graphical session to reach the
+clipboard, so start it from there, not as a system service.
+
+On every other device, start the daemon too:
+
+```bash
+rclinc daemon
+```
+
+Then pair them. On a device that is already in the group:
+
+```bash
+rclinc pair start
+```
+
+It shows a six-digit code that is valid for five minutes and for one attempt.
+Enter it on the new device:
+
+```bash
+rclinc pair join 123456
+```
+
+This searches the local network. If the devices are on different networks, name
+the member with the id that `rclinc id` shows there:
+
+```bash
+rclinc pair join 123456 --peer <id of the member>
+```
+
+### Pairing by hand
+
+This way does not use a code. You carry the ids of both devices yourself.
+
+1. On the new device, `rclinc id` shows its id.
+2. On a member: `rclinc peers add <id of the new device> --name desktop`
+3. On the new device: `rclinc join <id of the member>`
+
+A new device is trusted by all members at once. `rclinc events` shows on every
+device who joined and who let it in.
+
+## Commands
+
+| Command | Effect |
+| --- | --- |
+| `rclinc init [--name <name>]` | Found a new group with this device |
+| `rclinc id` | Show the id of this device |
+| `rclinc daemon` | Run the daemon in the foreground |
+| `rclinc status` | Backend and its health, members, connections, counters |
+| `rclinc peers` | List the members |
+| `rclinc peers add <id> --name <name>` | Add a device by hand |
+| `rclinc pair start` | Show a pairing code and wait for the new device; Ctrl-C makes the code void |
+| `rclinc pair join <code> [--peer <id>]` | Enter a pairing code on the new device |
+| `rclinc join <id>` | Join the group of a member that added this device by hand |
+| `rclinc history [--show]` | List the history; the texts only with `--show` |
+| `rclinc clear` | Clear the history on all devices |
+| `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
+| `rclinc events` | Recent joins, revocations and refused connections |
+| `rclinc push <text>` | Send a text without using the clipboard |
+
+`push` is meant for testing: the text ends up in the history of your shell.
+
+All commands accept `--data-dir <dir>`. The environment variable `RCLINC_LOG`
+controls the log, for example `RCLINC_LOG=debug`. Texts are never logged.
+
+## Settings
+
+`config.toml` in the data directory. The file is optional, and so is every line
+in it; these are the defaults:
+
+```toml
+[clipboard]
+backend = "auto"   # auto, none, x11, data-control, gnome, windows, macos
+
+[windows]
+exclude_from_history = false   # keep received texts out of Win+V
+
+[discovery]
+mdns = true        # find devices on the local network
+dns = true         # find devices anywhere through iroh's public DNS service
+
+[relay]
+mode = "default"   # default, disabled, custom
+# urls = ["https://relay.example.com"]   # only with mode = "custom"
+
+[network]
+# bind = "0.0.0.0:7420"   # listen on one address with a fixed port
+```
+
+Restart the daemon after changes.
+
+The default data directory is `~/.local/share/rclinc` on Linux,
+`~/Library/Application Support/rclinc` on macOS and
+`%LOCALAPPDATA%\rclinc\data` on Windows. It contains the private key
+(`identity.key`), the member list and the settings. Anybody who gets the key can
+act as this device.
+
+## Clipboard backends
+
+| Backend | Used on | Notices changes | Recognises sensitive content |
+| --- | --- | --- | --- |
+| `gnome` | GNOME on Wayland | through a [GNOME Shell extension](gnome-extension/README.md) that you have to install | `x-kde-passwordManagerHint` |
+| `data-control` | KDE Plasma, Sway, Hyprland and others on Wayland | events | `x-kde-passwordManagerHint` |
+| `x11` | X11, and as a fallback on Wayland | events | `x-kde-passwordManagerHint`, if the program tells its formats |
+| `windows` | Windows | events | the three formats Windows defines for this |
+| `macos` | macOS | twice a second | the three markers from [nspasteboard.org](https://nspasteboard.org) |
+| `none` | no display | never | |
+
+- Only plain text up to 1 MiB is shared. Images and files are ignored.
+- What was in the clipboard before the daemon started is not shared.
+- `rclinc status` shows `degraded` and a reason if a backend works only partially.
+- **Linux:** the text disappears from the clipboard when the daemon stops, because
+  on Linux the program that provided a text also has to hand it out.
+- **GNOME:** without the extension rclinc falls back to X11 and misses most copies
+  made in Wayland programs. Flatpak and AppImage packages cannot register the
+  extension.
+- **macOS:** the system may ask whether rclinc may read the clipboard, and whether
+  it may accept network connections. If you refused the first one, allow it in
+  System Settings under Privacy & Security, Paste from Other Apps.
+
+## Security
+
+- Every device has its own key, and its public half is the id. A connection only
+  works with the device that owns the key.
+- Before any message is exchanged, both sides check that the other one is a
+  member. Everybody else is refused.
+- The member list consists of signed records that can be added but never removed.
+  A revoked device can never come back with the same key.
+- Relays only pass on encrypted data. iroh's public services do learn the ids and IP
+  addresses of your devices; turn them off with `discovery.dns = false` and
+  `relay.mode = "disabled"`.
+- With mDNS on, everybody on the local network can see that rclinc is running,
+  together with the id of the device.
+
+### Known limitations
+
+The first version accepts these risks:
+
+- Any member can revoke other members. A stolen device can throw out the others,
+  which forces you to pair them again but does not leak data.
+- A member that is offline learns about a revocation only when it connects to
+  another member. Until then, the revoked device can still connect to it, and may
+  introduce new devices through it. Use `--cascade` once you notice.
+- Revoking cannot take back data and keys that are already on the revoked device.
+- The `spake2` crate, used for pairing with a code, has not been independently
+  audited. Pairing by hand does not use it.
+
+Also good to know:
+
+- rclinc wipes texts from memory as far as it can when they leave the history.
+  The operating system may still write memory to disk when it swaps or
+  hibernates, and libraries, the clipboard itself and other programs keep copies
+  of their own. Use full disk encryption.
+- Sensitive content is recognised only if the program marks it. On X11 a program
+  may not tell its formats; such texts are shared, and `rclinc status` counts them
+  as `unchecked`.
+- On GNOME, texts pass over the session bus. Programs of the same user that
+  monitor the whole bus can see them.
+- Every program of the same user can use the clipboard and the control channel of
+  the daemon.
+
+## Development
+
+| Path | Content |
+| --- | --- |
+| `crates/rclinc-core` | All rules, without any I/O |
+| `crates/rclinc-net` | Connections, membership check, pairing protocol |
+| `crates/rclinc-clipboard` | Clipboard backends and everything else that depends on the platform |
+| `crates/rclinc-daemon` | The program |
+| `gnome-extension` | GNOME Shell extension |
+
+- `scripts/check.sh` checks format and lints and runs all tests. It neither
+  touches your clipboard nor contacts anything outside the local network.
+- `scripts/cross-check.sh` type-checks the Linux and Windows backends.
+- `scripts/check-extension.sh` tests the GNOME Shell extension; needs Node.js.
+- `docs/DECISIONS.md` explains choices and lists the dependencies.
 
 ## License
 
