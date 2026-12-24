@@ -50,3 +50,10 @@ One entry per finished milestone.
 - Last commit: `7f1ce9b`
 - Tests: 112 passed, 1 ignored
 - Open items: none; cross checks for Linux and Windows pass, no backend was executed
+
+## M8
+
+- Finished: 2026-12-25 02:42 +0800
+- Last commit: `c0e2836`
+- Tests: 116 passed, 2 ignored
+- Open items: discovery through multicast is implemented but its test is ignored and was not run
