@@ -1,0 +1,6 @@
+{
+    "uuid": "rclinc@localhost",
+    "name": "rclinc",
+    "description": "Lets the rclinc daemon share the text clipboard between your own computers.",
+    "shell-version": ["46"]
+}
