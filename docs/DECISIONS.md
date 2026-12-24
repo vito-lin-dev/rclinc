@@ -145,8 +145,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   interface can still be reached through DNS and relays later.
 - **`relay.urls` without `relay.mode = "custom"` is an error**, so that nobody
   believes their relay is in use when it is not.
-- **The mDNS discovery test is ignored by default.** It listens on all interfaces,
-  and the firewall of the development machine is on and might ask the user.
+- **The multicast tests are ignored by default**, as the test strategy asks for, and
+  enabled with `RCLINC_MULTICAST=1`. Their connections stay on loopback.
 - **The sponsor gives its code away when it answers the first message.** From then on
   the code is void, also if the connection breaks before a proof arrives. Otherwise
   hanging up in time would buy an attacker another guess.
@@ -174,3 +174,12 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   requirement for building rclinc.
 - **The extension's UUID is `rclinc@localhost`.** The part after the @ should be a
   domain of the author, and the project has none.
+- **`network.bind` is a setting the specification does not have.** The firewall of
+  macOS drops UDP packets to any address but loopback for programs the user has not
+  approved. Without this setting, trying two daemons on one Mac depends on that
+  approval. It also allows a fixed port for other firewalls.
+- **A refused connection from the member we are joining through is not an event.**
+  It dials as soon as it has added us, a moment before we have a group.
+- **`invariants.rs` in `rclinc-daemon` checks file permissions under `#[cfg(unix)]`.**
+  The specification forbids platform conditions in this crate. They are only in this
+  one test, because Windows has no such permissions and the API does not exist there.

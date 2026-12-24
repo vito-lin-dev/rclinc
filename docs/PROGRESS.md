@@ -2,6 +2,12 @@
 
 One entry per finished milestone.
 
+## M0
+
+- Finished: 2026-12-25, tag `m0-skeleton`
+- Tests: none yet
+- Open items: none
+
 ## M1
 
 - Finished: 2026-12-25 02:17 +0800
