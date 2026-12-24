@@ -77,3 +77,10 @@ One entry per finished milestone.
 - Last commit: `9b20c1c`
 - Tests: 152 passed, 2 ignored
 - Open items: the extension was never loaded into GNOME Shell and the backend never ran on a real session bus; syntax check and 11 unit tests in Node.js pass; cross checks for Linux and Windows pass
+
+## M11
+
+- Finished: 2026-12-25 03:14 +0800
+- Last commit: `d59159f`
+- Tests: 152 passed, 3 ignored
+- Open items: real clipboard backends, the GNOME extension and connections between two machines were never run; see REPORT.md
