@@ -33,6 +33,7 @@ source of the locked version, which is what docs.rs renders.
 | x11rb | 0.13.2 | change events and formats on X11; the version arboard uses | `xfixes_select_selection_input`, `convert_selection` | MIT OR Apache-2.0 | <https://docs.rs/x11rb/0.13.2> |
 | objc2, objc2-app-kit, objc2-foundation | 0.6, 0.3.2, 0.3.2 | `NSPasteboard` on macOS | `changeCount`, `types`, `accessBehavior`, `stringForType`, `setString_forType` | MIT (objc2), Zlib OR Apache-2.0 OR MIT | <https://docs.rs/objc2-app-kit/0.3.2> |
 | windows-sys | 0.101.0 | Win32 clipboard | functions named in `windows.rs` | MIT OR Apache-2.0 | <https://docs.rs/windows-sys/0.101.0> |
+| iroh-mdns-address-lookup | 0.6.1 | finding devices on the local network; iroh 1.x moved this out of the main crate | `MdnsAddressLookup::builder`, `subscribe` | MIT OR Apache-2.0 | <https://docs.rs/iroh-mdns-address-lookup/0.6.1> |
 
 ### Clipboard APIs
 
@@ -135,3 +136,9 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **A forced `x11` backend may still use Wayland for reading and writing**, because
   arboard prefers data-control when the compositor offers it. The automatic
   choice uses X11 only where data-control is missing.
+- **A failing mDNS start is a warning, not an error.** A machine without a usable
+  interface can still be reached through DNS and relays later.
+- **`relay.urls` without `relay.mode = "custom"` is an error**, so that nobody
+  believes their relay is in use when it is not.
+- **The mDNS discovery test is ignored by default.** It listens on all interfaces,
+  and the firewall of the development machine is on and might ask the user.

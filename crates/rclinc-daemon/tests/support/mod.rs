@@ -23,16 +23,20 @@ pub const PATIENCE: Duration = Duration::from_secs(30);
 pub struct Device {
     pub directory: TempDir,
     pub clipboard: MockClipboard,
-    lookup: MemoryLookup,
+    network: NetConfig,
     daemon: Option<Daemon>,
 }
 
 impl Device {
     pub async fn new(lookup: &MemoryLookup) -> Self {
+        Self::with_network(NetConfig::loopback(lookup.clone())).await
+    }
+
+    pub async fn with_network(network: NetConfig) -> Self {
         let mut device = Self {
             directory: tempfile::tempdir().unwrap(),
             clipboard: MockClipboard::new(),
-            lookup: lookup.clone(),
+            network,
             daemon: None,
         };
         device.start().await;
@@ -44,10 +48,12 @@ impl Device {
         let setup = DaemonSetup {
             data_dir: DataDir::open(self.path()).unwrap().unwrap(),
             clipboard: Box::new(move |on_change| clipboard.backend(on_change)),
-            network: NetConfig::loopback(self.lookup.clone()),
+            network: self.network.clone(),
         };
         let daemon = Daemon::start(setup).await.unwrap();
-        self.lookup.set_endpoint_info(daemon.address());
+        if let Some(lookup) = &self.network.known_addresses {
+            lookup.set_endpoint_info(daemon.address());
+        }
         self.daemon = Some(daemon);
     }
 

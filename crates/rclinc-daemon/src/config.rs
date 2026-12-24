@@ -1,6 +1,8 @@
 //! User settings from `config.toml`.
 
+use anyhow::{Context, bail};
 use rclinc_clipboard::{BackendKind, BackendOptions};
+use rclinc_net::{NetConfig, RelayChoice};
 use serde::Deserialize;
 
 /// All settings. Everything has a default, unknown names are errors.
@@ -9,6 +11,10 @@ use serde::Deserialize;
 pub struct Config {
     /// `[clipboard]`
     pub clipboard: ClipboardConfig,
+    /// `[discovery]`
+    pub discovery: DiscoveryConfig,
+    /// `[relay]`
+    pub relay: RelayConfig,
     /// `[windows]`
     pub windows: WindowsConfig,
 }
@@ -53,6 +59,48 @@ impl From<BackendName> for BackendChoice {
     }
 }
 
+/// How devices find each other.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiscoveryConfig {
+    /// Look for devices on the local network, which also works offline.
+    pub mdns: bool,
+    /// Publish and look up addresses through iroh's public DNS service.
+    pub dns: bool,
+}
+
+impl Default for DiscoveryConfig {
+    fn default() -> Self {
+        Self {
+            mdns: true,
+            dns: true,
+        }
+    }
+}
+
+/// What to use when no direct connection is possible.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RelayConfig {
+    /// Which relays to use.
+    pub mode: RelayMode,
+    /// Addresses of the relays in custom mode.
+    pub urls: Vec<String>,
+}
+
+/// Which relays to use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RelayMode {
+    /// The public relays run by number 0.
+    #[default]
+    Default,
+    /// None.
+    Disabled,
+    /// The ones listed in `urls`.
+    Custom,
+}
+
 /// Settings that only matter on Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -65,6 +113,27 @@ impl Config {
     /// Parses the content of a configuration file.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
         toml::from_str(text)
+    }
+
+    /// The part that concerns the network.
+    pub fn network(&self) -> anyhow::Result<NetConfig> {
+        let relay = match (self.relay.mode, self.relay.urls.as_slice()) {
+            (RelayMode::Default, []) => RelayChoice::Default,
+            (RelayMode::Disabled, []) => RelayChoice::Disabled,
+            (RelayMode::Custom, []) => bail!("relay.mode is \"custom\" but relay.urls is empty"),
+            (RelayMode::Custom, urls) => RelayChoice::Custom(
+                urls.iter()
+                    .map(|url| url.parse().with_context(|| format!("bad relay url {url}")))
+                    .collect::<anyhow::Result<_>>()?,
+            ),
+            (_, _) => bail!("relay.urls needs relay.mode = \"custom\""),
+        };
+        Ok(NetConfig {
+            mdns: self.discovery.mdns,
+            dns: self.discovery.dns,
+            relay,
+            ..NetConfig::default()
+        })
     }
 
     /// The part that concerns the clipboard backend.
@@ -103,6 +172,32 @@ mod tests {
             assert_eq!(options(&text).kind, Some(kind));
         }
         assert!(options("[windows]\nexclude_from_history = true").exclude_from_windows_history);
+    }
+
+    #[test]
+    fn network_settings_reach_the_endpoint() {
+        let network = |text: &str| Config::parse(text).unwrap().network();
+        let defaults = network("").unwrap();
+        assert!(defaults.mdns && defaults.dns);
+        assert_eq!(defaults.relay, RelayChoice::Default);
+        assert_eq!(defaults.bind, None);
+
+        let offline = "[discovery]\ndns = false\n[relay]\nmode = \"disabled\"";
+        let offline = network(offline).unwrap();
+        assert!(offline.mdns && !offline.dns);
+        assert_eq!(offline.relay, RelayChoice::Disabled);
+
+        let no_mdns = network("[discovery]\nmdns = false").unwrap();
+        assert!(!no_mdns.mdns && no_mdns.dns);
+
+        let urls = "urls = [\"https://relay.example\"]";
+        let custom = network(&format!("[relay]\nmode = \"custom\"\n{urls}")).unwrap();
+        let expected = vec!["https://relay.example".parse().unwrap()];
+        assert_eq!(custom.relay, RelayChoice::Custom(expected));
+
+        assert!(network(&format!("[relay]\n{urls}")).is_err());
+        assert!(network("[relay]\nmode = \"custom\"").is_err());
+        assert!(network("[relay]\nmode = \"custom\"\nurls = [\"::\"]").is_err());
     }
 
     #[test]

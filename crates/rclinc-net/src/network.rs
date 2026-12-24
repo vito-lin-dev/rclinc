@@ -20,7 +20,9 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    NetConfig, NetError, connection,
+    NetConfig, NetError,
+    config::start_mdns,
+    connection,
     gate::{Gate, GateHook},
     registry::{Outgoing, Registry},
 };
@@ -95,6 +97,12 @@ impl Network {
             .bind()
             .await
             .map_err(|error| NetError::Start(error.to_string()))?;
+        if config.mdns
+            && let Err(problem) = start_mdns(&endpoint)
+        {
+            // Without a usable network interface; everything else still works.
+            tracing::warn!("cannot look for devices on the local network: {problem}");
+        }
         let registry = Arc::new(Registry::new(key.id(), sender));
         let handler = SyncHandler {
             registry: registry.clone(),

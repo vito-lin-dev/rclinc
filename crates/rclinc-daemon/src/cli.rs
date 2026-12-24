@@ -10,7 +10,6 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
 use rclinc_core::{ClipText, Command, DeviceId, DeviceName};
-use rclinc_net::NetConfig;
 use tracing_subscriber::EnvFilter;
 
 use crate::{
@@ -175,11 +174,12 @@ async fn run_daemon(path: &Path) -> anyhow::Result<()> {
     let Ok(data_dir) = DataDir::open(path)? else {
         bail!("a daemon is already running for {}", path.display());
     };
-    let options = data_dir.load_config()?.backend_options();
+    let config = data_dir.load_config()?;
+    let options = config.backend_options();
     let setup = DaemonSetup {
         data_dir,
         clipboard: Box::new(move |on_change| rclinc_clipboard::open(&options, &on_change)),
-        network: NetConfig::default(),
+        network: config.network()?,
     };
     Daemon::start(setup)
         .await?
