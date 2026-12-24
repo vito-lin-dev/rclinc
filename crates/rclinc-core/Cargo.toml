@@ -11,11 +11,15 @@ workspace = true
 
 [dependencies]
 ed25519-dalek.workspace = true
+hmac.workspace = true
 postcard.workspace = true
+rand_core.workspace = true
 serde.workspace = true
 sha2.workspace = true
+spake2.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+rand_core = { workspace = true, features = ["getrandom"] }

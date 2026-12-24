@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use crate::{DeviceId, DeviceName, ItemError, MembershipError};
+use crate::{DeviceId, DeviceName, ItemError, MembershipError, PairingError};
 
 /// How much attention an event deserves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +47,13 @@ pub enum Event {
         peer: DeviceId,
         /// Why.
         error: MembershipError,
+    },
+    /// Pairing with a one-time code failed. The code is void.
+    PairingFailed {
+        /// The device at the other end.
+        device: DeviceId,
+        /// Why.
+        error: PairingError,
     },
     /// A batch of membership records was refused.
     MembershipRefused {
@@ -120,6 +127,9 @@ impl fmt::Display for Event {
                 write!(f, "refused a connection from non-member {device}")
             }
             Self::JoinFailed { peer, error } => write!(f, "joining via {peer} failed: {error}"),
+            Self::PairingFailed { device, error } => {
+                write!(f, "pairing with {device} failed: {error}")
+            }
             Self::MembershipRefused { peer, error } => {
                 write!(f, "refused membership records from {peer}: {error}")
             }

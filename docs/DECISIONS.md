@@ -34,6 +34,9 @@ source of the locked version, which is what docs.rs renders.
 | objc2, objc2-app-kit, objc2-foundation | 0.6, 0.3.2, 0.3.2 | `NSPasteboard` on macOS | `changeCount`, `types`, `accessBehavior`, `stringForType`, `setString_forType` | MIT (objc2), Zlib OR Apache-2.0 OR MIT | <https://docs.rs/objc2-app-kit/0.3.2> |
 | windows-sys | 0.101.0 | Win32 clipboard | functions named in `windows.rs` | MIT OR Apache-2.0 | <https://docs.rs/windows-sys/0.101.0> |
 | iroh-mdns-address-lookup | 0.6.1 | finding devices on the local network; iroh 1.x moved this out of the main crate | `MdnsAddressLookup::builder`, `subscribe` | MIT OR Apache-2.0 | <https://docs.rs/iroh-mdns-address-lookup/0.6.1> |
+| spake2 | 0.4.0 | password authenticated key exchange for pairing; **not independently audited** | `Spake2::<Ed25519Group>::{start_a_with_rng, start_b_with_rng, finish}` | MIT OR Apache-2.0 | <https://docs.rs/spake2/0.4.0> |
+| hmac | 0.13.0 | key confirmation in pairing | `Hmac<Sha256>`, `verify_slice` | MIT OR Apache-2.0 | <https://docs.rs/hmac/0.13.0> |
+| rand_core | 0.6.4 | random numbers for pairing; the version spake2 uses | `CryptoRngCore`, `OsRng` | MIT OR Apache-2.0 | <https://docs.rs/rand_core/0.6.4> |
 
 ### Clipboard APIs
 
@@ -142,3 +145,14 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   believes their relay is in use when it is not.
 - **The mDNS discovery test is ignored by default.** It listens on all interfaces,
   and the firewall of the development machine is on and might ask the user.
+- **The sponsor gives its code away when it answers the first message.** From then on
+  the code is void, also if the connection breaks before a proof arrives. Otherwise
+  hanging up in time would buy an attacker another guess.
+- **The sponsor proves itself first**, together with its SPAKE2 message. This saves a
+  round trip and lets the newcomer check the sponsor before it reveals its name.
+  Either order gives the other side exactly one guess.
+- **A connection that never starts the exchange does not void the code**, but it has
+  the window for itself until it ends. Strangers can get in the way of pairing,
+  not into the group.
+- **The five minutes are measured with the monotonic clock**, which stands still on
+  some systems while the computer sleeps.

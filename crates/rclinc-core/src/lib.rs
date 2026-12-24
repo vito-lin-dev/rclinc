@@ -16,6 +16,7 @@ mod history;
 mod item;
 mod membership;
 mod message;
+mod pairing;
 mod record;
 
 pub use clock::{ClockExhausted, LamportClock, LamportTs, MAX_COUNTER};
@@ -33,4 +34,8 @@ pub use membership::{
     MAX_RECORDS, Member, Membership, MembershipChange, MembershipError, Revocation,
 };
 pub use message::{ByeReason, Hello, MembershipDigest, Message, PROTOCOL_VERSION, SYNC_ALPN};
+pub use pairing::{
+    Confirmation, MAX_PAIRING_FRAME_BYTES, Newcomer, PAIR_ALPN, PAIRING_WINDOW, PairingCode,
+    PairingError, PairingMessage, PairingWindow, ParsePairingCodeError,
+};
 pub use record::{Record, Statement};
