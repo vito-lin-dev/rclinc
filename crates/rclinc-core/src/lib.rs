@@ -21,6 +21,8 @@ pub use history::{HISTORY_LEN, History, merge_items};
 pub use item::{
     ClipText, ContentHash, Item, ItemError, MAX_TEXT_BYTES, Refusal, Sensitivity, check_local_text,
 };
-pub use membership::MAX_RECORDS;
+pub use membership::{
+    MAX_RECORDS, Member, Membership, MembershipChange, MembershipError, Revocation,
+};
 pub use message::{ByeReason, Hello, MembershipDigest, Message, PROTOCOL_VERSION, SYNC_ALPN};
 pub use record::{Record, Statement};

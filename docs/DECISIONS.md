@@ -36,3 +36,11 @@ source of the locked version, which is what docs.rs renders.
   fail.
 - **The record's timestamp must belong to its signer** and respect the counter
   cap, otherwise the record is treated like one with a bad signature.
+- **Signed records with an unknown introducer are kept, not dropped.** They
+  grant nothing until the missing link arrives. Dropping them would make the
+  member list depend on delivery order.
+- **The earliest valid join describes a device** if several members added it.
+  Name and introducer are then the same everywhere.
+- **`--cascade` spares the device issuing it and everything it introduced.**
+  Otherwise revoking the founder with `--cascade` would always revoke the whole
+  group, including the device giving the order.

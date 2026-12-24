@@ -3,6 +3,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{DeviceId, DeviceKey, DeviceName, LamportTs, clock::MAX_COUNTER};
 
@@ -155,6 +156,15 @@ impl Record {
         ts.device == signer
             && ts.counter <= MAX_COUNTER
             && signer.verifies(&self.statement.signed_bytes(), &self.signature.to_bytes())
+    }
+
+    /// Hash over statement and signature, the unit of the membership digest.
+    pub(crate) fn canonical_hash(&self) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(self.signature.to_bytes())
+            .chain_update(self.statement.signed_bytes())
+            .finalize()
+            .into()
     }
 
     /// Whether this record founds a group.
