@@ -1,3 +1,30 @@
 # Decisions
 
-Choices the specification left open, differences from it, and dependency versions.
+Choices the specification left open, differences from it, and dependency
+versions. Newest entries are at the end of each section.
+
+## Dependencies
+
+Exact versions are pinned by `Cargo.lock`. APIs were read from the published
+source of the locked version, which is what docs.rs renders.
+
+| Crate | Version | Used for | API used | License | Docs |
+| --- | --- | --- | --- | --- | --- |
+| ed25519-dalek | 3.0.0 | signing membership records in the core; the version iroh uses | `SigningKey::from_bytes`, `sign`, `VerifyingKey::verify_strict` | BSD-3-Clause | <https://docs.rs/ed25519-dalek/3.0.0> |
+| postcard | 1.2.0 | wire and state encoding; 2.0 is still a release candidate | `serialized_size`, `to_slice`, `take_from_bytes` | MIT OR Apache-2.0 | <https://docs.rs/postcard/1.2.0> |
+| serde | 1.0.230 | derive for the types above | `Serialize`, `Deserialize` | MIT OR Apache-2.0 | <https://docs.rs/serde/1.0.230> |
+| sha2 | 0.11.3 | content hash and membership digest | `Sha256::digest` | MIT OR Apache-2.0 | <https://docs.rs/sha2/0.11.3> |
+| thiserror | 2.0.24 | named error types | `derive(Error)` | MIT OR Apache-2.0 | <https://docs.rs/thiserror/2.0.24> |
+| zeroize | 1.9.2 | wiping text and key bytes | `Zeroizing` | MIT OR Apache-2.0 | <https://docs.rs/zeroize/1.9.2> |
+| proptest | 1.12.0 | property tests (dev only) | `proptest!`, strategies | MIT OR Apache-2.0 | <https://docs.rs/proptest/1.12.0> |
+
+## Design
+
+- **Specification file stays out of the repository.** It carries the owner's
+  name and is excluded through `.git/info/exclude`.
+- **Counters are capped at 2^62.** A single message carrying `u64::MAX` would
+  otherwise stop every replica from ever advancing its clock again.
+- **Items sort by `(ts, hash)`.** `ts` is unique for honest devices. The hash
+  makes the order total even if a faulty device reuses a timestamp.
+- **Device names must not contain control characters.** They come from other
+  devices and are printed on terminals.

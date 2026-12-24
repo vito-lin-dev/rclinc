@@ -18,6 +18,14 @@ rclinc-core = { path = "crates/rclinc-core" }
 rclinc-clipboard = { path = "crates/rclinc-clipboard" }
 rclinc-net = { path = "crates/rclinc-net" }
 
+ed25519-dalek = "3.0"
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+proptest = "1.12"
+serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.11"
+thiserror = "2.0"
+zeroize = "1.9"
+
 [workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
