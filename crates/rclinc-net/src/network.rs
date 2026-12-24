@@ -1,0 +1,205 @@
+//! The endpoint and the connections to all allowed devices.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId,
+    endpoint::Connection,
+    protocol::{AcceptError, ProtocolHandler, Router},
+};
+use rclinc_core::{ByeReason, DeviceId, DeviceKey, Message, SYNC_ALPN, retry_delay};
+use tokio::{
+    sync::mpsc,
+    task::AbortHandle,
+    time::{Instant, sleep, timeout},
+};
+
+use crate::{
+    NetConfig, NetError, connection,
+    gate::{Gate, GateHook},
+    registry::{Outgoing, Registry},
+};
+
+/// Events that may wait for the consumer before the network slows down.
+const EVENT_QUEUE_LENGTH: usize = 64;
+
+/// How long a single connection attempt may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// A connection that ends sooner counts as a failed attempt, so that peers
+/// refusing each other do not reconnect every second.
+const STABLE_AFTER: Duration = Duration::from_secs(5);
+
+/// How long a shutdown waits for the goodbyes.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Something that happened on the network.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NetEvent {
+    /// Messages can be exchanged with a device.
+    Connected(DeviceId),
+    /// The connection to a device is gone.
+    Disconnected(DeviceId),
+    /// A message arrived.
+    Message(DeviceId, Message),
+    /// A device outside the group tried to connect.
+    NonMemberRejected(DeviceId),
+    /// A device sent something that is not a valid message.
+    ProtocolViolation(DeviceId, String),
+}
+
+/// Whom to talk to.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Peers {
+    /// Devices to stay connected with.
+    pub devices: Vec<DeviceId>,
+    /// Whether they may connect to us. A device without a group only dials.
+    pub accept_incoming: bool,
+}
+
+/// A running endpoint. Call [`Network::shutdown`] to stop it.
+#[derive(Debug)]
+pub struct Network {
+    router: Router,
+    registry: Arc<Registry>,
+    gate: Gate,
+    dialers: Mutex<BTreeMap<DeviceId, AbortHandle>>,
+}
+
+impl Network {
+    /// Starts the endpoint. It talks to nobody until [`Network::set_peers`] is
+    /// called. Does not wait for a relay, so it also starts offline.
+    pub async fn start(
+        key: &DeviceKey,
+        config: &NetConfig,
+    ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
+        let (sender, events) = mpsc::channel(EVENT_QUEUE_LENGTH);
+        let gate = Gate::default();
+        let hook = GateHook {
+            gate: gate.clone(),
+            events: sender.clone(),
+        };
+        let endpoint = config
+            .endpoint(key)?
+            .hooks(hook)
+            .bind()
+            .await
+            .map_err(|error| NetError::Start(error.to_string()))?;
+        let registry = Arc::new(Registry::new(key.id(), sender));
+        let handler = SyncHandler {
+            registry: registry.clone(),
+            gate: gate.clone(),
+        };
+        let router = Router::builder(endpoint).accept(SYNC_ALPN, handler).spawn();
+        let network = Self {
+            router,
+            registry,
+            gate,
+            dialers: Mutex::default(),
+        };
+        Ok((network, events))
+    }
+
+    /// The addresses this endpoint is bound to, for peers on this machine.
+    pub fn local_addr(&self) -> EndpointAddr {
+        let endpoint = self.router.endpoint();
+        endpoint
+            .bound_sockets()
+            .into_iter()
+            .fold(EndpointAddr::new(endpoint.id()), EndpointAddr::with_ip_addr)
+    }
+
+    /// Updates the membership gate and dials devices that are new. Existing
+    /// connections are left alone; closing them is up to the engine.
+    pub fn set_peers(&self, peers: &Peers) {
+        self.gate.set(peers);
+        let mut dialers = self.dialers.lock().unwrap_or_else(PoisonError::into_inner);
+        dialers.retain(|device, dialer| {
+            let keep = peers.devices.contains(device);
+            if !keep {
+                dialer.abort();
+            }
+            keep
+        });
+        for device in &peers.devices {
+            dialers.entry(*device).or_insert_with(|| {
+                let endpoint = self.router.endpoint().clone();
+                let (registry, gate) = (self.registry.clone(), self.gate.clone());
+                tokio::spawn(keep_connected(endpoint, registry, gate, *device)).abort_handle()
+            });
+        }
+    }
+
+    /// Queues a message for a connected device; otherwise it is dropped.
+    pub fn send(&self, to: DeviceId, message: Message) {
+        self.registry.queue(to, Outgoing::Message(message));
+    }
+
+    /// Delivers everything queued so far, says goodbye and disconnects.
+    pub fn disconnect(&self, peer: DeviceId, reason: ByeReason) {
+        self.registry.queue(peer, Outgoing::Close(reason));
+    }
+
+    /// Says goodbye to everyone and stops the endpoint. Keep receiving events
+    /// or drop the receiver while this runs.
+    pub async fn shutdown(self) {
+        self.set_peers(&Peers::default());
+        self.registry.close_all(ByeReason::Shutdown);
+        let _ = timeout(SHUTDOWN_TIMEOUT, self.registry.all_disconnected()).await;
+        if let Err(error) = self.router.shutdown().await {
+            tracing::warn!(%error, "the network did not shut down cleanly");
+        }
+    }
+}
+
+/// Accepts incoming sync connections.
+#[derive(Debug)]
+struct SyncHandler {
+    registry: Arc<Registry>,
+    gate: Gate,
+}
+
+impl ProtocolHandler for SyncHandler {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        connection::run(self.registry.clone(), self.gate.clone(), connection).await;
+        Ok(())
+    }
+}
+
+/// Dials `peer` whenever there is no connection to it, with growing pauses
+/// between failures.
+async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate, peer: DeviceId) {
+    let Ok(remote) = EndpointId::from_bytes(peer.as_bytes()) else {
+        tracing::warn!(peer = %peer.short(), "not a usable device id");
+        return;
+    };
+    let mut failures: u32 = 0;
+    loop {
+        registry.disconnected(peer).await;
+        let mut stable = false;
+        match timeout(CONNECT_TIMEOUT, endpoint.connect(remote, SYNC_ALPN)).await {
+            Ok(Ok(connection)) => {
+                let started = Instant::now();
+                // Runs in its own task, so that it can finish its goodbye even
+                // if this dialer is stopped.
+                let run = connection::run(registry.clone(), gate.clone(), connection);
+                let _ = tokio::spawn(run).await;
+                stable = started.elapsed() >= STABLE_AFTER;
+            }
+            Ok(Err(error)) => {
+                tracing::debug!(peer = %peer.short(), %error, "cannot connect");
+            }
+            Err(_) => tracing::debug!(peer = %peer.short(), "connecting timed out"),
+        }
+        failures = if stable {
+            0
+        } else {
+            failures.saturating_add(1)
+        };
+        sleep(retry_delay(failures.saturating_sub(1))).await;
+    }
+}

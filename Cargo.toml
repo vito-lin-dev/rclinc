@@ -19,11 +19,14 @@ rclinc-clipboard = { path = "crates/rclinc-clipboard" }
 rclinc-net = { path = "crates/rclinc-net" }
 
 ed25519-dalek = "3.0"
+iroh = "1.7"
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 proptest = "1.12"
 serde = { version = "1.0", features = ["derive"] }
 sha2 = "0.11"
 thiserror = "2.0"
+tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
 zeroize = "1.9"
 
 [workspace.lints.clippy]
@@ -31,6 +34,10 @@ unwrap_used = "deny"
 expect_used = "deny"
 todo = "deny"
 unimplemented = "deny"
+
+# Full debug information triples link times and is rarely needed.
+[profile.dev]
+debug = "line-tables-only"
 
 # Unoptimised curve arithmetic and hashing dominate the test run time.
 [profile.dev.package.curve25519-dalek]

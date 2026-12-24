@@ -17,6 +17,23 @@ source of the locked version, which is what docs.rs renders.
 | thiserror | 2.0.24 | named error types | `derive(Error)` | MIT OR Apache-2.0 | <https://docs.rs/thiserror/2.0.24> |
 | zeroize | 1.9.2 | wiping text and key bytes | `Zeroizing` | MIT OR Apache-2.0 | <https://docs.rs/zeroize/1.9.2> |
 | proptest | 1.12.0 | property tests (dev only) | `proptest!`, strategies | MIT OR Apache-2.0 | <https://docs.rs/proptest/1.12.0> |
+| iroh | 1.7.0 | transport; the specification mentions 1.6.0, 1.7.0 is the current release | see "iroh API" below | MIT OR Apache-2.0 | <https://docs.rs/iroh/1.7.0> |
+| tokio | 1.55.0 | async runtime | `sync::{mpsc, watch}`, `time::timeout`, `spawn` | MIT | <https://docs.rs/tokio/1.55.0> |
+| tracing | 0.1.45 | logging facade | `warn!`, `debug!` | MIT | <https://docs.rs/tracing/0.1.45> |
+
+### iroh API
+
+Answers to the points the specification wanted confirmed, from iroh 1.7.0:
+
+- `Endpoint::builder(preset)` takes the preset; `bind()` takes no argument.
+- `presets::Minimal` only sets the crypto provider. Relays are disabled and no
+  address lookup is active, so tests use it with `MemoryLookup` addresses.
+- `SecretKey` can sign and `PublicKey` can verify, both ed25519. The core must
+  not depend on iroh, so it uses `ed25519-dalek` with the same key bytes.
+- `EndpointHooks::after_handshake` exists as described and runs for outgoing
+  connections too; the gate tells them apart by `Connection::side()`.
+- `Connection::close` discards data the peer has not read yet. A goodbye is
+  therefore followed by waiting for the peer to close, for two seconds at most.
 
 ## Design
 
@@ -58,3 +75,7 @@ source of the locked version, which is what docs.rs renders.
   changes are ignored until then.
 - **A redial by the same device replaces the older connection.** The rule about
   the smaller id only decides between connections dialed by different devices.
+- **A connection that falls 64 messages behind is closed.** It catches up through
+  the opening exchange. The alternative is unbounded memory use.
+- **Reconnect pauses only reset after a connection lasted five seconds**, so that
+  two devices refusing each other do not reconnect every second.

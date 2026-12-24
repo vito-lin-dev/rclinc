@@ -1,0 +1,142 @@
+//! Carries messages over one established connection.
+
+use std::{sync::Arc, time::Duration};
+
+use iroh::endpoint::{Connection, RecvStream, SendStream, Side};
+use rclinc_core::{
+    ByeReason, DeviceId, Message,
+    codec::{HEADER_BYTES, MAX_FRAME_BYTES, payload_length},
+};
+use tokio::time::timeout;
+use zeroize::Zeroizing;
+
+use crate::{
+    gate::{Gate, close_code},
+    network::NetEvent,
+    registry::{Outgoing, Registration, Registry},
+};
+
+/// How long the dialing side may take to open the stream.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long to wait for the other side to read our goodbye.
+const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Runs a sync connection until it ends, whichever side dialed it.
+pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connection) {
+    let peer = DeviceId::from_bytes(*connection.remote_id().as_bytes());
+    let side = connection.side();
+    // Second membership check, in case the list changed since the handshake.
+    if !gate.allows(&peer, side) {
+        connection.close(close_code::NOT_MEMBER.into(), b"not a member");
+        return;
+    }
+    let streams = timeout(STREAM_TIMEOUT, async {
+        match side {
+            Side::Client => connection.open_bi().await,
+            Side::Server => connection.accept_bi().await,
+        }
+    });
+    let Ok(Ok((send, receive))) = streams.await else {
+        connection.close(close_code::PROTOCOL_ERROR.into(), b"no stream");
+        return;
+    };
+    let dialer = match side {
+        Side::Client => registry.local(),
+        Side::Server => peer,
+    };
+    let Some(mut registration) = registry.register(peer, dialer).await else {
+        connection.close(close_code::DUPLICATE.into(), b"duplicate");
+        return;
+    };
+
+    let id = registration.id();
+    let code = tokio::select! {
+        code = read_messages(&registry, id, peer, receive) => code,
+        code = write_messages(&mut registration, send, &connection) => code,
+    };
+    connection.close(code.into(), b"");
+    registry.unregister(registration).await;
+}
+
+/// Forwards incoming messages until the connection ends or misbehaves.
+async fn read_messages(
+    registry: &Registry,
+    registration: u64,
+    peer: DeviceId,
+    mut stream: RecvStream,
+) -> u32 {
+    loop {
+        let message = match read_message(&mut stream).await {
+            Ok(Some(message)) => message,
+            Ok(None) => return close_code::DONE,
+            Err(problem) => {
+                let event = NetEvent::ProtocolViolation(peer, problem);
+                registry.emit(registration, peer, event).await;
+                return close_code::PROTOCOL_ERROR;
+            }
+        };
+        let is_bye = matches!(message, Message::Bye { .. });
+        let event = NetEvent::Message(peer, message);
+        if !registry.emit(registration, peer, event).await {
+            return close_code::DUPLICATE;
+        }
+        if is_bye {
+            return close_code::DONE;
+        }
+    }
+}
+
+/// Reads one message. `Ok(None)` means the connection is gone. The length is
+/// checked before a buffer is allocated.
+async fn read_message(stream: &mut RecvStream) -> Result<Option<Message>, String> {
+    let mut header = [0; HEADER_BYTES];
+    if stream.read_exact(&mut header).await.is_err() {
+        return Ok(None);
+    }
+    let length = payload_length(header, MAX_FRAME_BYTES).map_err(|error| error.to_string())?;
+    let mut payload = Zeroizing::new(vec![0; length]);
+    if stream.read_exact(&mut payload).await.is_err() {
+        return Ok(None);
+    }
+    Message::from_payload(&payload)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+/// Sends queued messages until told to close, replaced or disconnected.
+async fn write_messages(
+    registration: &mut Registration,
+    mut stream: SendStream,
+    connection: &Connection,
+) -> u32 {
+    while let Some(work) = registration.queue.recv().await {
+        let (message, last) = match work {
+            Outgoing::Message(message) => (message, false),
+            Outgoing::Close(reason) => (Message::Bye { reason }, true),
+        };
+        let frame = match message.to_frame() {
+            Ok(frame) => frame,
+            Err(error) => {
+                tracing::error!(%error, "cannot encode a message");
+                return close_code::DONE;
+            }
+        };
+        if stream.write_all(&frame).await.is_err() {
+            return close_code::DONE;
+        }
+        if last {
+            // Closing right away would discard what the other side has not
+            // read yet, so let it read the goodbye and close first.
+            let _ = stream.finish();
+            let _ = timeout(GOODBYE_TIMEOUT, connection.closed()).await;
+            return match message {
+                Message::Bye {
+                    reason: ByeReason::NotMember,
+                } => close_code::NOT_MEMBER,
+                _ => close_code::DONE,
+            };
+        }
+    }
+    close_code::DUPLICATE
+}
