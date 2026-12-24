@@ -48,6 +48,14 @@ impl Gate {
         let allowed = self.0.read().unwrap_or_else(PoisonError::into_inner);
         allowed.peers.contains(device) && (side == Side::Client || allowed.accept_incoming)
     }
+
+    /// Whether `device` is listed, no matter who may dial whom. The member that
+    /// lets us in dials us as soon as it has added us, which is refused while we
+    /// are still without a group but nothing to worry about.
+    fn knows(&self, device: &DeviceId) -> bool {
+        let allowed = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        allowed.peers.contains(device)
+    }
 }
 
 /// First of the two membership checks. It runs as soon as the handshake has
@@ -80,8 +88,10 @@ impl EndpointHooks for GateHook {
         if connection.alpn() == SYNC_ALPN && self.gate.allows(&device, side) {
             return AfterHandshakeOutcome::Accept;
         }
-        // Never wait here: strangers must not be able to stall the endpoint.
-        let _ = self.events.try_send(NetEvent::NonMemberRejected(device));
+        if !self.gate.knows(&device) {
+            // Never wait here: strangers must not be able to stall the endpoint.
+            let _ = self.events.try_send(NetEvent::NonMemberRejected(device));
+        }
         AfterHandshakeOutcome::Reject {
             error_code: close_code::NOT_MEMBER.into(),
             reason: b"not a member".to_vec(),
@@ -119,5 +129,7 @@ mod tests {
         });
         assert!(gate.allows(&MEMBER, Side::Client));
         assert!(!gate.allows(&MEMBER, Side::Server));
+        assert!(gate.knows(&MEMBER));
+        assert!(!gate.knows(&STRANGER));
     }
 }

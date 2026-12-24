@@ -45,10 +45,13 @@ async fn the_right_code_makes_a_member_that_synchronises() {
     b.clipboard.copy("from b", Sensitivity::NotSensitive);
     a.wait_for_text("from b").await;
 
-    // No stranger was turned away on the way: the member list was complete
-    // before the new device connected.
+    // Nobody was mistaken for a stranger on the way, although both sides start
+    // dialing at slightly different times.
+    for device in [&a, &b] {
+        let events = device.events().await;
+        assert!(events.iter().all(|event| !event.warning), "{events:?}");
+    }
     let events = a.events().await;
-    assert!(events.iter().all(|event| !event.warning), "{events:?}");
     let joined = format!("device {b_id}");
     let count = events.iter().filter(|e| e.text.contains(&joined)).count();
     assert_eq!(count, 1);

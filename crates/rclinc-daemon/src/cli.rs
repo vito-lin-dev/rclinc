@@ -21,6 +21,10 @@ use crate::{
     daemon::answer_offline,
 };
 
+/// What to log unless `RCLINC_LOG` says otherwise. iroh warns about every
+/// connection we refuse; those that matter are in our own events.
+const DEFAULT_LOG: &str = "warn,rclinc_daemon=info,rclinc_net=info,iroh::protocol=error";
+
 /// Share the text clipboard between your own computers.
 #[derive(Debug, Parser)]
 #[command(name = "rclinc", version)]
@@ -128,8 +132,8 @@ impl std::str::FromStr for DeviceNameArg {
 /// Runs the command given on the command line.
 pub fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let filter = EnvFilter::try_from_env("RCLINC_LOG")
-        .unwrap_or_else(|_| EnvFilter::new("warn,rclinc_daemon=info,rclinc_net=info"));
+    let filter =
+        EnvFilter::try_from_env("RCLINC_LOG").unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(io::stderr)

@@ -101,7 +101,6 @@ async fn a_failed_pairing_ends_both_programs_with_an_error() {
     tokio::join!(a.stop(), b.stop());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn interrupting_pair_start_voids_the_code() {
     let (mut a, mut b) = founder_and_stranger().await;
@@ -109,7 +108,11 @@ async fn interrupting_pair_start_voids_the_code() {
     assert_eq!(a.pairing().await, PairingReport::Waiting);
     let id = sponsor.id().unwrap().to_string();
     let kill = Command::new("kill").args(["-INT", &id]).status();
-    assert!(kill.await.unwrap().success());
+    let Ok(killed) = kill.await else {
+        eprintln!("skipped: there is no `kill` program on this system");
+        return;
+    };
+    assert!(killed.success());
     let status = timeout(PATIENCE, sponsor.wait()).await.unwrap().unwrap();
     assert_eq!(status.code(), Some(1));
     assert_eq!(a.pairing().await, PairingReport::Expired);
