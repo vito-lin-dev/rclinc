@@ -59,27 +59,33 @@ pub(crate) fn start<P: Platform>(
                 return;
             }
         };
-        // Take note of the present content without reporting it.
-        platform.changed();
-        let mut write_problem = None;
-        let mut first = Some(opened);
-        loop {
-            let health = match &write_problem {
+        let publish = |platform: &P, write_problem: &Option<String>| {
+            let health = match write_problem {
                 None => platform.health(),
                 Some(problem) => Health::Degraded(format!("writing failed: {problem}")),
             };
             *shared_health.lock().unwrap_or_else(PoisonError::into_inner) = health;
-            if let Some(opened) = first.take() {
-                let _ = opened.send(Ok(()));
-            }
+        };
+        // Take note of the present content without reporting it.
+        platform.changed();
+        let mut write_problem = None;
+        publish(&platform, &write_problem);
+        let _ = opened.send(Ok(()));
+        loop {
             match incoming.recv_timeout(interval) {
                 Ok(text) => write_problem = platform.write(&text).err(),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            if platform.changed()
-                && let Some(change) = platform.read()
-            {
+            let change = if platform.changed() {
+                platform.read()
+            } else {
+                None
+            };
+            // Before the report, so that whoever receives it sees the health
+            // that goes with it.
+            publish(&platform, &write_problem);
+            if let Some(change) = change {
                 on_change(change);
             }
         }
