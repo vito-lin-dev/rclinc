@@ -113,7 +113,7 @@ async fn pair() -> (Node, Node) {
     let lookup = MemoryLookup::new();
     let mut a = Node::start(1, &lookup).await;
     let mut b = Node::start(2, &lookup).await;
-    a.command(Command::Init);
+    a.command(Command::Init { name: None });
     a.command(Command::AddMember {
         device: key(2).id(),
         name: name(2),
@@ -184,7 +184,7 @@ async fn a_revoked_device_still_receives_the_news() {
 async fn invariant_s3_non_members_are_refused_before_any_message() {
     let lookup = MemoryLookup::new();
     let mut node = Node::start(1, &lookup).await;
-    node.command(Command::Init);
+    node.command(Command::Init { name: None });
 
     let (endpoint, connection) = raw_connection(9, &node.network).await;
     // A pushy stranger that does not wait for the verdict.

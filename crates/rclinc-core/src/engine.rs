@@ -31,6 +31,8 @@ pub struct PersistentState {
     pub cleared_up_to: Option<LamportTs>,
     /// Membership records.
     pub records: Vec<Record>,
+    /// The member a join in progress goes through.
+    pub joining: Option<DeviceId>,
 }
 
 impl PersistentState {
@@ -41,6 +43,7 @@ impl PersistentState {
             counter: 0,
             cleared_up_to: None,
             records: Vec::new(),
+            joining: None,
         }
     }
 }
@@ -69,10 +72,13 @@ pub enum Input {
 }
 
 /// Something the user asked for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Command {
     /// Found a new group with this device as its first member.
-    Init,
+    Init {
+        /// New name for this device, if it should change.
+        name: Option<DeviceName>,
+    },
     /// Join the group of a member that already added this device.
     Join(DeviceId),
     /// Add a device to the group.
@@ -244,7 +250,7 @@ impl Engine {
             clock: LamportClock::new(state.counter),
             history: History::new(state.cleared_up_to),
             membership,
-            joining: None,
+            joining: state.joining,
             peers: BTreeMap::new(),
             pending_writes: VecDeque::new(),
             counters: Counters::default(),
@@ -259,6 +265,7 @@ impl Engine {
             counter: self.clock.counter(),
             cleared_up_to: self.history.cleared_up_to(),
             records: self.membership.records().cloned().collect(),
+            joining: self.joining,
         }
     }
 
@@ -343,8 +350,11 @@ impl Engine {
     pub fn execute(&mut self, command: Command) -> Result<Vec<Action>, CommandError> {
         let mut out = Vec::new();
         match command {
-            Command::Init => {
+            Command::Init { name } => {
                 self.require_uninitialized()?;
+                if let Some(name) = name {
+                    self.name = name;
+                }
                 let ts = self.tick()?;
                 let genesis = Record::genesis(&self.key, self.name.clone(), ts);
                 self.joining = None;
@@ -356,6 +366,7 @@ impl Engine {
                     return Err(CommandError::SameDevice);
                 }
                 self.joining = Some(peer);
+                self.state_changed = true;
                 // Forget about a previous attempt through someone else.
                 let others: Vec<_> = self.peers.keys().copied().collect();
                 for other in others.into_iter().filter(|other| *other != peer) {
@@ -780,10 +791,10 @@ impl Engine {
     /// Takes over the group of the member this device joins through.
     fn adopt_group(&mut self, sponsor: DeviceId, records: Vec<Record>, out: &mut Vec<Action>) {
         self.joining = None;
+        self.state_changed = true;
         match Membership::adopt(records, &[self.id, sponsor]) {
             Ok(membership) => {
                 self.membership = membership;
-                self.state_changed = true;
                 let digest = self.membership.digest();
                 if let Some(peer) = self.peers.get_mut(&sponsor) {
                     peer.announced_membership = digest;

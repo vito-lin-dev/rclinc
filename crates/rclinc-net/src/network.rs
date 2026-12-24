@@ -7,7 +7,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId,
+    Endpoint, EndpointAddr, EndpointId, SecretKey,
     endpoint::Connection,
     protocol::{AcceptError, ProtocolHandler, Router},
 };
@@ -17,6 +17,7 @@ use tokio::{
     task::AbortHandle,
     time::{Instant, sleep, timeout},
 };
+use zeroize::Zeroizing;
 
 use crate::{
     NetConfig, NetError, connection,
@@ -36,6 +37,11 @@ const STABLE_AFTER: Duration = Duration::from_secs(5);
 
 /// How long a shutdown waits for the goodbyes.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Creates the key of a new device with the operating system's random numbers.
+pub fn generate_key() -> DeviceKey {
+    DeviceKey::from_bytes(&Zeroizing::new(SecretKey::generate().to_bytes()))
+}
 
 /// Something that happened on the network.
 #[derive(Debug, Clone, PartialEq, Eq)]

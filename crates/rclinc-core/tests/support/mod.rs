@@ -70,7 +70,7 @@ impl World {
     /// Devices that all joined one group and are connected and settled.
     pub fn group(count: usize) -> Self {
         let mut world = Self::new(count);
-        world.command(0, Command::Init).unwrap();
+        world.command(0, Command::Init { name: None }).unwrap();
         for n in 1..count {
             world.add_member(0, n);
             world.command(n, Command::Join(key(0).id())).unwrap();

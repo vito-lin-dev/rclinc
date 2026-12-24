@@ -193,7 +193,7 @@ fn clearing_reaches_everyone_and_leaves_the_clipboard_alone() {
 #[test]
 fn new_members_are_announced_with_their_introducer() {
     let mut world = World::new(3);
-    world.command(0, Command::Init).unwrap();
+    world.command(0, Command::Init { name: None }).unwrap();
     for (introducer, device) in [(0, 1), (1, 2)] {
         world.add_member(introducer, device);
         let sponsor = world.id(introducer);
@@ -320,9 +320,23 @@ fn cascading_revocation_removes_introduced_devices() {
 }
 
 #[test]
+fn a_join_in_progress_survives_a_restart() {
+    let mut world = World::new(2);
+    world.command(0, Command::Init { name: None }).unwrap();
+    world.add_member(0, 1);
+    let sponsor = world.id(0);
+    world.command(1, Command::Join(sponsor)).unwrap();
+    world.restart(1);
+    world.connect(0, 1);
+    world.settle();
+    assert_eq!(world.nodes[1].engine.status(), GroupStatus::Member);
+    assert_eq!(world.nodes[1].engine.persistent_state().joining, None);
+}
+
+#[test]
 fn joining_requires_having_been_added() {
     let mut world = World::new(2);
-    world.command(0, Command::Init).unwrap();
+    world.command(0, Command::Init { name: None }).unwrap();
     let sponsor = world.id(0);
     world.command(1, Command::Join(sponsor)).unwrap();
     // A sponsor that sends records without the new device is not accepted.
@@ -360,7 +374,7 @@ fn commands_are_refused_in_the_wrong_state() {
     let mut world = World::group(2);
     let (own, other) = (world.id(0), world.id(1));
     assert_eq!(
-        world.command(0, Command::Init),
+        world.command(0, Command::Init { name: None }),
         Err(CommandError::AlreadyInitialized)
     );
     assert_eq!(

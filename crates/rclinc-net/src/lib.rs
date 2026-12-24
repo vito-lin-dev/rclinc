@@ -14,4 +14,4 @@ mod registry;
 
 pub use config::{NetConfig, NetError, RelayChoice};
 pub use iroh::{EndpointAddr, address_lookup::memory::MemoryLookup};
-pub use network::{NetEvent, Network, Peers};
+pub use network::{NetEvent, Network, Peers, generate_key};
