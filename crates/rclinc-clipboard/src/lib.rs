@@ -6,11 +6,23 @@
 //! termination signals, so that they are covered by the same cross checks.
 #![cfg_attr(not(any(windows, target_os = "macos")), forbid(unsafe_code))]
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mock;
 pub mod platform;
+mod select;
+#[cfg(windows)]
+mod windows;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod worker;
 
 pub use mock::MockClipboard;
+use std::sync::Arc;
+
 use rclinc_core::{ClipText, Sensitivity};
+pub use select::{BackendKind, BackendOptions, open};
 use thiserror::Error;
 
 /// A change of the local clipboard text.
@@ -24,7 +36,7 @@ pub struct ClipboardChange {
 }
 
 /// Receives the changes a backend reports. Must return quickly.
-pub type OnChange = Box<dyn Fn(ClipboardChange) + Send + Sync>;
+pub type OnChange = Arc<dyn Fn(ClipboardChange) + Send + Sync>;
 
 /// How well a backend works.
 #[derive(Debug, Clone, PartialEq, Eq)]

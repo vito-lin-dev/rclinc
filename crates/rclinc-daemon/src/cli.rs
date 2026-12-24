@@ -8,14 +8,13 @@ use std::{
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
-use rclinc_clipboard::{ClipboardBackend, NoClipboard, platform};
+use rclinc_clipboard::platform;
 use rclinc_core::{ClipText, Command, DeviceId, DeviceName};
 use rclinc_net::NetConfig;
 use tracing_subscriber::EnvFilter;
 
 use crate::{
     Daemon, DaemonSetup, DataDir,
-    config::BackendChoice,
     control::{
         self, GroupReport, HistoryReport, LoggedEvent, PeerReport, Request, Response, StatusReport,
     },
@@ -176,14 +175,10 @@ async fn run_daemon(path: &Path) -> anyhow::Result<()> {
     let Ok(data_dir) = DataDir::open(path)? else {
         bail!("a daemon is already running for {}", path.display());
     };
-    let config = data_dir.load_config()?;
+    let options = data_dir.load_config()?.backend_options();
     let setup = DaemonSetup {
         data_dir,
-        clipboard: Box::new(move |_on_change| match config.clipboard.backend {
-            BackendChoice::Auto | BackendChoice::None => {
-                Box::new(NoClipboard) as Box<dyn ClipboardBackend>
-            }
-        }),
+        clipboard: Box::new(move |on_change| rclinc_clipboard::open(&options, &on_change)),
         network: NetConfig::default(),
     };
     Daemon::start(setup)

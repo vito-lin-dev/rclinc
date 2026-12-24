@@ -1,5 +1,7 @@
 //! The running daemon: one task that feeds the engine and does what it says.
 
+use std::sync::Arc;
+
 use anyhow::Context;
 use rclinc_clipboard::{
     ClipboardBackend, ClipboardChange, Health, OnChange, platform::ControlListener,
@@ -57,7 +59,7 @@ impl Daemon {
         let address = network.local_addr();
 
         let (change_sender, changes) = mpsc::unbounded_channel();
-        let clipboard = clipboard(Box::new(move |change| {
+        let clipboard = clipboard(Arc::new(move |change| {
             let _ = change_sender.send(change);
         }));
         let (request_sender, requests) = mpsc::channel(16);

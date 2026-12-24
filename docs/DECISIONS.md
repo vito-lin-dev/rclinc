@@ -28,6 +28,24 @@ source of the locked version, which is what docs.rs renders.
 | tempfile | 3.27.0 | atomic, private file creation; temporary directories in tests | `NamedTempFile::new_in`, `persist` | MIT OR Apache-2.0 | <https://docs.rs/tempfile/3.27.0> |
 | toml | 1.2.3 | settings file | `from_str` | MIT OR Apache-2.0 | <https://docs.rs/toml/1.2.3> |
 | tracing-subscriber | 0.3.24 | log output | `fmt`, `EnvFilter` | MIT | <https://docs.rs/tracing-subscriber/0.3.24> |
+| arboard | 3.7.0 | reading and writing on Linux; keeps serving the written text | `Clipboard::{new, get_text, set_text}` | MIT OR Apache-2.0 | <https://docs.rs/arboard/3.7.0> |
+| wl-clipboard-rs | 0.9.5 | change events and formats on Wayland; already used by arboard | `watch::Watcher` | MIT OR Apache-2.0 | <https://docs.rs/wl-clipboard-rs/0.9.5> |
+| x11rb | 0.13.2 | change events and formats on X11; the version arboard uses | `xfixes_select_selection_input`, `convert_selection` | MIT OR Apache-2.0 | <https://docs.rs/x11rb/0.13.2> |
+| objc2, objc2-app-kit, objc2-foundation | 0.6, 0.3.2, 0.3.2 | `NSPasteboard` on macOS | `changeCount`, `types`, `accessBehavior`, `stringForType`, `setString_forType` | MIT (objc2), Zlib OR Apache-2.0 OR MIT | <https://docs.rs/objc2-app-kit/0.3.2> |
+| windows-sys | 0.101.0 | Win32 clipboard | functions named in `windows.rs` | MIT OR Apache-2.0 | <https://docs.rs/windows-sys/0.101.0> |
+
+### Clipboard APIs
+
+- arboard 3.7.0 can neither list formats nor detect changes on any platform.
+- On macOS `NSPasteboard` is therefore used directly. Its calls are safe
+  functions in `objc2-app-kit`; only a test needs `unsafe`.
+- On X11 a second connection receives XFixes events and asks the clipboard owner
+  for its formats. On Wayland the compositor announces changes with formats. The
+  specification permitted polling there, but it is not needed.
+- `accessBehavior`: Apple documents that the default for the general pasteboard
+  is to *ask* when a program reads it on its own initiative. The user can choose
+  to always allow or deny it in System Settings. What the development machine
+  really does was not tried, because that means reading the real clipboard.
 
 ### iroh API
 
@@ -106,3 +124,14 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   timestamps after a restart.
 - **The default device name is derived from the id**, not from the host name,
   which may contain personal data. `rclinc init --name` sets another one.
+- **After a refused read, the macOS backend stops reading** until the setting says
+  "allow". The specification forbids retrying, and every retry could bring up
+  another question.
+- **Content is discarded if the clipboard changed while it was read** (macOS and
+  X11). Its text might otherwise be judged by the markers of another copy.
+- **Backends report their own writes as changes.** The engine expects a report for
+  every write; macOS and Windows recognise theirs without reading the clipboard.
+- **Windows permission formats that cannot be read count as "no".**
+- **A forced `x11` backend may still use Wayland for reading and writing**, because
+  arboard prefers data-control when the compositor offers it. The automatic
+  choice uses X11 only where data-control is missing.

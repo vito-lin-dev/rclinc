@@ -96,7 +96,7 @@ mod tests {
         let clipboard = MockClipboard::new();
         let reports = Arc::new(Mutex::new(Vec::new()));
         let sink = reports.clone();
-        let backend = clipboard.backend(Box::new(move |change| lock(&sink).push(change)));
+        let backend = clipboard.backend(Arc::new(move |change| lock(&sink).push(change)));
         clipboard.copy("copied", Sensitivity::Sensitive);
         backend.write(&ClipText::new("written")).unwrap();
 

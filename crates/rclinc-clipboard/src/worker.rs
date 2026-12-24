@@ -1,0 +1,219 @@
+//! Runs a clipboard that has to be checked regularly on its own thread.
+
+use std::{
+    sync::{
+        Arc, Mutex, PoisonError,
+        mpsc::{RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::Duration,
+};
+
+use rclinc_core::ClipText;
+
+use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError};
+
+/// Pause between two checks.
+pub(crate) const CHECK_INTERVAL: Duration = Duration::from_millis(500);
+
+/// A clipboard with a cheap way to tell whether it changed. Lives on the
+/// worker thread for as long as the backend exists.
+pub(crate) trait Platform {
+    /// Whether the content may have changed since the last call.
+    fn changed(&mut self) -> bool;
+
+    /// Reads the content after a change. `None` means there is nothing to
+    /// report, for instance because it is not text.
+    fn read(&mut self) -> Option<ClipboardChange>;
+
+    /// Replaces the content.
+    fn write(&mut self, text: &ClipText) -> Result<(), String>;
+
+    /// Current health.
+    fn health(&self) -> Health;
+}
+
+struct WorkerBackend {
+    name: &'static str,
+    writes: Sender<ClipText>,
+    health: Arc<Mutex<Health>>,
+}
+
+/// Opens a platform on a new thread and starts watching it. Whatever is in the
+/// clipboard at that time is not reported.
+pub(crate) fn start<P: Platform>(
+    name: &'static str,
+    interval: Duration,
+    open: impl FnOnce() -> Result<P, String> + Send + 'static,
+    on_change: OnChange,
+) -> Result<Box<dyn ClipboardBackend>, String> {
+    let (writes, incoming) = channel::<ClipText>();
+    let (opened, result) = channel();
+    let health = Arc::new(Mutex::new(Health::Good));
+    let shared_health = health.clone();
+    let run = move || {
+        let mut platform = match open() {
+            Ok(platform) => platform,
+            Err(problem) => {
+                let _ = opened.send(Err(problem));
+                return;
+            }
+        };
+        // Take note of the present content without reporting it.
+        platform.changed();
+        let mut write_problem = None;
+        let mut first = Some(opened);
+        loop {
+            let health = match &write_problem {
+                None => platform.health(),
+                Some(problem) => Health::Degraded(format!("writing failed: {problem}")),
+            };
+            *shared_health.lock().unwrap_or_else(PoisonError::into_inner) = health;
+            if let Some(opened) = first.take() {
+                let _ = opened.send(Ok(()));
+            }
+            match incoming.recv_timeout(interval) {
+                Ok(text) => write_problem = platform.write(&text).err(),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if platform.changed()
+                && let Some(change) = platform.read()
+            {
+                on_change(change);
+            }
+        }
+    };
+    thread::Builder::new()
+        .name(format!("clipboard-{name}"))
+        .spawn(run)
+        .map_err(|error| format!("cannot start the {name} thread: {error}"))?;
+    result
+        .recv()
+        .unwrap_or_else(|_| Err("the clipboard thread crashed".to_owned()))
+        .map_err(|problem| format!("{name}: {problem}"))?;
+    Ok(Box::new(WorkerBackend {
+        name,
+        writes,
+        health,
+    }))
+}
+
+impl ClipboardBackend for WorkerBackend {
+    fn write(&self, text: &ClipText) -> Result<(), WriteError> {
+        self.writes
+            .send(text.clone())
+            .map_err(|_| WriteError("the clipboard thread has ended".to_owned()))
+    }
+
+    fn status(&self) -> BackendStatus {
+        let health = self.health.lock().unwrap_or_else(PoisonError::into_inner);
+        BackendStatus {
+            name: self.name,
+            health: health.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::Receiver;
+
+    use rclinc_core::Sensitivity;
+
+    use super::*;
+
+    const PATIENCE: Duration = Duration::from_secs(10);
+
+    /// Content and change count shared with the test.
+    type Content = Arc<Mutex<(u32, String)>>;
+
+    struct Fake {
+        content: Content,
+        seen: u32,
+    }
+
+    impl Platform for Fake {
+        fn changed(&mut self) -> bool {
+            let count = self.content.lock().unwrap().0;
+            std::mem::replace(&mut self.seen, count) != count
+        }
+
+        fn read(&mut self) -> Option<ClipboardChange> {
+            let text = self.content.lock().unwrap().1.clone();
+            (text != "not text").then(|| ClipboardChange {
+                text: ClipText::new(text),
+                sensitivity: Sensitivity::NotSensitive,
+            })
+        }
+
+        fn write(&mut self, text: &ClipText) -> Result<(), String> {
+            if text.as_str() == "fail" {
+                return Err("no".to_owned());
+            }
+            set(&self.content, text.as_str());
+            Ok(())
+        }
+
+        fn health(&self) -> Health {
+            Health::Good
+        }
+    }
+
+    fn set(content: &Content, text: &str) {
+        let mut content = content.lock().unwrap();
+        content.0 += 1;
+        content.1 = text.to_owned();
+    }
+
+    fn start_fake(content: &Content) -> (Box<dyn ClipboardBackend>, Receiver<String>) {
+        let (sender, reports) = channel();
+        let content = content.clone();
+        let backend = start(
+            "fake",
+            Duration::from_millis(1),
+            move || Ok(Fake { content, seen: 0 }),
+            Arc::new(move |change: ClipboardChange| {
+                let _ = sender.send(change.text.as_str().to_owned());
+            }),
+        );
+        (backend.unwrap(), reports)
+    }
+
+    #[test]
+    fn changes_are_reported_but_the_initial_content_is_not() {
+        let content = Content::default();
+        set(&content, "before the start");
+        let (backend, reports) = start_fake(&content);
+        set(&content, "copied");
+        assert_eq!(reports.recv_timeout(PATIENCE).unwrap(), "copied");
+        set(&content, "not text");
+        backend.write(&ClipText::new("written")).unwrap();
+        assert_eq!(reports.recv_timeout(PATIENCE).unwrap(), "written");
+        assert_eq!(content.lock().unwrap().1, "written");
+        // The thread ends with the backend.
+        drop(backend);
+        assert!(reports.recv_timeout(PATIENCE).is_err());
+    }
+
+    #[test]
+    fn a_failed_write_shows_in_the_status_until_one_succeeds() {
+        let content = Content::default();
+        let (backend, reports) = start_fake(&content);
+        backend.write(&ClipText::new("fail")).unwrap();
+        backend.write(&ClipText::new("works")).unwrap();
+        assert_eq!(reports.recv_timeout(PATIENCE).unwrap(), "works");
+        let failing = Health::Degraded("writing failed: no".to_owned());
+        backend.write(&ClipText::new("fail")).unwrap();
+        set(&content, "marker");
+        assert_eq!(reports.recv_timeout(PATIENCE).unwrap(), "marker");
+        assert_eq!(backend.status().health, failing);
+    }
+
+    #[test]
+    fn a_platform_that_does_not_open_is_an_error() {
+        let open = || Err::<Fake, _>("no display".to_owned());
+        let result = start("fake", CHECK_INTERVAL, open, Arc::new(|_| {}));
+        assert_eq!(result.err().unwrap(), "fake: no display");
+    }
+}
