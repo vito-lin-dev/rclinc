@@ -1,3 +1,7 @@
 # Written by released versions; not a byte may change on checkout.
 crates/rclinc-daemon/tests/fixtures/state/*/state binary
 crates/rclinc-daemon/tests/fixtures/state/*/test-key binary
+# These go to macOS and Linux as they are, whichever system the program is built on.
+crates/rclinc-clipboard/src/service/* text eol=lf
+packaging/macos/local.rclinc.daemon.plist text eol=lf
+packaging/linux/rclinc.service text eol=lf

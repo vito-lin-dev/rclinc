@@ -211,7 +211,7 @@ impl Service {
 
     /// Where the log of the daemon is.
     pub fn log(&self) -> PathBuf {
-        self.data_dir.join(LOG_FILE)
+        self.below(&self.data_dir, &[LOG_FILE])
     }
 
     /// Another program that has to exist next to `rclinc`.
@@ -219,13 +219,26 @@ impl Service {
         (self.manager == Manager::RunKey).then(|| self.launcher())
     }
 
+    /// A path on the system of the manager, which in tests is not the present one.
+    fn below(&self, directory: &Path, names: &[&str]) -> PathBuf {
+        let mut path = directory.as_os_str().to_owned();
+        for name in names {
+            path.push(match self.manager {
+                Manager::RunKey => r"\",
+                _ => "/",
+            });
+            path.push(name);
+        }
+        path.into()
+    }
+
     fn agent(&self) -> PathBuf {
-        let agents = self.home.join("Library").join("LaunchAgents");
-        agents.join(format!("{LABEL}.plist"))
+        let file = format!("{LABEL}.plist");
+        self.below(&self.home, &["Library", "LaunchAgents", &file])
     }
 
     fn unit(&self) -> PathBuf {
-        self.config_dir.join("systemd").join("user").join(UNIT)
+        self.below(&self.config_dir, &["systemd", "user", UNIT])
     }
 
     fn launcher(&self) -> PathBuf {
@@ -571,14 +584,13 @@ mod tests {
             (Manager::Systemd, "linux/rclinc.service"),
         ] {
             let service = service(manager, "__PROGRAM__", "__DATA_DIR__");
-            // On Windows, `join` puts a backslash before the name of the log.
-            let expected = written(&service).replace("__\\daemon.log", "__/daemon.log");
+            let expected = written(&service);
             let path = packaging.join(file);
             if std::env::var_os("RCLINC_WRITE_TEMPLATES").is_some() {
                 std::fs::write(&path, &expected).unwrap();
             }
             let template = std::fs::read_to_string(&path).unwrap();
-            assert_eq!(template.replace("\r\n", "\n"), expected, "{file}");
+            assert_eq!(template, expected, "{file}");
         }
     }
 }

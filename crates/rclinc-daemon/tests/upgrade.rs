@@ -6,6 +6,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    thread,
+    time::{Duration, Instant},
 };
 
 use rclinc_core::{Engine, PersistentState, codec::decode_payload};
@@ -47,7 +49,16 @@ fn stored(name: &str, format: u32, missing: &[u8]) -> PersistentState {
 }
 
 fn load(directory: &TempDir) -> (PersistentState, Engine) {
-    let data = DataDir::open(directory.path()).unwrap().unwrap();
+    // Programs that another test is just starting hold the locks of this one, too, until
+    // they are running.
+    let started = Instant::now();
+    let data = loop {
+        match DataDir::open(directory.path()).unwrap() {
+            Ok(data) => break data,
+            Err(_) => assert!(started.elapsed() < Duration::from_secs(10)),
+        }
+        thread::yield_now();
+    };
     let key = data.load_or_create_key().unwrap();
     let state = data.load_state(&key).unwrap();
     let engine = Engine::new(key, state.clone()).unwrap();
