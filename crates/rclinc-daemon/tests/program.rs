@@ -248,7 +248,12 @@ async fn three_devices_need_nothing_but_addresses() {
     a.run(&format!("peers add {b_addr} --name b")).await;
     b.run(&format!("join {a_addr}")).await;
     a.pair(c, &a_addr).await;
-    // Neither of them has heard from the other.
+    // B and C have not connected to each other, but B has to know that C is a member.
+    // It learns that from A, some time after C has joined.
+    eventually("news of the third device", PATIENCE, async || {
+        b.shows("status", "3 members, ").await
+    })
+    .await;
     let (id, address) = c_addr.split_once('@').unwrap();
     b.run(&format!("peers set-addr {id} {address}")).await;
     assert!(b.shows("peers", &format!("set address {address}")).await);

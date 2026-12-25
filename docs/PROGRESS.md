@@ -261,3 +261,7 @@ handled:
   entry on all devices and its old entry disappears; the newest one is only written to
   the local clipboard.
 - The report of the clipboard about that write is recognised like every other own write.
+- The first run of T5 (51750282943) failed on macOS in a test from T4: it set the address
+  of a new member on a device that had not heard of that member yet. The program was
+  right to refuse. The test now waits for the news. On the development machine the old
+  test failed in 1 of 72 runs under load, the new one in 0 of 144.
