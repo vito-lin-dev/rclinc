@@ -198,3 +198,13 @@ handled:
   only affects others that ask for the lock and never prevents reading.
 - The product is right to lock the file: nobody has a reason to read it, and it never
   has any content.
+
+# Phase 3
+
+## T0 Branch and baseline
+
+- Branch `phase-3` starts at `e7d802b`, the latest commit of `main`. The working
+  directory was clean, `scripts/check.sh` passed, and
+  `invariant_s2_no_setting_makes_libraries_dump_their_data` exists.
+- Baseline: 187 tests pass on Linux, 189 on macOS and 171 on Windows, with 4
+  ignored on each (run 51736899542 on `c4fd478`; only documents changed since).
