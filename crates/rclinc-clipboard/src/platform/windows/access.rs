@@ -217,6 +217,18 @@ impl AccessList {
         })
     }
 
+    /// Whether no other person has access. Unlike [`Self::is_private`], this accepts what
+    /// Windows gives to all files in the directories of a user: access for the system and
+    /// for administrators, who could take it anyway.
+    pub fn keeps_others_out(&self) -> io::Result<bool> {
+        const SYSTEM: &str = "S-1-5-18";
+        const ADMINISTRATORS: &str = "S-1-5-32-544";
+        let user = current_user()?;
+        let is_fine = |sid: &str| sid == user || sid == SYSTEM || sid == ADMINISTRATORS;
+        let mut entries = self.entries.iter();
+        Ok(is_fine(&self.owner) && entries.all(|(allowed, sid)| !allowed || is_fine(sid)))
+    }
+
     /// Whether nobody but the current user has access.
     pub fn is_private(&self) -> io::Result<bool> {
         let user = current_user()?;
@@ -226,5 +238,31 @@ impl AccessList {
             owner: user,
         };
         Ok(*self == expected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_system_and_administrators_are_no_other_people() {
+        let user = current_user().unwrap();
+        let entry = |sid: &str| (true, sid.to_owned());
+        let list = |entries| AccessList {
+            owner: user.clone(),
+            protected: false,
+            entries,
+        };
+        let usual = vec![entry("S-1-5-18"), entry("S-1-5-32-544"), entry(&user)];
+        assert!(list(usual.clone()).keeps_others_out().unwrap());
+        assert!(!list(usual.clone()).is_private().unwrap());
+        // Everybody, all users who are logged in, and an entry of an unknown kind.
+        for other in ["S-1-1-0", "S-1-5-11", "entry of kind 9"] {
+            let entries = [&usual[..], &[entry(other)]].concat();
+            assert!(!list(entries).keeps_others_out().unwrap(), "{other}");
+        }
+        let denied = [&usual[..], &[(false, "S-1-1-0".to_owned())]].concat();
+        assert!(list(denied).keeps_others_out().unwrap());
     }
 }

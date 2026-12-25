@@ -10,10 +10,10 @@ use std::{
 
 use rclinc_clipboard::{Extension, platform::Firewall};
 use rclinc_core::{DeviceId, Direction};
+use rclinc_net::{NetConfig, RelayChoice};
 
 use crate::{
     Config,
-    config::RelayMode,
     control::{Diagnosis, GroupReport, PeerReport, StatusReport},
 };
 
@@ -143,8 +143,9 @@ impl Words {
             let rest = &part[word.len()..];
             if let Ok(address) = word.parse::<SocketAddr>() {
                 result.push_str(&self.address(address));
-            } else if let Ok(ip) = word.trim_matches(['[', ']']).parse::<IpAddr>() {
+            } else if let Some((ip, port)) = ip_in(word) {
                 result.push_str(&self.ip(ip));
+                result.push_str(port);
             } else if let Ok(device) = word.parse::<DeviceId>() {
                 result.push_str(&self.device(device));
             } else {
@@ -154,6 +155,18 @@ impl Words {
         }
         result
     }
+}
+
+/// Finds an address with something behind it that makes it invalid, such as the name of a
+/// network interface or a port that is too large.
+fn ip_in(word: &str) -> Option<(IpAddr, &str)> {
+    let whole = (!word.contains("]:")).then_some((word, ""));
+    let colon = word.rfind(':').map(|at| word.split_at(at));
+    whole.into_iter().chain(colon).find_map(|(ip, rest)| {
+        let ip = ip.trim_matches(['[', ']']);
+        let ip = ip.split_once('%').map_or(ip, |(ip, _)| ip);
+        Some((ip.parse().ok()?, rest))
+    })
 }
 
 fn finding(check: &'static str, level: Level, text: impl Into<String>) -> Finding {
@@ -193,11 +206,10 @@ pub(crate) fn examine(facts: &Facts, words: &mut Words) -> Vec<Finding> {
     findings.extend(check_control(facts, words));
     findings.push(check_settings(facts, words));
     if let DaemonFacts::Running(daemon) = &facts.daemon {
-        let config = facts.config.clone().unwrap_or_default();
         findings.push(check_clipboard(&daemon.status, words));
         findings.extend(check_extension(daemon));
         findings.push(check_sync(&daemon.status));
-        findings.push(check_network(daemon, &config, words));
+        findings.push(check_network(daemon, words));
         findings.extend(check_members(&daemon.status, words));
         findings.push(check_firewall(&facts.firewall, &daemon.status, words));
         findings.push(check_clock(daemon));
@@ -295,18 +307,59 @@ fn check_control(facts: &Facts, words: &mut Words) -> Option<Finding> {
     })
 }
 
-fn check_settings(facts: &Facts, words: &mut Words) -> Finding {
-    let network = facts.config.as_ref().map(Config::network);
-    let problem = match network {
-        Ok(Ok(_)) => return ok("settings", "`config.toml` has no mistakes"),
-        Ok(Err(error)) => format!("{error:#}"),
+fn check_settings(facts: &Facts, words: &Words) -> Finding {
+    let problem = match &facts.config {
+        Ok(config) => match config.network() {
+            Ok(network) if differ(&network, config.sync.direction, &facts.daemon) => {
+                return warn(
+                    "settings",
+                    "`config.toml` has changed since the daemon started",
+                    "Restart the daemon to use the new settings.",
+                );
+            }
+            Ok(_) => return ok("settings", "`config.toml` has no mistakes"),
+            Err(_) if words.redact => "a mistake in the part `[relay]` of `config.toml`".to_owned(),
+            Err(error) => format!("{error:#}"),
+        },
+        // Such errors quote the file, which can contain anything.
+        Err(error) if words.redact => match position(error) {
+            Some(position) => format!("a mistake in `config.toml` {position}"),
+            None => "`config.toml` cannot be used".to_owned(),
+        },
         Err(error) => error.clone(),
     };
-    fail(
-        "settings",
-        words.text(&problem),
-        "Correct it. The daemon does not start with it.",
-    )
+    let advice = if words.redact {
+        "Correct it. The daemon does not start with it. Without --redact, you see more."
+    } else {
+        "Correct it. The daemon does not start with it."
+    };
+    fail("settings", problem, advice)
+}
+
+/// Whether the running daemon uses other settings than those in the file.
+fn differ(file: &NetConfig, direction: Direction, daemon: &DaemonFacts) -> bool {
+    let DaemonFacts::Running(daemon) = daemon else {
+        return false;
+    };
+    let relay = file.relay != RelayChoice::Disabled;
+    (file.mdns, file.dns, relay, direction)
+        != (
+            daemon.mdns,
+            daemon.dns,
+            daemon.relay,
+            daemon.status.direction,
+        )
+}
+
+/// Finds "at line 1, column 2" in an error of the parser.
+fn position(error: &str) -> Option<String> {
+    let numbers = |text: &str| {
+        let (line, rest) = text.split_once(", column ")?;
+        let column: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        let (line, column) = (line.parse::<u32>().ok()?, column.parse::<u32>().ok()?);
+        Some(format!("at line {line}, column {column}"))
+    };
+    error.split("at line ").skip(1).find_map(numbers)
 }
 
 fn check_clipboard(status: &StatusReport, words: &mut Words) -> Finding {
@@ -388,13 +441,12 @@ fn check_sync(status: &StatusReport) -> Finding {
     }
 }
 
-fn check_network(daemon: &Diagnosis, config: &Config, words: &mut Words) -> Finding {
+fn check_network(daemon: &Diagnosis, words: &mut Words) -> Finding {
     let on = |on| if on { "on" } else { "off" };
     let addresses = daemon.addresses.iter();
     let addresses: Vec<_> = addresses.map(|address| words.address(*address)).collect();
-    let relays = config.relay.mode != RelayMode::Disabled;
     let connected = daemon.relays.iter().find(|relay| relay.connected);
-    let relay = match (relays, connected) {
+    let relay = match (daemon.relay, connected) {
         (false, _) => "off".to_owned(),
         (true, Some(relay)) => format!("connected to {}", words.relay(&relay.url)),
         (true, None) => "NOT CONNECTED".to_owned(),
@@ -406,14 +458,14 @@ fn check_network(daemon: &Diagnosis, config: &Config, words: &mut Words) -> Find
         } else {
             addresses.join(", ")
         },
-        on(config.discovery.mdns),
-        on(config.discovery.dns),
+        on(daemon.mdns),
+        on(daemon.dns),
     );
     if addresses.is_empty() {
         let advice = "Connect this computer to a network, or correct `network.bind`.";
         return fail("network", text, advice);
     }
-    if relays && connected.is_none() {
+    if daemon.relay && connected.is_none() {
         let advice = "Devices in other networks may not be reachable. Look at the internet \
                       connection, or whether something blocks the relay.";
         return warn("network", text, advice);
@@ -604,6 +656,9 @@ mod tests {
                 pause: None,
             },
             addresses: vec!["192.0.2.1:7420".parse().unwrap()],
+            mdns: true,
+            dns: true,
+            relay: true,
             relays: vec![RelayReport {
                 url: "https://relay.someone.example/".to_owned(),
                 connected: true,
@@ -738,6 +793,17 @@ mod tests {
         expect(&facts, "settings", Fail, "mistake in");
         facts.config = Ok(Config::parse("relay.mode = \"custom\"").unwrap());
         expect(&facts, "settings", Fail, "relay.urls is empty");
+        for changed in [
+            "discovery.dns = false",
+            "discovery.mdns = false",
+            "relay.mode = \"disabled\"",
+            "sync.direction = \"send-only\"",
+        ] {
+            facts.config = Ok(Config::parse(changed).unwrap());
+            expect(&facts, "settings", Warn, "has changed since");
+        }
+        facts.daemon = DaemonFacts::NotRunning;
+        expect(&facts, "settings", Good, "no mistakes");
     }
 
     #[test]
@@ -821,9 +887,14 @@ mod tests {
             });
             expect(&facts, "network", Warn, "relay NOT CONNECTED");
         }
-        facts = running(|daemon| daemon.relays.clear());
-        let quiet = "relay.mode = \"disabled\"\ndiscovery.dns = false\ndiscovery.mdns = false";
-        facts.config = Ok(Config::parse(quiet).unwrap());
+        let quiet = |daemon: &mut Diagnosis| {
+            (daemon.mdns, daemon.dns, daemon.relay) = (false, false, false);
+            daemon.relays.clear();
+        };
+        facts = running(quiet);
+        // What counts is what the daemon does, not what the file says by now.
+        expect(&facts, "network", Good, "mDNS off, DNS off, relay off");
+        facts.config = Err("mistake".to_owned());
         expect(&facts, "network", Good, "mDNS off, DNS off, relay off");
         let nowhere = running(|daemon| daemon.addresses.clear());
         expect(&nowhere, "network", Fail, "no address");
@@ -898,6 +969,43 @@ mod tests {
         expect(&with(u64::MAX), "clock", Fail, "used up");
     }
 
+    /// Errors about the settings quote them, and a mistake is a good reason to ask others.
+    #[test]
+    fn redacted_mistakes_in_the_settings_identify_nobody() {
+        let mut facts = running(|_| {});
+        for (line, secret) in [
+            ("network.bind = \"192.168.1.5:74200\"", "192.168"),
+            ("network.bind = \"[fe80::1%en0]:7420\"", "fe80"),
+            ("relay.urls = \"https://relay.alice.example\"", "alice"),
+            ("name = \"Alice's MacBook\"", "Alice"),
+            ("\"at line 7, column alice\" = 1", "alice"),
+            (
+                "relay = { mode = \"custom\", urls = [\"http://alice.example\"] }",
+                "alice",
+            ),
+        ] {
+            let config = Config::parse(line);
+            facts.config = config.map_err(|error| format!("mistake in {HOME}/x: {error}"));
+            expect(&facts, "settings", Fail, secret);
+            let mut words = Words::new(true, Some(Path::new(HOME)));
+            let finding = check_settings(&facts, &words);
+            assert_eq!(finding.level, Fail);
+            let text = format(&examine(&facts, &mut words));
+            assert!(!text.contains(secret), "{text}");
+            let place = ["at line 1, column ", "`[relay]`"];
+            assert!(place.iter().any(|place| text.contains(place)), "{text}");
+        }
+    }
+
+    #[test]
+    fn addresses_with_something_behind_them_are_replaced() {
+        let mut words = Words::new(true, None);
+        let text =
+            words.text("192.168.1.5:74200 192.168.1.5:port [fe80::1%en0]:7 fe80::1%en0, 1:2");
+        let expected = "<address-1>:74200 <address-1>:port <address-2>:7 <address-2>, 1:2";
+        assert_eq!(text, expected);
+    }
+
     #[test]
     fn redacted_findings_identify_nobody() {
         let mut facts = running(|daemon| {
@@ -942,7 +1050,7 @@ mod tests {
             ("by <address-1>:80, <address-2>. (<device-1>)", 1),
             ("<device-1>", 3),
             ("<name-1>", 3),
-            ("<home>/", 3),
+            ("<home>/", 2),
             ("connected to <relay-1>", 1),
         ] {
             assert_eq!(redacted.matches(part).count(), count, "{part}: {redacted}");

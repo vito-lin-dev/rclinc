@@ -55,6 +55,12 @@ pub struct Diagnosis {
     pub status: StatusReport,
     /// Where this device can be reached.
     pub addresses: Vec<SocketAddr>,
+    /// Whether it looks for devices on the local network.
+    pub mdns: bool,
+    /// Whether it uses the public DNS service.
+    pub dns: bool,
+    /// Whether it may use relays.
+    pub relay: bool,
     /// The relays in use.
     pub relays: Vec<RelayReport>,
     /// Whether the extension of the desktop fits, if one is needed.

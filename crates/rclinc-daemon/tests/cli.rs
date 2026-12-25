@@ -304,8 +304,13 @@ async fn doctor(device: &Device, arguments: &str) -> (bool, String) {
 #[tokio::test]
 async fn the_doctor_looks_at_a_real_daemon() {
     let (mut a, mut b) = two_devices().await;
-    let peer = &a.peers().await[1];
+    // They are sorted by id, which is random.
+    let peers = a.peers().await;
+    let peer = peers.iter().find(|peer| peer.online.is_some()).unwrap();
     let (name, id) = (peer.name.to_string(), peer.id.short());
+    // The settings the test has started it with.
+    let settings = "discovery.mdns = false\ndiscovery.dns = false\nrelay.mode = \"disabled\"\n";
+    std::fs::write(a.path().join("config.toml"), settings).unwrap();
     let (healthy, report) = doctor(&a, "").await;
     assert!(healthy, "{report}");
     for line in [

@@ -14,7 +14,7 @@ use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
     Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity,
 };
-use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers};
+use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers, RelayChoice};
 use tokio::{
     sync::{mpsc, oneshot},
     task::{JoinError as JoinTaskError, JoinHandle, JoinSet},
@@ -80,7 +80,8 @@ impl Daemon {
         let listener = ControlListener::bind(data_dir.path())
             .await
             .context("cannot open the control channel")?;
-        let (network, net_events) = Network::start(&key, &network).await?;
+        let settings = network;
+        let (network, net_events) = Network::start(&key, &settings).await?;
         let address = network.local_addr();
 
         let (change_sender, changes) = mpsc::unbounded_channel();
@@ -96,6 +97,7 @@ impl Daemon {
             data_dir,
             engine,
             network,
+            settings,
             clipboard,
             to_self: change_sender,
             resuming: None,
@@ -168,6 +170,8 @@ struct Running {
     data_dir: DataDir,
     engine: Engine,
     network: Network,
+    /// What the network was started with.
+    settings: NetConfig,
     clipboard: Box<dyn ClipboardBackend>,
     to_self: mpsc::UnboundedSender<FromClipboard>,
     resuming: Option<Resuming>,
@@ -509,6 +513,9 @@ impl Running {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             status: self.status(),
             addresses: self.network.addresses(),
+            mdns: self.settings.mdns,
+            dns: self.settings.dns,
+            relay: self.settings.relay != RelayChoice::Disabled,
             relays: relays
                 .map(|(url, connected)| RelayReport { url, connected })
                 .collect(),

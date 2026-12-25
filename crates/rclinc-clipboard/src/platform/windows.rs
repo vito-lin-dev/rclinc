@@ -58,18 +58,18 @@ pub fn start_in_background(program: &Path, arguments: &[String]) -> io::Result<(
     command.spawn().map(drop)
 }
 
-/// Whether nobody but the current user has access to a file.
+/// Whether no other person has access to a file.
 pub fn is_private(path: &Path) -> io::Result<bool> {
-    AccessList::of(&File::open(path)?)?.is_private()
+    AccessList::of(&File::open(path)?)?.keeps_others_out()
 }
 
-/// Whether nobody but the current user can talk to the daemon that uses `data_dir`.
+/// Whether no other person can talk to the daemon that uses `data_dir`.
 pub fn control_is_private(data_dir: &Path) -> io::Result<bool> {
     let pipe = File::options()
         .read(true)
         .write(true)
         .open(pipe_path(data_dir)?)?;
-    AccessList::of(&pipe)?.is_private()
+    AccessList::of(&pipe)?.keeps_others_out()
 }
 
 /// Windows needs administrator rights or its own tools to tell more.
