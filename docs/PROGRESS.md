@@ -252,3 +252,5 @@ handled:
 - That test showed that a wrong address, once used, kept the right device from being
   found, because iroh remembers it. The device now waits until iroh has forgotten. Both
   tests about this passed here (65 seconds); they are ignored by default.
+- A review found two gaps, now closed with tests: another program at the address was not
+  noticed, only another iroh device; and IPv6 addresses lost their interface silently.

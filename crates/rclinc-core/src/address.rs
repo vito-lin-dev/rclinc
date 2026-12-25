@@ -51,14 +51,20 @@ pub enum ParsePeerAddrError {
 
 /// The text is not an address a device can be reached at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("an address is written <IP>:<port>, or [<IP>]:<port> for IPv6; names are not possible")]
+#[error(
+    "an address is written <IP>:<port>, or [<IP>]:<port> for IPv6; \
+     names and link-local addresses (fe80::) are not possible"
+)]
 pub struct ParseAddressError;
 
 /// Reads an address. There are no names, because looking them up would tell a DNS
-/// server about them.
+/// server about them. Link-local IPv6 addresses mean nothing without a network
+/// interface, the number of which can change with every start.
 pub fn parse_address(text: &str) -> Result<SocketAddr, ParseAddressError> {
     let address: SocketAddr = text.parse().map_err(|_| ParseAddressError)?;
-    if address.ip().is_unspecified() || address.port() == 0 {
+    let needs_interface = matches!(address, SocketAddr::V6(address)
+        if address.scope_id() != 0 || address.ip().is_unicast_link_local());
+    if address.ip().is_unspecified() || address.port() == 0 || needs_interface {
         return Err(ParseAddressError);
     }
     Ok(address)
@@ -118,6 +124,10 @@ mod tests {
             "@192.0.2.7:7420@192.0.2.8:7420",
             "@@192.0.2.7:7420",
             "@192.0.2.7:7420 ",
+            // Only valid together with a network interface, which is not stored.
+            "@[fe80::1]:7420",
+            "@[fe80::1%3]:7420",
+            "@[2001:db8::7%3]:7420",
         ] {
             let expected = Err(ParsePeerAddrError::Address(ParseAddressError));
             assert_eq!(parse(rest), expected, "{rest}");

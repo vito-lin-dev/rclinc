@@ -297,7 +297,9 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **An address belongs to a member, or to the device we are joining through.** It goes
   away together with the membership, and with a join that fails.
 - **Addresses need an IP.** A name would have to be looked up, which tells a DNS server
-  about it, and which address was meant could change unnoticed.
+  about it, and which address was meant could change unnoticed. Link-local IPv6
+  addresses are refused: they need the number of a network interface as well, which can
+  change with every start.
 - **`<DeviceId>@<IP>:<port>` works wherever a device can be named to connect to it**:
   `join`, `peers add` and `pair join --peer`. `peers set-addr` takes both separately.
 - **After an answer from the wrong device, that member is left alone for 65 seconds.**
@@ -306,6 +308,10 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   forgets addresses 60 seconds after the last use (`ACTOR_MAX_IDLE_TIMEOUT` in iroh
   1.7.0) and has no way to do so earlier. Every other attempt then leaves the address
   out. The member can still connect to us at any time.
+- **Any failure of TLS counts as an answer from the wrong device**, because with the right
+  one it cannot fail: another key, or a program that does not know our protocol. A plain
+  refusal can also come from the right device while it shuts down, so only the third
+  failure in a row counts, and there is no event about it.
 - **The event about a wrong device comes once per address and start.** With discovery
   on, iroh does not tell which of several addresses the wrong answer came from.
 - **`id --addr` prints what iroh considers the addresses of this device**, and the one

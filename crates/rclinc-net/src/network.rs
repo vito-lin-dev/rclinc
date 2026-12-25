@@ -365,11 +365,13 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
             }
             Ok(Err(error)) => {
                 tracing::debug!(peer = %peer.short(), %error, "cannot connect");
-                if let Some(address) = address.filter(|_| is_other_device(&error)) {
+                let other = is_other_device(&error);
+                let suspicious = other || failures >= 2 && is_refusal(&error);
+                if let Some(address) = address.filter(|_| suspicious) {
                     mistaken = true;
                     registry.mistaken(peer, Instant::now() + FORGET_AFTER);
                     // Once is enough: this can go on for as long as the daemon runs.
-                    if !std::mem::replace(&mut warned, true) {
+                    if other && !std::mem::replace(&mut warned, true) {
                         registry.report_wrong_device(peer, address).await;
                     }
                 }
@@ -396,17 +398,33 @@ pub(crate) fn endpoint_addr(peer: &PeerAddr) -> Option<EndpointAddr> {
     Some(ip.fold(EndpointAddr::new(id), EndpointAddr::with_ip_addr))
 }
 
-/// Whether we broke off the handshake because the other side has another key.
-pub(crate) fn is_other_device(error: &ConnectError) -> bool {
-    /// TLS alert "unknown ca", which stands for any key but the expected one here.
-    const UNKNOWN_CA: u8 = 48;
+/// Why a handshake failed, if it got as far as one.
+fn handshake_error(error: &ConnectError) -> Option<&ConnectionError> {
     let ConnectError::Connecting { source, .. } = error else {
-        return false;
+        return None;
     };
     let ConnectingError::ConnectionError { source, .. } = source else {
-        return false;
+        return None;
     };
-    // If the other side breaks off, the error is another one.
-    matches!(source, ConnectionError::TransportError(error)
-        if error.code == TransportErrorCode::crypto(UNKNOWN_CA))
+    Some(source)
+}
+
+/// Whether something else than the expected device answered: another key, or a program
+/// that does not speak our protocol. With the right device, TLS cannot fail.
+pub(crate) fn is_other_device(error: &ConnectError) -> bool {
+    let is_tls = |code: TransportErrorCode| (0x100..0x200).contains(&u64::from(code));
+    match handshake_error(error) {
+        Some(ConnectionError::TransportError(error)) => is_tls(error.code),
+        Some(ConnectionError::ConnectionClosed(close)) => is_tls(close.error_code),
+        Some(ConnectionError::VersionMismatch) => true,
+        _ => false,
+    }
+}
+
+/// Whether something answered that does not want the connection. This can also be the
+/// right device while it shuts down.
+fn is_refusal(error: &ConnectError) -> bool {
+    use ConnectionError::{ConnectionClosed, Reset, TransportError};
+    let error = handshake_error(error);
+    matches!(error, Some(TransportError(_) | ConnectionClosed(_) | Reset))
 }
