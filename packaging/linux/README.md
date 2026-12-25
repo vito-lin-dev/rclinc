@@ -4,8 +4,9 @@
 `graphical-session.target`, so the daemon starts and stops with the graphical
 session.
 
-**State: never loaded, on any system.** `docs/VERIFY.md`, part 6, describes how to
-try it.
+**State: loaded on GNOME 46 with Wayland.** The daemon runs, reaches the clipboard
+and connects to another device. Not tried yet: whether it starts after logging out
+and in again, and other desktops. `docs/VERIFY.md`, part 6, describes how to try it.
 
 ## Install
 

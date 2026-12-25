@@ -1,6 +1,6 @@
 # 驗收清單
 
-這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的，沒有在真實環境看過**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
+這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的；已經在真實環境看過的，列在[目前的實測結果](#目前的實測結果)**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
 
 各部分互相獨立，建議從第 1 部分開始。
 
@@ -12,6 +12,30 @@
 | [4. Linux](#4-linux) | GNOME 46，另加一個其他桌面 | 只在本機 |
 | [5. Windows](#5-windows) | Windows 10 或 11，兩個使用者帳號 | 只在本機 |
 | [6. 自動啟動](#6-自動啟動) | macOS、Linux | 依您的設定 |
+
+## 目前的實測結果
+
+2026-12-25，一台 macOS 27.2.1（Apple silicon）與一台 GNOME Shell 46.0 的 Linux，在同一個區網，使用預設設定。
+
+| 項目 | 結果 |
+| --- | --- |
+| 在 Linux 上編譯並安裝執行檔 | 成功。`scripts/check.sh` 沒有在 Linux 上執行 |
+| 以六位數配對碼配對，靠 mDNS 找到對方 | 成功 |
+| 連線方式 | `direct`，4.6 到 9.7 毫秒 |
+| Linux 複製，Mac 貼上 | 成功 |
+| Mac 複製，Linux 貼上 | 成功。在 GNOME 的終端機要按 Ctrl+Shift+V |
+| macOS 後端 | `macos (ok)` |
+| GNOME 後端與擴充套件 | `gnome (ok)` |
+| launchd 設定 | 載入成功，daemon 正常執行 |
+| systemd 設定 | 啟用成功，`active`，後端仍是 `gnome (ok)` |
+
+過程中發現：
+
+- **在 Linux 從 SSH 或文字主控台啟動時，剪貼簿是 `none (ok)`。** 那裡沒有圖形桌面的環境變數。要從桌面上的終端機或以 systemd 設定啟動。
+- **macOS 的區域網路權限。** 由 launchd 啟動時，頭兩秒出現 4 行 `error sending mDNS: No route to host`，之後沒有再出現。「系統設定 → 隱私權與安全性 → 區域網路」中的 `rclinc` 事後確認是開啟的。依 [Apple 的說明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)，從終端機執行的程式自動獲准，launchd agent 則需要允許。警告是不是因此而來，沒有進一步確認。
+- **新舊版本不能混用控制指令。** 執行中的 daemon 是第一版、指令是第二階段時，`rclinc status` 會回報 `the daemon did not answer properly`。更新後要重新啟動 daemon。
+
+還沒有實測：機密內容的過濾、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試與自動化剪貼簿測試。
 
 ## 失敗時要收集的資訊
 

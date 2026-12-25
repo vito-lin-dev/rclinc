@@ -11,9 +11,11 @@ daemon over D-Bus. It also puts texts from the daemon into the clipboard.
   `degraded` in `rclinc status`. It then misses most copies made in Wayland
   programs.
 
-**State: never loaded into a real GNOME Shell.** Its logic is covered by unit
-tests with stand-ins for GNOME's libraries. Please go through the manual tests
-below.
+**State: works in GNOME Shell 46.0 on Wayland,** copying and pasting in both
+directions, tried from a terminal. That covers the first two of the manual tests
+below and most of the third; please go through the others, above all sensitive
+content and the two about strangers. The logic is also covered by unit tests with
+stand-ins for GNOME's libraries.
 
 ## Install
 

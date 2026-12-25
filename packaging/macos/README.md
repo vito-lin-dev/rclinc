@@ -3,8 +3,10 @@
 `local.rclinc.daemon.plist` is a template for a launchd agent. An agent runs as
 your user, from login to logout.
 
-**State: never loaded.** Only its syntax has been checked, with `plutil -lint`.
-`docs/VERIFY.md`, part 6, describes how to try it.
+**State: loaded on macOS 27.2.1.** The daemon runs, reaches the clipboard and
+connects to another device. Not tried yet: whether it starts after logging out and
+in again, and whether it comes back after a crash. `docs/VERIFY.md`, part 6,
+describes how to try both.
 
 ## Install
 
@@ -37,6 +39,17 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.rclinc.daemon.plis
 ```
 
 `rclinc status` now shows `daemon     running`.
+
+Then open System Settings, Privacy & Security, Local Network, and make sure that
+`rclinc` is turned on. Programs started from Terminal have this permission
+automatically, agents do not
+([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+If you had to turn it on, restart the daemon as described below.
+
+A few lines `error sending mDNS: No route to host` in the log right after the first
+start were seen even though the permission was on in the end. If they keep coming,
+check the permission. It may be lost when you install a new build, because macOS
+recognises programs by their signature.
 
 ## Everyday use
 

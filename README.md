@@ -11,10 +11,11 @@ devices can be mixed.
 - Texts and history live in memory only and are never written to disk by rclinc.
 - What password managers mark as sensitive stays on the device.
 
-The macOS, Linux, Windows and GNOME clipboard backends compile but **have not been
-tried on real clipboards yet**, and neither have connections between two real
-machines. [docs/REPORT-phase2.md](docs/REPORT-phase2.md) lists what is untested,
-and [docs/VERIFY.md](docs/VERIFY.md) leads through trying it (both in Chinese).
+**What has been tried on real machines:** copying and pasting in both directions
+between macOS 27 and GNOME 46 on Wayland, in the same local network. **Not tried
+yet:** Windows, X11, other Wayland desktops, and devices on different networks.
+[docs/VERIFY.md](docs/VERIFY.md) has the results so far and leads through the rest
+(in Chinese).
 
 ## Install
 
@@ -36,7 +37,9 @@ rclinc daemon
 ```
 
 The daemon runs in the foreground. It needs your graphical session to reach the
-clipboard, so start it from there, not as a system service.
+clipboard, so start it from there, not as a system service. On Linux, a daemon
+started over SSH or from a text console connects to the other devices, but
+`rclinc status` shows `clipboard  none` and nothing is copied or pasted.
 
 On every other device, start the daemon too:
 
@@ -146,7 +149,8 @@ There are templates that start the daemon at login:
 - macOS: [packaging/macos](packaging/macos/README.md), a launchd agent
 - Linux: [packaging/linux](packaging/linux/README.md), a systemd user unit
 
-Nobody has loaded them yet. There is none for Windows.
+Both have been loaded and work. Whether they start the daemon after logging out and
+in again has not been tried. There is none for Windows.
 
 ## Firewall
 
@@ -167,7 +171,14 @@ bind = "0.0.0.0:7420"
 This listens on IPv4 only. Finding devices on the local network also needs mDNS,
 which is UDP port 5353.
 
-- **macOS:** System Settings, Network, Firewall, Options. Click the add button,
+- **macOS, Local Network permission:** this is separate from the firewall. A daemon
+  that runs at login needs it: System Settings, Privacy & Security, Local Network,
+  turn on `rclinc`. A daemon started from Terminal is allowed automatically
+  ([Apple's technote](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+  Without the permission, devices on the same network may not find each other. macOS
+  recognises programs by their signature, and your own build has no proper one, so
+  look here again after an update.
+- **macOS, firewall:** System Settings, Network, Firewall, Options. Click the add button,
   choose the program `rclinc` and allow incoming connections
   ([Apple's guide](https://support.apple.com/guide/mac-help/block-connections-to-your-mac-with-a-firewall-mh34041/mac)).
   Apple does not document how the firewall treats programs without a signature
