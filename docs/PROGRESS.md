@@ -341,3 +341,14 @@ handled:
   of the programs gave away.
 - Phase 1 and 2 share format 1.
 - `CHANGELOG.md` is new, `rclinc --version` shows both protocols.
+
+## R2 Service
+
+- `rclinc service install`, `uninstall` and `status`, all with `--dry-run`. The plans for
+  all three systems are tested on every system.
+- The templates in `packaging/` are now written by the same code.
+- Installing, replacing and removing a real service only happens on the CI. On the
+  development machine there was only a dry run, which found the service set up by hand
+  there and changed nothing.
+- R1 failed on Windows in a helper of a test: it read all files of a data directory,
+  and Windows does not let anybody read a locked one. Fixed at the start of this milestone.
