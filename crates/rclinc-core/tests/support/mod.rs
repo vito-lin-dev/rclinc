@@ -222,7 +222,7 @@ impl World {
         panic!("the devices keep talking forever");
     }
 
-    fn run(&mut self, n: usize, actions: Vec<Action>) {
+    pub fn run(&mut self, n: usize, actions: Vec<Action>) {
         for action in actions {
             match action {
                 Action::SaveState => {

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
-use crate::{DeviceId, LamportTs, clock::MAX_COUNTER, hex};
+use crate::{DeviceId, LamportTs, hex};
 
 /// Largest clipboard text that is synchronised, in bytes.
 pub const MAX_TEXT_BYTES: usize = 1024 * 1024;
@@ -108,9 +108,6 @@ pub enum ItemError {
     /// `origin` and `ts.device` differ.
     #[error("origin does not match the timestamp")]
     OriginMismatch,
-    /// The counter exceeds [`MAX_COUNTER`].
-    #[error("timestamp is out of range")]
-    TimestampOutOfRange,
     /// No valid join record exists for the origin.
     #[error("origin is not in the membership records")]
     UnknownOrigin,
@@ -133,8 +130,6 @@ impl Item {
             Err(ItemError::TooLarge)
         } else if self.origin != self.ts.device {
             Err(ItemError::OriginMismatch)
-        } else if self.ts.counter > MAX_COUNTER {
-            Err(ItemError::TimestampOutOfRange)
         } else if self.hash != ContentHash::of(self.text.as_str()) {
             Err(ItemError::HashMismatch)
         } else {
@@ -239,9 +234,9 @@ mod tests {
         wrong_origin.origin = DeviceId::from_bytes([2; 32]);
         assert_eq!(wrong_origin.validate(), Err(ItemError::OriginMismatch));
 
-        let mut wrong_time = item("ok");
-        wrong_time.ts.counter = MAX_COUNTER + 1;
-        assert_eq!(wrong_time.validate(), Err(ItemError::TimestampOutOfRange));
+        let mut far_ahead = item("ok");
+        far_ahead.ts.counter = u64::MAX;
+        assert_eq!(far_ahead.validate(), Ok(()));
     }
 
     #[test]

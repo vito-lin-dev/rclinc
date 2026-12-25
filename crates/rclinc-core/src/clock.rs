@@ -5,12 +5,6 @@ use thiserror::Error;
 
 use crate::DeviceId;
 
-/// Largest counter accepted from another device or produced locally.
-///
-/// Without a bound a single message carrying `u64::MAX` would leave every
-/// replica unable to advance its clock.
-pub const MAX_COUNTER: u64 = 1 << 62;
-
 /// A Lamport timestamp. Orders by counter first and by device id second, and
 /// doubles as the unique id of whatever carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -21,19 +15,24 @@ pub struct LamportTs {
     pub device: DeviceId,
 }
 
-/// The clock reached [`MAX_COUNTER`].
+/// The clock reached `u64::MAX` and has no timestamps left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("the logical clock is exhausted")]
 pub struct ClockExhausted;
 
-/// The local Lamport clock. It never moves backwards.
+/// The local Lamport clock. It never moves backwards and never wraps around.
+///
+/// Counters from other devices are accepted whatever their value. A limit
+/// relative to the own counter would make honest members refuse each other: one
+/// that accepted a value just below the limit is itself beyond the limit of
+/// those lagging behind. A malicious member can therefore use up the clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LamportClock(u64);
 
 impl LamportClock {
     /// Resumes from a stored counter.
     pub fn new(counter: u64) -> Self {
-        Self(counter.min(MAX_COUNTER))
+        Self(counter)
     }
 
     /// The highest counter seen so far.
@@ -43,10 +42,7 @@ impl LamportClock {
 
     /// Advances the clock for a new local event.
     pub fn tick(&mut self, device: DeviceId) -> Result<LamportTs, ClockExhausted> {
-        if self.0 >= MAX_COUNTER {
-            return Err(ClockExhausted);
-        }
-        self.0 += 1;
+        self.0 = self.0.checked_add(1).ok_or(ClockExhausted)?;
         Ok(LamportTs {
             counter: self.0,
             device,
@@ -55,7 +51,7 @@ impl LamportClock {
 
     /// Catches up with a counter received from another device.
     pub fn observe(&mut self, counter: u64) {
-        self.0 = self.0.max(counter.min(MAX_COUNTER));
+        self.0 = self.0.max(counter);
     }
 }
 
@@ -84,8 +80,9 @@ mod tests {
     #[test]
     fn exhausted_clock_reports_an_error_instead_of_wrapping() {
         let mut clock = LamportClock::default();
-        clock.observe(u64::MAX);
-        assert_eq!(clock.counter(), MAX_COUNTER);
+        clock.observe(u64::MAX - 1);
+        assert_eq!(clock.tick(LOW).unwrap().counter, u64::MAX);
         assert_eq!(clock.tick(LOW), Err(ClockExhausted));
+        assert_eq!(clock.counter(), u64::MAX);
     }
 }

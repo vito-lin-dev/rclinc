@@ -71,8 +71,12 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 
 - **Specification file stays out of the repository.** It carries the owner's
   name and is excluded through `.git/info/exclude`.
-- **Counters are capped at 2^62.** A single message carrying `u64::MAX` would
-  otherwise stop every replica from ever advancing its clock again.
+- **Counters go up to `u64::MAX` and every received value is accepted** (D29). The
+  first version refused values above 2^62, which protected nobody: a member could
+  still use up the clock by sending exactly that value. At the end of the clock a
+  device can neither copy, clear, add nor revoke; the README says how to recover.
+- **Membership records advance the clock** like every other timestamp, also those
+  loaded at start. The first version only looked at the other messages.
 - **Items sort by `(ts, hash)`.** `ts` is unique for honest devices. The hash
   makes the order total even if a faulty device reuses a timestamp.
 - **Device names must not contain control characters.** They come from other
@@ -83,8 +87,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **Signed bytes are laid out by hand** instead of reusing the wire encoding.
   Signatures stay valid if the wire encoding ever changes, and signing cannot
   fail.
-- **The record's timestamp must belong to its signer** and respect the counter
-  cap, otherwise the record is treated like one with a bad signature.
+- **The record's timestamp must belong to its signer**, otherwise the record is
+  treated like one with a bad signature.
 - **Signed records with an unknown introducer are kept, not dropped.** They
   grant nothing until the missing link arrives. Dropping them would make the
   member list depend on delivery order.

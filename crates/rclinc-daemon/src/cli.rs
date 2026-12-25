@@ -309,13 +309,18 @@ fn format_status(status: &StatusReport) -> String {
             },
         ),
     };
+    // Almost nobody will ever see this, so it takes no room otherwise.
+    let clock = match status.dropped_clock_exhausted {
+        0 => String::new(),
+        count => format!(", {count} because the logical clock is used up (see the README)"),
+    };
     format!(
         "device     {} ({})\n\
          daemon     {daemon}\n\
          group      {group}\n\
          clipboard  {clipboard}\n\
          history    {} entries\n\
-         dropped    {} sensitive, {} too large\n\
+         dropped    {} sensitive, {} too large{clock}\n\
          unchecked  {} texts whose sensitivity the backend could not determine\n",
         status.id,
         status.name,

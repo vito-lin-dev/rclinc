@@ -19,7 +19,7 @@ mod message;
 mod pairing;
 mod record;
 
-pub use clock::{ClockExhausted, LamportClock, LamportTs, MAX_COUNTER};
+pub use clock::{ClockExhausted, LamportClock, LamportTs};
 pub use connection::{Keep, MAX_RETRY_DELAY, choose_connection, retry_delay};
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
 pub use engine::{

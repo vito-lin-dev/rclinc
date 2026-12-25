@@ -11,9 +11,8 @@ use thiserror::Error;
 
 use crate::{
     ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Event, Hello, History, Item,
-    ItemError, LamportClock, LamportTs, MAX_COUNTER, Membership, MembershipChange,
-    MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, Record, Refusal, Sensitivity,
-    check_local_text,
+    ItemError, LamportClock, LamportTs, Membership, MembershipChange, MembershipDigest,
+    MembershipError, Message, PROTOCOL_VERSION, Record, Refusal, Sensitivity, check_local_text,
 };
 
 /// How many of our own clipboard writes may await their change report.
@@ -182,6 +181,8 @@ pub struct Counters {
     pub sensitive: u64,
     /// Dropped because they were too large.
     pub too_large: u64,
+    /// Dropped because the logical clock cannot advance any more.
+    pub clock_exhausted: u64,
     /// Synchronised although the backend cannot recognise sensitive content.
     pub unknown_sensitivity: u64,
 }
@@ -243,7 +244,7 @@ impl Engine {
             }
             membership
         };
-        Ok(Self {
+        let mut engine = Self {
             key,
             id,
             name: state.name,
@@ -255,7 +256,9 @@ impl Engine {
             pending_writes: VecDeque::new(),
             counters: Counters::default(),
             state_changed: false,
-        })
+        };
+        engine.observe_records();
+        Ok(engine)
     }
 
     /// The part of the state that has to be stored.
@@ -424,6 +427,16 @@ impl Engine {
         self.state_changed |= self.clock.counter() != before;
     }
 
+    /// Catches up with the timestamps of the membership records.
+    fn observe_records(&mut self) {
+        let counters = self
+            .membership
+            .records()
+            .map(|r| r.statement().ts().counter);
+        let newest = counters.max().unwrap_or_default();
+        self.observe(newest);
+    }
+
     fn require_member(&self) -> Result<(), CommandError> {
         match self.status() {
             GroupStatus::Member => Ok(()),
@@ -460,6 +473,7 @@ impl Engine {
                     self.counters.unknown_sensitivity += 1;
                 }
                 if self.add_local_text(text, out).is_err() {
+                    self.counters.clock_exhausted += 1;
                     out.push(Action::Event(Event::ClockExhausted));
                 }
             }
@@ -559,12 +573,8 @@ impl Engine {
             (Phase::Active, Message::HistoryItems(items)) => self.on_items(from, items, out),
             (Phase::Active, Message::ItemPush(item)) => self.on_items(from, vec![item], out),
             (Phase::Active, Message::ClearHistory { up_to }) => {
-                if up_to.counter > MAX_COUNTER {
-                    self.violation(from, "clear mark out of range", out);
-                } else {
-                    self.observe(up_to.counter);
-                    self.raise_clear_mark(up_to, Some(from), out);
-                }
+                self.observe(up_to.counter);
+                self.raise_clear_mark(up_to, Some(from), out);
             }
             _ => self.violation(from, "unexpected message", out),
         }
@@ -576,10 +586,6 @@ impl Engine {
             return;
         }
         let clear_counter = hello.cleared_up_to.map_or(0, |ts| ts.counter);
-        if hello.counter.max(clear_counter) > MAX_COUNTER {
-            self.violation(from, "clock out of range", out);
-            return;
-        }
         self.observe(hello.counter.max(clear_counter));
 
         // Compare with what our own Hello said, not with the current digest:
@@ -795,6 +801,7 @@ impl Engine {
         match Membership::adopt(records, &[self.id, sponsor]) {
             Ok(membership) => {
                 self.membership = membership;
+                self.observe_records();
                 let digest = self.membership.digest();
                 if let Some(peer) = self.peers.get_mut(&sponsor) {
                     peer.announced_membership = digest;
@@ -821,6 +828,7 @@ impl Engine {
             return;
         }
         self.state_changed = true;
+        self.observe_records();
         self.report_joined(change.joined.clone(), out);
         for revocation in &change.revoked {
             out.push(Action::Event(Event::DeviceRevoked {

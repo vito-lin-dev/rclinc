@@ -24,6 +24,8 @@ pub struct StatusReport {
     pub dropped_sensitive: u64,
     /// Clipboard changes dropped because they were too large.
     pub dropped_too_large: u64,
+    /// Clipboard changes dropped because the logical clock is used up.
+    pub dropped_clock_exhausted: u64,
     /// Texts synchronised by a backend that cannot recognise sensitive ones.
     pub unknown_sensitivity: u64,
 }
@@ -122,6 +124,7 @@ pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> Sta
         history: engine.history().items().len(),
         dropped_sensitive: counters.sensitive,
         dropped_too_large: counters.too_large,
+        dropped_clock_exhausted: counters.clock_exhausted,
         unknown_sensitivity: counters.unknown_sensitivity,
     }
 }

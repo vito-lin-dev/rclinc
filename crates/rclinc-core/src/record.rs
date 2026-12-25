@@ -5,7 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{DeviceId, DeviceKey, DeviceName, LamportTs, clock::MAX_COUNTER};
+use crate::{DeviceId, DeviceKey, DeviceName, LamportTs};
 
 /// Prefix of every signed statement, so that a signature made here can never
 /// be mistaken for one made for another purpose.
@@ -46,7 +46,8 @@ impl Statement {
         }
     }
 
-    fn ts(&self) -> LamportTs {
+    /// When it was made, in logical time of the signer.
+    pub fn ts(&self) -> LamportTs {
         match self {
             Self::Join { ts, .. } | Self::Revoke { ts, .. } => *ts,
         }
@@ -154,7 +155,6 @@ impl Record {
         let ts = self.statement.ts();
         let signer = self.statement.signer();
         ts.device == signer
-            && ts.counter <= MAX_COUNTER
             && signer.verifies(&self.statement.signed_bytes(), &self.signature.to_bytes())
     }
 

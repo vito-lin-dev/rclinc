@@ -5,7 +5,7 @@ mod support;
 
 use rclinc_core::{
     ClipText, Command, CommandError, DeviceId, Event, GroupStatus, HISTORY_LEN, Hello, Input, Item,
-    ItemError, LamportTs, MAX_COUNTER, MAX_TEXT_BYTES, Message, Record, Sensitivity,
+    ItemError, LamportTs, MAX_TEXT_BYTES, Message, Record, Sensitivity,
 };
 use support::{MARKER, World, key, name};
 
@@ -439,24 +439,23 @@ fn bad_items_are_dropped_one_by_one() {
 
 #[test]
 fn protocol_violations_end_the_connection() {
+    let hello = Message::Hello(Hello {
+        version: 2,
+        name: name(1),
+        counter: 1,
+        cleared_up_to: None,
+        history: Vec::new(),
+        membership: [0; 32],
+    });
     let up_to = LamportTs {
-        counter: MAX_COUNTER + 1,
+        counter: 1,
         device: key(1).id(),
     };
-    let violations = [
-        Message::Hello(Hello {
-            version: 1,
-            name: name(1),
-            counter: 1,
-            cleared_up_to: None,
-            history: Vec::new(),
-            membership: [0; 32],
-        }),
-        Message::ClearHistory { up_to },
-    ];
-    for message in violations {
+    // An unknown version, and anything but a greeting at the very start.
+    for message in [hello, Message::ClearHistory { up_to }] {
         let mut world = World::group(2);
         let from = world.id(1);
+        world.input(0, Input::PeerConnected(from));
         world.input(0, Input::MessageReceived { from, message });
         world.settle();
         assert!(!world.is_connected(0, 1));
