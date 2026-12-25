@@ -254,3 +254,10 @@ handled:
   tests about this passed here (65 seconds); they are ignored by default.
 - A review found two gaps, now closed with tests: another program at the address was not
   noticed, only another iroh device; and IPv6 addresses lost their interface silently.
+
+## T5 Copying from the history
+
+- `rclinc copy` takes a number or the beginning of a hash. An older text becomes a new
+  entry on all devices and its old entry disappears; the newest one is only written to
+  the local clipboard.
+- The report of the clipboard about that write is recognised like every other own write.
