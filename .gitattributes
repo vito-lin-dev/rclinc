@@ -5,3 +5,5 @@ crates/rclinc-daemon/tests/fixtures/state/*/test-key binary
 crates/rclinc-clipboard/src/service/* text eol=lf
 packaging/macos/local.rclinc.daemon.plist text eol=lf
 packaging/linux/rclinc.service text eol=lf
+# bash does not run them with the line ends of Windows.
+scripts/*.sh text eol=lf
