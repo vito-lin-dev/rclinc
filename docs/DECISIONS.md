@@ -248,3 +248,7 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`invariants.rs` in `rclinc-daemon` checks file permissions under `#[cfg(unix)]`.**
   The specification forbids platform conditions in this crate. They are only in this
   one test, because Windows has no such permissions and the API does not exist there.
+- **`cli.rs` in `rclinc-daemon` tests Ctrl-C under `#[cfg(unix)]`,** the second
+  exception. The test sends `SIGINT` with the `kill` program. Windows has no such
+  signal, and the `kill` that comes with Git for Windows does not know the process
+  ids of ordinary programs. Ctrl-C in `pair start` is therefore untested on Windows.
