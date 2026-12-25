@@ -1,0 +1,223 @@
+//! Whole devices made of nothing but the compiled program: one process per
+//! daemon and one per command.
+//!
+//! Every daemon gets a `config.toml` without clipboard, DNS and relays, bound
+//! to loopback. That leaves mDNS as the only way to find each other, so the
+//! tests with more than one device need multicast and are ignored by default:
+//!
+//! ```text
+//! RCLINC_MULTICAST=1 cargo test -p rclinc-daemon --test program -- --ignored
+//! ```
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+use std::{
+    fs::{self, File},
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+use rclinc_daemon::DataDir;
+use tempfile::TempDir;
+use tokio::{
+    io::AsyncWriteExt,
+    time::{Instant, timeout},
+};
+
+/// Nothing in these tests may take longer.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How soon two devices must be connected after `join`.
+const CONNECT_LIMIT: Duration = Duration::from_secs(10);
+
+/// Ends the process when dropped, so a failing test leaves nothing behind.
+struct Process(Child);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Device {
+    directory: TempDir,
+    daemon: Option<Process>,
+}
+
+impl Device {
+    /// Prepares the directory. Must happen before any daemon starts: without
+    /// this file it would use the real clipboard.
+    fn new(mdns: bool) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let config = format!(
+            "clipboard.backend = \"none\"\n\
+             discovery.dns = false\n\
+             discovery.mdns = {mdns}\n\
+             relay.mode = \"disabled\"\n\
+             network.bind = \"127.0.0.1:0\"\n"
+        );
+        fs::write(directory.path().join("config.toml"), config).unwrap();
+        Self {
+            directory,
+            daemon: None,
+        }
+    }
+
+    fn path(&self) -> &Path {
+        self.directory.path()
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(self.path().join("test.log")).unwrap()
+    }
+
+    /// Starts the daemon and waits until it runs.
+    async fn start(&mut self) {
+        let log = File::create(self.path().join("test.log")).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
+        command.arg("--data-dir").arg(self.path()).arg("daemon");
+        command.env("RCLINC_LOG", "info");
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        self.daemon = Some(Process(command.stderr(log).spawn().unwrap()));
+        eventually("daemon start", PATIENCE, async || {
+            self.log().contains("daemon started")
+        })
+        .await;
+    }
+
+    /// Ends the daemon without giving it a chance to tidy up.
+    fn kill(&mut self) {
+        self.daemon = None;
+    }
+
+    /// Runs a command that must succeed and returns its output.
+    async fn run(&self, arguments: &str) -> String {
+        self.run_with_input(arguments, "").await
+    }
+
+    async fn run_with_input(&self, arguments: &str, input: &str) -> String {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rclinc"));
+        command.arg("--data-dir").arg(self.path());
+        command.args(arguments.split_whitespace());
+        command.env_remove("RCLINC_LOG").kill_on_drop(true);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let work = async {
+            stdin.write_all(input.as_bytes()).await.unwrap();
+            drop(stdin);
+            child.wait_with_output().await.unwrap()
+        };
+        let output = timeout(PATIENCE, work).await.unwrap();
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{arguments}: {errors}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    async fn id(&self) -> String {
+        self.run("id").await.trim().to_owned()
+    }
+
+    async fn shows(&self, arguments: &str, expected: &str) -> bool {
+        self.run(arguments).await.contains(expected)
+    }
+}
+
+/// Asks again and again until the answer is yes.
+async fn eventually(what: &str, limit: Duration, condition: impl AsyncFn() -> bool) {
+    let poll = async {
+        let mut interval = tokio::time::interval(Duration::from_millis(50));
+        while !condition().await {
+            interval.tick().await;
+        }
+    };
+    let reached = timeout(limit, poll).await.is_ok();
+    assert!(reached, "waited {limit:?} for: {what}");
+}
+
+fn multicast_allowed() -> bool {
+    let allowed = std::env::var("RCLINC_MULTICAST").as_deref() == Ok("1");
+    if !allowed {
+        eprintln!("skipped: RCLINC_MULTICAST is not set to 1");
+    }
+    allowed
+}
+
+/// Lets `newcomer` join through `member` by entering both ids by hand.
+async fn join_by_hand(member: &Device, newcomer: &Device, name: &str) {
+    let add = format!("peers add {} --name {name}", newcomer.id().await);
+    member.run(&add).await;
+    newcomer.run(&format!("join {}", member.id().await)).await;
+    let joined = Instant::now();
+    let line = format!("{name}  online (direct, ");
+    eventually("connection after join", CONNECT_LIMIT, async || {
+        member.shows("status", &line).await && newcomer.shows("status", "online (direct, ").await
+    })
+    .await;
+    eprintln!("connected {} ms after join", joined.elapsed().as_millis());
+}
+
+#[tokio::test]
+async fn one_device_works_and_leaves_no_process_behind() {
+    let mut device = Device::new(false);
+    device.run("init --name alone").await;
+    device.start().await;
+    assert!(device.shows("status", "clipboard  none (ok)").await);
+    device.run_with_input("push", "typed in\n").await;
+    assert!(device.shows("history --show", "typed in").await);
+    assert!(DataDir::open(device.path()).unwrap().is_err(), "in use");
+
+    // The operating system releases the lock when the process is gone.
+    device.kill();
+    assert!(DataDir::open(device.path()).unwrap().is_ok());
+    // What a killed daemon leaves behind does not stop the next one.
+    device.start().await;
+    assert!(device.shows("status", "1 members").await);
+}
+
+// Ignored: needs a network interface that passes multicast.
+#[tokio::test]
+#[ignore = "needs multicast; set RCLINC_MULTICAST=1"]
+async fn three_devices_from_pairing_to_revocation() {
+    if !multicast_allowed() {
+        return;
+    }
+    let mut devices = [Device::new(true), Device::new(true), Device::new(true)];
+    devices[0].run("init --name a").await;
+    for device in &mut devices {
+        device.start().await;
+    }
+    let [a, b, c] = &mut devices;
+    join_by_hand(a, b, "b").await;
+    join_by_hand(a, c, "c").await;
+
+    a.run_with_input("push", "from a\n").await;
+    for device in [&*b, &*c] {
+        eventually("first text", PATIENCE, async || {
+            device.shows("history --show", "from a").await
+        })
+        .await;
+    }
+
+    // The history is only in memory, so a restarted daemon asks for it.
+    b.kill();
+    b.start().await;
+    eventually("history after a restart", PATIENCE, async || {
+        b.shows("history --show", "from a").await
+    })
+    .await;
+
+    a.run(&format!("revoke {}", b.id().await)).await;
+    eventually("news of the revocation", PATIENCE, async || {
+        b.shows("status", "HAS BEEN REVOKED").await
+    })
+    .await;
+    a.run_with_input("push", "after the revocation").await;
+    eventually("text after the revocation", PATIENCE, async || {
+        c.shows("history --show", "after the revocation").await
+    })
+    .await;
+    assert!(!b.shows("history --show", "after the revocation").await);
+    assert!(a.shows("status", "2 members, 1 of them connected").await);
+}

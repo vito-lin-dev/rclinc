@@ -1,5 +1,5 @@
-//! The real program, talking to daemons that run inside the test. No daemon is
-//! started through the program, because that would use the real clipboard.
+//! The real program, talking to daemons that run inside the test. See
+//! `program.rs` for daemons started through the program.
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
 mod support;
