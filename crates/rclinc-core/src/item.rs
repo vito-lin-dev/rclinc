@@ -1,6 +1,6 @@
 //! Clipboard items and the policy deciding which text may become one.
 
-use std::{fmt, sync::Arc};
+use std::{fmt, str::FromStr, sync::Arc};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
@@ -80,6 +80,41 @@ impl ContentHash {
 impl fmt::Debug for ContentHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         hex::write(f, &self.0[..4])
+    }
+}
+
+/// The first hex digits of a [`ContentHash`], as people type them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HashPrefix(String);
+
+impl HashPrefix {
+    /// Whether `hash` starts with these digits.
+    pub fn matches(&self, hash: &ContentHash) -> bool {
+        struct Full<'a>(&'a ContentHash);
+        impl fmt::Display for Full<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                hex::write(f, &self.0.0)
+            }
+        }
+        Full(hash).to_string().starts_with(&self.0)
+    }
+}
+
+/// The text is not the beginning of a hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("a hash consists of up to 64 hexadecimal digits")]
+pub struct ParseHashPrefixError;
+
+impl FromStr for HashPrefix {
+    type Err = ParseHashPrefixError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let digits = text.chars().all(|c| c.is_ascii_hexdigit());
+        if digits && (1..=64).contains(&text.len()) {
+            Ok(Self(text.to_ascii_lowercase()))
+        } else {
+            Err(ParseHashPrefixError)
+        }
     }
 }
 

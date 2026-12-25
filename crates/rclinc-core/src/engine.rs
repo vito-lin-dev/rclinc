@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Event, Hello, History, Item,
-    ItemError, LamportClock, LamportTs, Membership, MembershipChange, MembershipDigest,
-    MembershipError, Message, PROTOCOL_VERSION, PeerAddr, Record, Refusal, Sensitivity,
-    check_local_text,
+    ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Event, HashPrefix, Hello,
+    History, Item, ItemError, LamportClock, LamportTs, Membership, MembershipChange,
+    MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, PeerAddr, Record, Refusal,
+    Sensitivity, check_local_text,
 };
 
 /// How many of our own clipboard writes may await their change report.
@@ -112,6 +112,17 @@ pub enum Command {
     ClearHistory,
     /// Treat a text as copied on this device.
     Push(ClipText),
+    /// Put a text from the history into the clipboard again.
+    Copy(Selection),
+}
+
+/// Names an entry of the history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Selection {
+    /// Its position; 1 is the newest entry.
+    Number(usize),
+    /// The beginning of its hash.
+    Hash(HashPrefix),
 }
 
 /// Why a command was not carried out.
@@ -141,6 +152,15 @@ pub enum CommandError {
     /// The text cannot be synchronised.
     #[error("the text is empty or larger than 1 MiB")]
     UnsuitableText,
+    /// The history has fewer entries.
+    #[error("the history has only {0} entries")]
+    NoSuchNumber(usize),
+    /// No hash starts like that.
+    #[error("no entry of the history has a hash that starts like this")]
+    NoSuchHash,
+    /// Several hashes start like that.
+    #[error("several entries have a hash that starts like this; give more digits")]
+    AmbiguousHash,
     /// The records could not be extended.
     #[error(transparent)]
     Membership(#[from] MembershipError),
@@ -467,6 +487,13 @@ impl Engine {
                     .map_err(|_| CommandError::UnsuitableText)?;
                 self.add_local_text(text, &mut out)?;
             }
+            Command::Copy(selection) => {
+                self.require_member()?;
+                let text = self.find(&selection)?.text.clone();
+                // Does nothing if it is at the top already.
+                self.add_local_text(text.clone(), &mut out)?;
+                self.write_clipboard(text, &mut out);
+            }
         }
         Ok(self.finish(out))
     }
@@ -580,6 +607,35 @@ impl Engine {
         self.newest_top = Some(item.ts);
         self.send_to_active(None, Message::ItemPush(item), out);
         Ok(())
+    }
+
+    /// The entry of the history that `selection` names.
+    pub fn find(&self, selection: &Selection) -> Result<&Item, CommandError> {
+        let items = self.history.items();
+        match selection {
+            Selection::Number(number) => number
+                .checked_sub(1)
+                .and_then(|index| items.get(index))
+                .ok_or(CommandError::NoSuchNumber(items.len())),
+            Selection::Hash(prefix) => {
+                let mut matching = items.iter().filter(|item| prefix.matches(&item.hash));
+                match (matching.next(), matching.next()) {
+                    (Some(item), None) => Ok(item),
+                    (None, _) => Err(CommandError::NoSuchHash),
+                    (Some(_), Some(_)) => Err(CommandError::AmbiguousHash),
+                }
+            }
+        }
+    }
+
+    /// Replaces the content of the local clipboard and expects a report about it.
+    fn write_clipboard(&mut self, text: ClipText, out: &mut Vec<Action>) {
+        if self.pending_writes.len() == MAX_PENDING_WRITES {
+            self.pending_writes.pop_front();
+        }
+        self.pending_writes
+            .push_back(ContentHash::of(text.as_str()));
+        out.push(Action::WriteClipboard(text));
     }
 
     // --- connections -----------------------------------------------------
@@ -803,11 +859,8 @@ impl Engine {
         };
         self.newest_top = Some(top.ts);
         if top.origin != self.id {
-            if self.pending_writes.len() == MAX_PENDING_WRITES {
-                self.pending_writes.pop_front();
-            }
-            self.pending_writes.push_back(top.hash);
-            out.push(Action::WriteClipboard(top.text.clone()));
+            let text = top.text.clone();
+            self.write_clipboard(text, out);
         }
     }
 

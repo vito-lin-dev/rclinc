@@ -395,13 +395,26 @@ impl Running {
                 self.sponsoring = None;
                 Response::Done
             }
-            Request::Command(command) => match self.engine.execute(command) {
-                Ok(actions) => {
-                    self.perform(actions)?;
-                    Response::Done
+            Request::Command(command) => {
+                let done = match &command {
+                    Command::Copy(selection) => {
+                        self.engine.find(selection).map_or(Response::Done, |item| {
+                            Response::Copied {
+                                length: item.text.len(),
+                                hash: item.hash.short(),
+                            }
+                        })
+                    }
+                    _ => Response::Done,
+                };
+                match self.engine.execute(command) {
+                    Ok(actions) => {
+                        self.perform(actions)?;
+                        done
+                    }
+                    Err(error) => Response::Failed(error.to_string()),
                 }
-                Err(error) => Response::Failed(error.to_string()),
-            },
+            }
             request => answer_from_engine(&self.engine, &request),
         })
     }
@@ -433,7 +446,7 @@ pub(crate) fn answer_offline(data_dir: &DataDir, request: Request) -> anyhow::Re
     let mut engine = Engine::new(key, state).context("the state file is inconsistent")?;
     match request {
         // The history lives in the daemon's memory.
-        Request::History { .. } | Request::Command(Command::Push(_)) => {
+        Request::History { .. } | Request::Command(Command::Push(_) | Command::Copy(_)) => {
             Ok(answer_from_engine(&engine, &Request::Events))
         }
         Request::Command(command) => Ok(match execute_offline(data_dir, &mut engine, command)? {

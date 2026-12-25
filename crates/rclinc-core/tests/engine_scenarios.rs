@@ -4,8 +4,9 @@
 mod support;
 
 use rclinc_core::{
-    ClipText, Command, CommandError, DeviceId, Event, GroupStatus, HISTORY_LEN, Hello, Input, Item,
-    ItemError, LamportTs, MAX_TEXT_BYTES, Message, PeerAddr, Record, Sensitivity,
+    ClipText, Command, CommandError, ContentHash, DeviceId, Event, GroupStatus, HISTORY_LEN,
+    HashPrefix, Hello, Input, Item, ItemError, LamportTs, MAX_TEXT_BYTES, Message, PeerAddr,
+    Record, Selection, Sensitivity,
 };
 use support::{MARKER, World, key, name};
 
@@ -545,4 +546,109 @@ fn addresses_given_while_adding_and_joining_are_kept() {
         fresh.command(0, Command::Join(peer)).unwrap();
         assert_eq!(fresh.nodes[0].engine.peer_addrs(), [peer]);
     }
+}
+
+/// Two connected devices whose history is "third", "second", "first".
+fn with_history() -> World {
+    let mut world = World::group(2);
+    for text in ["first", "second", "third"] {
+        world.copy(0, text);
+        world.settle();
+    }
+    world
+}
+
+fn by_hash(prefix: &str) -> Command {
+    Command::Copy(Selection::Hash(prefix.parse().unwrap()))
+}
+
+#[test]
+fn copying_an_older_entry_makes_it_the_newest_everywhere() {
+    let mut world = with_history();
+    let (sent, echoed) = (world.sent_items(1), world.sent_items(0));
+    world
+        .command(1, Command::Copy(Selection::Number(3)))
+        .unwrap();
+    assert_eq!(world.nodes[1].clipboard.as_deref(), Some("first"));
+    world.settle();
+    for n in 0..2 {
+        assert_eq!(world.history(n), ["first", "third", "second"]);
+        assert_eq!(world.nodes[n].clipboard.as_deref(), Some("first"));
+    }
+    assert_eq!(
+        world.nodes[0].engine.history().top().unwrap().origin,
+        world.id(1)
+    );
+    // One message, although the clipboard reported the text as well.
+    assert_eq!(world.sent_items(1), sent + 1);
+    assert_eq!(world.sent_items(0), echoed);
+}
+
+#[test]
+fn copying_the_newest_entry_only_writes_the_clipboard() {
+    let mut world = with_history();
+    let state = world.nodes[1].engine.persistent_state();
+    let (history, sent) = (
+        world.nodes[1].engine.history().clone(),
+        world.nodes[1].sent.len(),
+    );
+    // For instance after copying a picture.
+    world.nodes[1].clipboard = None;
+    world
+        .command(1, Command::Copy(Selection::Number(1)))
+        .unwrap();
+    world.settle();
+    assert_eq!(world.nodes[1].clipboard.as_deref(), Some("third"));
+    assert_eq!(world.nodes[1].engine.history(), &history);
+    assert_eq!(world.nodes[1].engine.persistent_state(), state);
+    assert_eq!(world.nodes[1].sent.len(), sent);
+}
+
+#[test]
+fn entries_can_be_named_by_their_hash() {
+    let mut world = with_history();
+    let hash = world.nodes[0].engine.history().items()[1].hash.short();
+    world.command(0, by_hash(&hash.to_uppercase())).unwrap();
+    world.settle();
+    assert_eq!(world.history(1), ["second", "third", "first"]);
+
+    // With 17 texts and 16 digits, two hashes must start with the same one.
+    let mut first_digits = Vec::new();
+    let texts = (0..17).map(|n| format!("text {n}"));
+    let (one, other) = texts
+        .map(|text| (ContentHash::of(&text).short().remove(0), text))
+        .find_map(|(digit, text)| {
+            let known = first_digits.iter().find(|(d, _)| *d == digit).cloned();
+            first_digits.push((digit, text.clone()));
+            known.map(|(_, before)| (before, (digit, text)))
+        })
+        .unwrap();
+    for text in [&one, &other.1] {
+        world.copy(0, text);
+        world.settle();
+    }
+    let before = world.history(0);
+    let ambiguous = world.command(0, by_hash(&other.0.to_string()));
+    assert_eq!(ambiguous, Err(CommandError::AmbiguousHash));
+    assert_eq!(world.history(0), before);
+}
+
+#[test]
+fn copying_what_does_not_exist_is_an_error() {
+    let mut world = with_history();
+    for number in [0, 4, usize::MAX] {
+        let result = world.command(0, Command::Copy(Selection::Number(number)));
+        assert_eq!(result, Err(CommandError::NoSuchNumber(3)));
+    }
+    let missing = ContentHash::of("missing").short();
+    assert_eq!(
+        world.command(0, by_hash(&missing)),
+        Err(CommandError::NoSuchHash)
+    );
+    for prefix in ["", "xyz", "abc ", &"a".repeat(65)] {
+        assert!(prefix.parse::<HashPrefix>().is_err(), "{prefix:?}");
+    }
+    let mut stranger = World::new(1);
+    let result = stranger.command(0, Command::Copy(Selection::Number(1)));
+    assert_eq!(result, Err(CommandError::NotInitialized));
 }

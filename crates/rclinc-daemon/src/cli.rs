@@ -11,8 +11,8 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
 use rclinc_core::{
-    ClipText, Command, DeviceId, DeviceName, MAX_TEXT_BYTES, PAIRING_WINDOW, PairingCode, PeerAddr,
-    parse_address,
+    ClipText, Command, DeviceId, DeviceName, HashPrefix, MAX_TEXT_BYTES, PAIRING_WINDOW,
+    PairingCode, PeerAddr, Selection, parse_address,
 };
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -78,6 +78,17 @@ enum Subcommands {
         /// Show the texts as well.
         #[arg(long)]
         show: bool,
+    },
+    /// Put a text from the history into the clipboard again.
+    ///
+    /// Unless it is the newest entry already, it becomes that on all devices.
+    Copy {
+        /// Its number in `rclinc history`; 1 is the newest entry.
+        #[arg(required_unless_present = "hash")]
+        number: Option<usize>,
+        /// The beginning of its hash, instead of the number.
+        #[arg(long, value_name = "PREFIX", conflicts_with = "number")]
+        hash: Option<HashPrefix>,
     },
     /// Clear the history on all devices.
     Clear,
@@ -217,6 +228,10 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         } => Request::PairJoin { code, peer },
         Subcommands::Join { device } => Request::Command(Command::Join(device)),
         Subcommands::History { show } => Request::History { show },
+        Subcommands::Copy { number, hash } => Request::Command(Command::Copy(match hash {
+            Some(prefix) => Selection::Hash(prefix),
+            None => Selection::Number(number.unwrap_or_default()),
+        })),
         Subcommands::Clear => Request::Command(Command::ClearHistory),
         Subcommands::Revoke { device, cascade } => {
             Request::Command(Command::Revoke { device, cascade })
@@ -341,7 +356,8 @@ fn print(response: Response) -> anyhow::Result<()> {
         Response::Paired(sponsor) => format!("paired, joining the group through {sponsor}\n"),
         Response::Status(status) => format_status(&status),
         Response::Peers(peers) => peers.iter().map(format_peer).collect(),
-        Response::History(entries) => entries.iter().map(format_entry).collect(),
+        Response::History(entries) => (1..).zip(&entries).map(format_entry).collect(),
+        Response::Copied { length, hash } => format!("copied {length} bytes  {hash}\n"),
         Response::Events(events) => {
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
             let now = now.map_or(0, |now| now.as_secs());
@@ -441,9 +457,9 @@ fn format_connection(peer: &PeerReport) -> String {
     }
 }
 
-fn format_entry(entry: &HistoryReport) -> String {
+fn format_entry((number, entry): (usize, &HistoryReport)) -> String {
     let mut line = format!(
-        "{}@{}  {}  {} bytes  {}\n",
+        "{number:2}  {}@{}  {}  {} bytes  {}\n",
         entry.ts.counter,
         entry.ts.device.short(),
         entry.origin,

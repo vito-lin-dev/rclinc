@@ -121,6 +121,8 @@ device who joined and who let it in.
 | `rclinc pair join <code> [--peer <device>]` | Enter a pairing code on the new device |
 | `rclinc join <device>` | Join the group of a member that added this device by hand |
 | `rclinc history [--show]` | List the history; the texts only with `--show` |
+| `rclinc copy <number>` | Put a text from the history into the clipboard again; 1 is the newest |
+| `rclinc copy --hash <prefix>` | The same, by the beginning of the hash that `history` shows |
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
@@ -138,6 +140,10 @@ moment.
 `rclinc push < notes.txt`. `rclinc push <text>` works too, but not for anything
 private: the text stays in the history of your shell, and other programs and users
 on the computer can see it in the list of processes.
+
+`copy` treats an older text as if you had copied it once more: it becomes the newest
+entry on all devices. The newest entry itself only goes to the clipboard of this
+device. The command prints length and hash, not the text.
 
 All commands accept `--data-dir <dir>`.
 

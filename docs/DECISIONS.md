@@ -319,3 +319,7 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **Two tests take more than a minute and are ignored by default**:
   `a_wrong_address_does_not_keep_a_device_from_being_found` and
   `a_wrong_address_can_be_corrected`, because they wait for iroh to forget.
+- **`rclinc history` numbers its entries**, because `rclinc copy` (D38) takes a number.
+- **`copy` needs a running daemon**, since the history is only in memory. If the text has
+  just moved because another device copied something, the number means another entry;
+  the hash does not have this problem.

@@ -2,7 +2,7 @@
 
 mod support;
 
-use rclinc_core::{Command, Sensitivity};
+use rclinc_core::{ClipText, Command, ContentHash, Selection, Sensitivity};
 use rclinc_daemon::{
     DataDir,
     control::{GroupReport, Request, Response, request},
@@ -105,4 +105,25 @@ async fn the_channel_and_the_lock_are_released_on_stop() {
     device.stop().await;
     assert_eq!(request(device.path(), &Request::Id).await.unwrap(), None);
     assert!(DataDir::open(device.path()).unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn an_older_text_can_be_copied_again() {
+    let (mut a, mut b) = two_devices().await;
+    for text in ["one", "two", "three"] {
+        a.clipboard.copy(text, Sensitivity::NotSensitive);
+    }
+    b.wait_for_text("three").await;
+    let copy = Request::Command(Command::Copy(Selection::Number(3)));
+    let expected = Response::Copied {
+        length: 3,
+        hash: ContentHash::of("one").short(),
+    };
+    assert_eq!(a.request(copy).await, expected);
+    assert_eq!(a.clipboard.content(), Some(ClipText::new("one")));
+    b.wait_for_text("one").await;
+    for device in [&a, &b] {
+        assert_eq!(device.texts().await, ["one", "three", "two"]);
+    }
+    tokio::join!(a.stop(), b.stop());
 }

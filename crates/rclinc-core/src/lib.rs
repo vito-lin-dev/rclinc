@@ -25,12 +25,13 @@ pub use clock::{ClockExhausted, LamportClock, LamportTs};
 pub use connection::{CONNECT_TIMEOUT, Keep, MAX_RETRY_DELAY, choose_connection, retry_delay};
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
 pub use engine::{
-    Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState,
+    Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState, Selection,
 };
 pub use event::{Event, Severity};
 pub use history::{HISTORY_LEN, History, merge_items};
 pub use item::{
-    ClipText, ContentHash, Item, ItemError, MAX_TEXT_BYTES, Refusal, Sensitivity, check_local_text,
+    ClipText, ContentHash, HashPrefix, Item, ItemError, MAX_TEXT_BYTES, ParseHashPrefixError,
+    Refusal, Sensitivity, check_local_text,
 };
 pub use membership::{
     MAX_RECORDS, Member, Membership, MembershipChange, MembershipError, Revocation,

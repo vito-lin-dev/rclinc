@@ -108,6 +108,13 @@ pub enum Response {
     Pairing(PairingReport),
     /// Answer to [`Request::PairJoin`]: joining through this member.
     Paired(DeviceId),
+    /// A text of the history is in the clipboard again.
+    Copied {
+        /// Its length in bytes.
+        length: usize,
+        /// First hex digits of its hash.
+        hash: String,
+    },
     /// The command was carried out.
     Done,
     /// The request failed for the given reason.
