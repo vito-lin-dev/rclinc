@@ -20,6 +20,8 @@ rclinc-net = { path = "crates/rclinc-net" }
 
 anyhow = "1.0"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+# "events" to read keys, "windows" for the console there.
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
 clap = { version = "4.6", features = ["derive", "string"] }
 directories = "6.0"
 ed25519-dalek = "3.0"
@@ -48,6 +50,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 windows-sys = "0.101"
 wl-clipboard-rs = "0.9.5"
 x11rb = "0.13"
+unicode-width = "0.2"
 zbus = { version = "6.8", default-features = false, features = ["proxy", "service", "tokio"] }
 zeroize = "1.9"
 

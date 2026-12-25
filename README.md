@@ -125,9 +125,11 @@ device who joined and who let it in.
 | `rclinc join <device>` | Join the group of a member that added this device by hand |
 | `rclinc history [--show]` | List the history; the texts only with `--show` |
 | `rclinc copy <number>` | Put a text from the history into the clipboard again; 1 is the newest |
+| `rclinc pick` | Choose a text from the history in a menu and copy it again; type to search |
 | `rclinc copy --hash <prefix>` | The same, by the beginning of the hash that `history` shows |
 | `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
 | `rclinc resume` | End the pause |
+| `rclinc service install` | Start the daemon now and at every login; also `status` and `uninstall` |
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
@@ -149,6 +151,11 @@ on the computer can see it in the list of processes.
 `copy` treats an older text as if you had copied it once more: it becomes the newest
 entry on all devices. The newest entry itself only goes to the clipboard of this
 device. The command prints length and hash, not the text.
+
+`pick` uses the other screen of the terminal, so the texts are not among the lines you can
+scroll back to. [docs/LAUNCHERS.md](docs/LAUNCHERS.md) shows how to choose in a window
+instead. On a terminal, all commands show control characters in texts as symbols; in files
+and pipes they stay as they are.
 
 A pause goes on after a restart of the daemon. During it, the history still follows the
 other devices, but nothing goes to the clipboard, and what you copy stays here: it is

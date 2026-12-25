@@ -352,3 +352,13 @@ handled:
   there and changed nothing.
 - R1 failed on Windows in a helper of a test: it read all files of a data directory,
   and Windows does not let anybody read a locked one. Fixed at the start of this milestone.
+
+## R3 Menu
+
+- `rclinc pick`. The state of the menu and the lines it shows are plain functions; the part
+  that touches the terminal is small.
+- The real menu was worked in a pseudo terminal on the development machine, with a daemon
+  without clipboard and network: choosing, searching, Esc, Ctrl-C and SIGTERM. The terminal
+  is restored every time.
+- `history --show` and all other output now replaces control characters on a terminal (S19).
+- `docs/LAUNCHERS.md` describes launchers. Only the filter for `jq` in it has been run.

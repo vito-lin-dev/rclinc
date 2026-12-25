@@ -4,6 +4,10 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,7 +29,10 @@ use crate::{
     daemon::{answer_offline, now},
     json,
     logging::LogSettings,
+    menu::Menu,
+    pick::pick,
     service,
+    terminal::harmless,
 };
 
 /// Share the text clipboard between your own computers.
@@ -103,6 +110,10 @@ enum Subcommands {
         #[arg(long, value_name = "PREFIX", conflicts_with = "number")]
         hash: Option<HashPrefix>,
     },
+    /// Choose a text from the history in a menu and copy it again.
+    ///
+    /// Type to search the texts.
+    Pick,
     /// Clear the history on all devices.
     Clear,
     /// Permanently remove a member.
@@ -263,6 +274,7 @@ pub fn main() -> anyhow::Result<()> {
             Subcommands::Pair {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
+            Subcommands::Pick => choose(&data_dir).await,
             Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
             command => {
                 let json = matches!(
@@ -280,6 +292,34 @@ pub fn main() -> anyhow::Result<()> {
             }
         }
     })
+}
+
+/// Shows the history in a menu, then does the same as `copy`.
+async fn choose(data_dir: &Path) -> anyhow::Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        bail!("`pick` needs a terminal; use `rclinc history --json` in scripts");
+    }
+    let menu = match ask(data_dir, Request::History { show: true }).await? {
+        Response::History(history) => Menu::new(history),
+        response => return print(response),
+    };
+    if menu.is_empty() {
+        return write_out("The history is empty.\n");
+    }
+    let ended = Arc::new(AtomicBool::new(false));
+    let end = Arc::clone(&ended);
+    let signal = tokio::spawn(async move {
+        if platform::terminated().await.is_ok() {
+            end.store(true, Ordering::Relaxed);
+        }
+    });
+    let chosen = tokio::task::spawn_blocking(move || pick(menu, &ended)).await?;
+    signal.abort();
+    let Some(hash) = chosen.context("cannot show the menu")? else {
+        bail!("cancelled; the clipboard has not been changed");
+    };
+    let selection = Selection::Hash(hash.parse()?);
+    print(ask(data_dir, Request::Command(Command::Copy(selection))).await?)
 }
 
 async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<String> {
@@ -301,17 +341,18 @@ async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<Strin
     }
 }
 
-/// Translates everything that is a single request, which `daemon`, `service` and
-/// `pair start` are not.
+/// Translates everything that is a single request, which `daemon`, `pick`,
+/// `service` and `pair start` are not.
 fn into_request(command: Subcommands) -> anyhow::Result<Request> {
     Ok(match command {
         Subcommands::Init { name } => Request::Command(Command::Init {
             name: name.map(|name| name.0),
         }),
         Subcommands::Id { addr: true } => Request::Addresses,
-        Subcommands::Daemon | Subcommands::Service { .. } | Subcommands::Id { addr: false } => {
-            Request::Id
-        }
+        Subcommands::Daemon
+        | Subcommands::Pick
+        | Subcommands::Service { .. }
+        | Subcommands::Id { addr: false } => Request::Id,
         Subcommands::Status { .. } => Request::Status,
         Subcommands::Peers { command: None, .. } => Request::Peers,
         Subcommands::Peers {
@@ -503,8 +544,15 @@ fn print(response: Response) -> anyhow::Result<()> {
     write_out(&text)
 }
 
+/// Prints `text`. Scripts get it unchanged, a terminal nothing it would obey.
 fn write_out(text: &str) -> anyhow::Result<()> {
-    match io::stdout().write_all(text.as_bytes()) {
+    let mut out = io::stdout();
+    let text = if out.is_terminal() {
+        harmless(text)
+    } else {
+        text.into()
+    };
+    match out.write_all(text.as_bytes()) {
         // The reader, `head` for instance, has seen enough.
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
         result => result.context("cannot print the answer"),
@@ -678,6 +726,7 @@ mod tests {
             "pair join 012345",
             &format!("pair join 012345 --peer {id}"),
             "history --show",
+            "pick",
             "clear",
             &format!("revoke {id} --cascade"),
             "events",

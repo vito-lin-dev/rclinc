@@ -22,6 +22,8 @@ source of the locked version, which is what docs.rs renders.
 | tokio | 1.55.0 | async runtime | `sync::{mpsc, watch}`, `time::timeout`, `spawn` | MIT | <https://docs.rs/tokio/1.55.0> |
 | tracing | 0.1.45 | logging facade | `warn!`, `debug!` | MIT | <https://docs.rs/tracing/0.1.45> |
 | anyhow | 1.0.105 | errors of the executable | `Context`, `bail!` | MIT OR Apache-2.0 | <https://docs.rs/anyhow/1.0.105> |
+| crossterm | 0.29.0 | the menu of `pick`: keys, other screen of the terminal | `event::{poll, read}`, `EnterAlternateScreen`, `enable_raw_mode` | MIT | <https://docs.rs/crossterm/0.29.0> |
+| unicode-width | 0.2.3 | how many columns a character takes in the terminal | `UnicodeWidthChar::width` | MIT OR Apache-2.0 | <https://docs.rs/unicode-width/0.2.3> |
 | clap | 4.6.10 | command line | derive API | MIT OR Apache-2.0 | <https://docs.rs/clap/4.6.10> |
 | directories | 6.0.0 | default data directory, places for services | `ProjectDirs::data_local_dir`, `BaseDirs` | MIT OR Apache-2.0 | <https://docs.rs/directories/6.0.0> |
 | interprocess | 2.4.11 | named pipe on Windows only | `ListenerOptions`, `SecurityDescriptor::deserialize`, `AsSecurityDescriptor` | MIT OR Apache-2.0 | <https://docs.rs/interprocess/2.4.11> |
@@ -391,3 +393,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`install` waits until the daemon answers**, and takes everything back if a step fails.
   It refuses to start next to a daemon that was started in another way.
 - **On Linux the log is now a file, too**, instead of the journal, as the specification asks.
+- **`pick` hands the hash to `copy` (D46)**, not the number, which may have changed while
+  the menu was open. The search looks at the whole text, the list shows its first line that
+  is not empty.
+- **Everything printed to a terminal passes through one filter (S19).** It replaces control
+  characters except line breaks and tabs by symbols, and also those that reverse the order
+  of a line (U+202A to U+202E, U+2066 to U+2069): they are no control characters, but can
+  make a name look like another one. Output to files and pipes stays as it is.
+- **Cancelling `pick` ends with exit code 1**, so a script notices.

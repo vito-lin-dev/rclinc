@@ -13,8 +13,11 @@ mod data_dir;
 mod events;
 mod json;
 pub mod logging;
+mod menu;
+mod pick;
 mod report;
 mod service;
+mod terminal;
 
 pub use config::Config;
 pub use daemon::{ClipboardFactory, Daemon, DaemonSetup};

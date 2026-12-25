@@ -6,7 +6,7 @@ mod support;
 
 use std::process::Stdio;
 
-use rclinc_core::{Command as EngineCommand, MAX_TEXT_BYTES};
+use rclinc_core::{ClipText, Command as EngineCommand, MAX_TEXT_BYTES};
 #[cfg(unix)]
 use rclinc_daemon::control::PairingReport;
 use rclinc_net::MemoryLookup;
@@ -188,6 +188,27 @@ async fn texts_are_printed_only_on_request() {
     let joined = events.find(is_joined).unwrap();
     assert_eq!(joined["severity"], "info");
     assert!(joined["time_ms"].as_u64().unwrap() > 1_600_000_000_000);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn the_menu_needs_a_terminal() {
+    let (mut a, mut b) = two_devices().await;
+    let (ok, output, errors) = run(&a, "pick").await;
+    assert!(!ok && output.is_empty(), "{output}");
+    assert!(errors.contains("rclinc history --json"), "{errors}");
+    tokio::join!(a.stop(), b.stop());
+}
+
+/// Scripts must be able to rely on getting the text itself.
+#[tokio::test]
+async fn control_characters_are_only_replaced_for_terminals() {
+    let (mut a, mut b) = two_devices().await;
+    let text = "\u{1b}[31mred\r\n";
+    a.command(EngineCommand::Push(ClipText::new(text.to_owned())))
+        .await;
+    let (_, output, _) = run(&a, "history --show").await;
+    assert!(output.contains(text), "{output:?}");
     tokio::join!(a.stop(), b.stop());
 }
 
