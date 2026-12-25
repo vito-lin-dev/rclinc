@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use rclinc_clipboard::platform;
 use rclinc_core::{
     DeviceKey, DeviceName, PersistentState,
     codec::{HEADER_BYTES, decode_payload, encode_frame},
@@ -124,15 +125,16 @@ impl DataDir {
         }
     }
 
-    /// Writes a temporary file and renames it over the old one. On Unix the
-    /// temporary file has mode 0600 from the moment it is created.
+    /// Writes a temporary file and renames it over the old one, and returns once
+    /// both are on disk. On Unix the temporary file has mode 0600 from the moment
+    /// it is created.
     fn write_atomically(&self, name: &str, content: &[u8]) -> anyhow::Result<()> {
         let write = || -> std::io::Result<()> {
             let mut file = NamedTempFile::new_in(&self.path)?;
             file.write_all(content)?;
             file.as_file().sync_all()?;
             file.persist(self.path.join(name))?;
-            Ok(())
+            platform::sync_directory(&self.path)
         };
         write().with_context(|| format!("cannot write {}", self.path.join(name).display()))
     }

@@ -54,6 +54,11 @@ pub async fn connect_control(data_dir: &Path) -> io::Result<ControlStream> {
     Stream::connect(pipe_name(data_dir)?).await
 }
 
+/// Windows cannot flush directories; renaming is journalled by the file system.
+pub fn sync_directory(_directory: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Completes when the process is asked to end.
 pub async fn terminated() -> io::Result<()> {
     tokio::signal::ctrl_c().await

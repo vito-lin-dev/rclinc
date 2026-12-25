@@ -65,6 +65,12 @@ pub async fn connect_control(data_dir: &Path) -> io::Result<ControlStream> {
     UnixStream::connect(socket_path(data_dir)).await
 }
 
+/// Makes sure that files renamed inside `directory` keep their new names even
+/// if the power fails right afterwards.
+pub fn sync_directory(directory: &Path) -> io::Result<()> {
+    fs::File::open(directory)?.sync_all()
+}
+
 /// Completes when the process is asked to end.
 pub async fn terminated() -> io::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
@@ -95,6 +101,13 @@ mod tests {
         assert_eq!(mode(path.parent().unwrap()), 0o700);
         drop(listener);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_directory_can_be_synced() {
+        let directory = tempfile::tempdir().unwrap();
+        sync_directory(directory.path()).unwrap();
+        assert!(sync_directory(&directory.path().join("missing")).is_err());
     }
 
     #[tokio::test]

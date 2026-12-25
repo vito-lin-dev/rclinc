@@ -9,6 +9,6 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::{ControlListener, ControlStream, connect_control, terminated};
+pub use unix::{ControlListener, ControlStream, connect_control, sync_directory, terminated};
 #[cfg(windows)]
-pub use windows::{ControlListener, ControlStream, connect_control, terminated};
+pub use windows::{ControlListener, ControlStream, connect_control, sync_directory, terminated};

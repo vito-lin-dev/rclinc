@@ -77,6 +77,9 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   device can neither copy, clear, add nor revoke; the README says how to recover.
 - **Membership records advance the clock** like every other timestamp, also those
   loaded at start. The first version only looked at the other messages.
+- **The data directory is flushed after a rename** where the system can do that.
+  Otherwise the old state file could be back after a power failure, together with
+  a counter that was already used.
 - **Items sort by `(ts, hash)`.** `ts` is unique for honest devices. The hash
   makes the order total even if a faulty device reuses a timestamp.
 - **Device names must not contain control characters.** They come from other
