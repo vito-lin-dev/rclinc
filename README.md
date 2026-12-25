@@ -9,13 +9,35 @@ devices can be mixed.
   your texts.
 - The last 10 texts form a history that is the same on all devices.
 - Texts and history live in memory only and are never written to disk by rclinc.
-- What password managers mark as sensitive stays on the device.
+- By design, what password managers mark as sensitive is skipped and stays on the
+  device. **This has not been confirmed on real devices yet**, see below.
 
-**What has been tried on real machines:** copying and pasting in both directions
-between macOS 27 and GNOME 46 on Wayland, in the same local network. **Not tried
-yet:** Windows, X11, other Wayland desktops, and devices on different networks.
-[docs/VERIFY.md](docs/VERIFY.md) has the results so far and leads through the rest
-(in Chinese).
+## What has been verified
+
+| Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows |
+| --- | --- | --- | --- | --- |
+| Copying and pasting between devices | Real devices | Real devices | Only compiles | Only compiles |
+| Direct connection in the same local network | Real devices | Real devices | Only automated tests | Only automated tests |
+| Pairing with a code | Real devices | Real devices | Only automated tests | Only automated tests |
+| Connecting across networks | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Skipping sensitive content | Only automated tests | Only automated tests | Only compiles | Only compiles |
+| Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Revoking a device | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Control channel open to the same user only | Only automated tests | Only automated tests | Only automated tests | Only compiles |
+
+- **Real devices:** macOS 27 and GNOME 46 on Wayland, in the same local network, on
+  2026-12-25.
+- **Only automated tests:** these use a stand-in for the clipboard, and devices that
+  all run on one computer. Those for connections across networks use a relay inside
+  the test; iroh's public relays and DNS service have not been tried.
+- **Only compiles:** nobody has seen it work.
+
+Starting at login has worked on macOS and GNOME, but nobody has checked yet whether
+the daemon comes back after logging out and in again.
+
+[docs/VERIFY.md](docs/VERIFY.md) has the results in detail and leads through the
+rest, and [docs/TEST-COVERAGE.md](docs/TEST-COVERAGE.md) lists which tests run on
+which platform (both in Chinese).
 
 ## Install
 
@@ -202,7 +224,7 @@ which is UDP port 5353.
 
 ## Clipboard backends
 
-| Backend | Used on | Notices changes | Recognises sensitive content |
+| Backend | Used on | Notices changes | Made to recognise as sensitive |
 | --- | --- | --- | --- |
 | `gnome` | GNOME on Wayland | through a [GNOME Shell extension](gnome-extension/README.md) that you have to install | `x-kde-passwordManagerHint` |
 | `data-control` | KDE Plasma, Sway, Hyprland and others on Wayland | events | `x-kde-passwordManagerHint` |
@@ -211,6 +233,8 @@ which is UDP port 5353.
 | `macos` | macOS | twice a second | the three markers from [nspasteboard.org](https://nspasteboard.org) |
 | `none` | no display | never | |
 
+- Whether sensitive content is really recognised has not been confirmed on real
+  devices, see [What has been verified](#what-has-been-verified).
 - Only plain text up to 1 MiB is shared. Images and files are ignored.
 - What was in the clipboard before the daemon started is not shared.
 - `rclinc status` shows `degraded` and a reason if a backend works only partially.
@@ -241,6 +265,14 @@ which is UDP port 5353.
 
 The first version accepts these risks:
 
+- The default settings use iroh's public DNS service and relays. They cannot see
+  any clipboard content, but learn the ids and IP addresses of your devices. Turn
+  them off with `discovery.dns = false` and `relay.mode = "disabled"`.
+- There is no release yet. The protocol may still change, and different versions
+  are not guaranteed to work together. Use the same version on all devices.
+- On Windows, nobody has verified yet that other users cannot reach the local
+  control channel. Until then, better do not run rclinc on a Windows computer that
+  several people use.
 - Any member can revoke other members. A stolen device can throw out the others,
   which forces you to pair them again but does not leak data.
 - A member that is offline learns about a revocation only when it connects to
