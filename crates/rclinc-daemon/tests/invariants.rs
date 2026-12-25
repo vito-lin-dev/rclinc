@@ -69,10 +69,9 @@ fn files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     found
 }
 
-/// Exercises every path clipboard text can take, then looks for traces of it.
-#[tokio::test]
-async fn invariant_s1_s2_no_clipboard_text_on_disk_or_in_logs() {
-    let logs = capture_logs();
+/// Sends clipboard text along every path it can take. Returns all files the
+/// daemons had while running and after their end.
+async fn exercise_all_paths() -> Vec<(String, Vec<u8>)> {
     let (mut a, mut b) = two_devices().await;
 
     let text = |label: &str| format!("{MARKER}{label}");
@@ -98,24 +97,34 @@ async fn invariant_s1_s2_no_clipboard_text_on_disk_or_in_logs() {
     b.wait_for_status(|status| status.history == 0).await;
     tokio::join!(a.stop(), b.stop());
 
-    let stored = [running, files(a.path()), files(b.path())].concat();
+    [running, files(a.path()), files(b.path())].concat()
+}
+
+#[tokio::test]
+async fn invariant_s1_no_clipboard_text_on_disk() {
+    let stored = exercise_all_paths().await;
     for expected in ["identity.key", "state"] {
         assert!(stored.iter().any(|(name, _)| name == expected));
     }
     for (name, content) in &stored {
-        assert!(!contains(content, MARKER.as_bytes()), "S1: found in {name}");
+        assert!(!contains(content, MARKER.as_bytes()), "found in {name}");
     }
+}
 
+#[tokio::test]
+async fn invariant_s2_no_clipboard_text_in_logs() {
+    let logs = capture_logs();
+    exercise_all_paths().await;
     let logs = logs.0.lock().unwrap();
     // The capture works and the network library takes part in it.
     assert!(contains(&logs, b"daemon started"));
     assert!(contains(&logs, b"iroh"));
     assert!(contains(&logs, b"writing to the clipboard"));
-    assert!(!contains(&logs, MARKER.as_bytes()), "S2: found in the logs");
+    assert!(!contains(&logs, MARKER.as_bytes()), "found as text");
     // The same text dumped as a list of byte values.
     let bytes = format!("{:?}", MARKER.as_bytes());
     let bytes = bytes.trim_matches(['[', ']']);
-    assert!(!contains(&logs, bytes.as_bytes()), "S2: found as bytes");
+    assert!(!contains(&logs, bytes.as_bytes()), "found as bytes");
 }
 
 #[tokio::test]
