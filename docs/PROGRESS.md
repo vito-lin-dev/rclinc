@@ -178,3 +178,23 @@ handled:
 | 8 | 187 | 0 | 4 | 50 |
 | 9 | 187 | 0 | 4 | 49 |
 | 10 | 187 | 0 | 4 | 49 |
+
+## CI on Windows: root cause of the two failures
+
+- Tests: `invariant_s1_no_clipboard_text_on_disk` and
+  `invariant_s2_no_clipboard_text_in_logs`, both while reading the files in the data
+  directory. Neither got as far as checking anything.
+- Error: `Os { code: 33, message: "The process cannot access the file because another
+  process has locked a portion of the file." }`, which is `ERROR_LOCK_VIOLATION`.
+- File: `lock`, 0 bytes long, and no other one. The first logs did not name it, so
+  run 51733369462 (`ef308a2`) printed all files that could not be read.
+- Holder: the daemon under test. `DataDir::open` keeps the file locked with
+  `File::try_lock` as long as the daemon runs, so that no second one uses the
+  directory. It runs inside the test process; "another process" in the message is
+  how Windows words it, what counts is the other file handle. The test read the
+  directory while both daemons were running.
+- Why only on Windows: the standard library locks with `LockFileEx` there, which
+  also keeps other handles from reading. On Linux and macOS it uses `flock`, which
+  only affects others that ask for the lock and never prevents reading.
+- The product is right to lock the file: nobody has a reason to read it, and it never
+  has any content.
