@@ -308,3 +308,13 @@ handled:
 - The tests that run the program read JSON now instead of the text for people. The text
   itself is still tested in `cli.rs`.
 - The marker text of the tests does not appear in `history --json` without `--show`.
+
+## T9 Documents and report
+
+- `docs/PROTOCOL.md` describes both protocols as they are and lists the differences from
+  the specifications. It was written from the code, not from the specifications.
+- `docs/VERIFY.md` has three new parts: addresses only, pause and direction, copying from
+  the history. Their commands were run with two daemons on loopback that had no clipboard.
+- README, `docs/TEST-COVERAGE.md` and `docs/REPORT-phase3.md` follow the last CI run.
+- GitHub had no macOS machine for the run of T8 twice. The owner decided not to wait for
+  macOS for now. The same code passes all checks on the development machine, which is a Mac.

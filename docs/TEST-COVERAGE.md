@@ -6,13 +6,15 @@
 
 ## 數量
 
+Linux 與 Windows 取自 CI 執行編號 51759143318 的「Tests」步驟。這次執行的 macOS 工作沒有分配到機器，所以 macOS 的數字與名稱取自開發機（macOS 27.2）上對同一份程式碼執行的 `cargo test --workspace`：
+
 | 平台 | 執行 | 預設忽略 | 合計 |
 | --- | --- | --- | --- |
-| macOS | 189 | 4 | 193 |
-| Linux | 187 | 4 | 191 |
-| Windows | 171 | 4 | 175 |
+| macOS | 235 | 8 | 243 |
+| Linux | 233 | 9 | 242 |
+| Windows | 217 | 8 | 225 |
 
-三個平台合起來有 193 項不同的測試，175 項在每個平台都存在，其中 171 項執行、4 項預設忽略。其餘 18 項如下。macOS 比 Linux 多 2 項，Linux 比 Windows 多 16 項。
+三個平台合起來有 248 項不同的測試，221 項在每個平台都存在，其餘 27 項如下。
 
 ## 沒有在三個平台都執行的測試
 
@@ -21,28 +23,47 @@
 | 測試 | 原因 |
 | --- | --- |
 | `macos::tests::markers_win_over_text` | 測試 macOS 後端，其他平台不編譯這個模組 |
-| `macos::tests::the_text_type_is_the_one_appkit_uses` | 同上，並且用到 AppKit |
+| `macos::tests::the_text_type_is_the_one_appkit_uses` | 同上 |
 
-### 在 macOS 與 Linux，不在 Windows（16 項）
+### 只在 Linux（1 項）
+
+| 測試 | 原因 |
+| --- | --- |
+| `a_text_whose_formats_stay_hidden_is_unchecked` | 只有 X11 會發生。在 CI 的「Real clipboard」步驟執行 |
+
+### 只在 Windows（4 項）
+
+| 測試 | 原因 |
+| --- | --- |
+| `invariant_s8_key_file_is_private_on_windows` | 檢查 Windows 的存取控制清單 |
+| `platform::windows::tests::a_connection_to_the_previous_daemon_delays_the_next_one_only_briefly` | 測試 Windows 專用的程式碼：named pipe |
+| `platform::windows::tests::invariant_s11_control_pipe_is_private` | 同上 |
+| `platform::windows::tests::the_own_user_can_connect_and_nobody_can_take_the_name` | 同上 |
+
+### 在 macOS 與 Linux，不在 Windows（20 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `gnome::tests::a_newer_copy_replaces_a_missed_write` | GNOME 後端只用於 Linux。測試以 Unix socket 代替 D-Bus 的匯流排，所以在 macOS 上也能執行，在 Windows 上不能 |
 | `gnome::tests::a_silent_extension_degrades_the_backend_until_it_is_back` | 同上 |
 | `gnome::tests::changes_arrive_in_order_with_their_sensitivity` | 同上 |
-| `gnome::tests::invariant_s7_calls_with_unexpected_arguments_are_errors` | 同上 |
 | `gnome::tests::invariant_s10_calls_from_others_are_refused` | 同上 |
 | `gnome::tests::invariant_s10_only_the_shell_passes_the_caller_check` | 同上 |
 | `gnome::tests::invariant_s10_the_extension_offers_nothing_but_writing` | 同上 |
 | `gnome::tests::invariant_s10_the_service_has_no_method_to_read_the_clipboard` | 同上 |
+| `gnome::tests::invariant_s17_a_text_read_before_the_end_of_a_pause_is_dropped` | 同上 |
+| `gnome::tests::invariant_s7_calls_with_unexpected_arguments_are_errors` | 同上 |
+| `interrupting_pair_start_voids_the_code` | 以 `kill` 送出 `SIGINT` 模擬 Ctrl-C，Windows 沒有這種訊號 |
+| `invariant_s8_key_file_is_private` | 檢查檔案權限 0600，Windows 沒有這種權限；Windows 有對應的另一項 |
+| `platform::unix::tests::a_directory_can_be_synced` | 測試 Unix 專用的程式碼 |
+| `platform::unix::tests::a_socket_left_behind_is_replaced` | 同上 |
+| `platform::unix::tests::invariant_s11_control_socket_is_private` | 同上 |
+| `reports::tests::invariant_s17_a_text_that_arrives_late_is_not_reported` | GNOME 與 data-control 後端共用的程式，只在 Unix 上編譯 |
 | `worker::tests::a_failed_write_shows_in_the_status_until_one_succeeds` | `worker` 是 macOS 與 Linux 後端共用的執行緒，Windows 後端有自己的一套，不使用它 |
 | `worker::tests::a_platform_that_does_not_open_is_an_error` | 同上 |
 | `worker::tests::changes_are_reported_but_the_initial_content_is_not` | 同上 |
-| `platform::unix::tests::a_directory_can_be_synced` | 測試 Unix 專用的程式碼 |
-| `platform::unix::tests::a_socket_left_behind_is_replaced` | 測試 Unix socket；Windows 使用 named pipe |
-| `platform::unix::tests::invariant_s11_control_socket_is_private` | 檢查 Unix socket 的權限；Windows 使用 named pipe |
-| `invariant_s8_key_file_is_private` | 檢查檔案權限 0600，Windows 沒有這種權限 |
-| `interrupting_pair_start_voids_the_code` | 以 `kill` 送出 `SIGINT` 模擬 Ctrl-C，Windows 沒有這種訊號 |
+| `worker::tests::invariant_s17_a_change_during_the_last_check_is_not_reported_later` | 同上 |
+| `worker::tests::settling_reports_first_and_does_not_wait_for_the_next_check` | 同上 |
 
 由此可見 Windows 上的缺口：在 `rclinc pair start` 按 Ctrl-C 的行為沒有測試。
 
