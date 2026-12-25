@@ -375,8 +375,9 @@ The first version accepts these risks:
   them off with `discovery.dns = false` and `relay.mode = "disabled"`.
 - There is no release yet. The protocol may still change, and different versions
   are not guaranteed to work together. Use the same version on all devices.
-- An older version cannot read the `state` file of this one. Back up the data directory
-  before you update if you may want to go back.
+- An older version cannot read the `state` file of a newer one. The newer one keeps the old
+  file as `state.format-<number>.backup`, but that knows nothing of members added or
+  revoked since. Versions before 0.1.0 say `has an unknown format`.
 - A member whose address was wrong stays unreachable for about a minute after you
   corrected it.
 - A pause ends by the clock of the computer. If that clock is changed, the pause ends

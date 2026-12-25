@@ -1,0 +1,3 @@
+# Written by released versions; not a byte may change on checkout.
+crates/rclinc-daemon/tests/fixtures/state/*/state binary
+crates/rclinc-daemon/tests/fixtures/state/*/test-key binary

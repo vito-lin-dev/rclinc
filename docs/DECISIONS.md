@@ -363,3 +363,12 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`paused` and `direction` are separate fields**, because a pause leaves the direction as
   it is.
 - **Errors are not JSON.** They go to standard error as before, with exit code 1.
+- **State files are converted when they are opened (D45)**, no longer with the next change,
+  and by every command that works on the files. The files already had a format number.
+- **The old file is kept as `state.format-<number>.backup`.** An existing copy with other
+  content is never replaced; the next one gets a number. That happens if somebody goes
+  back to an old version and upgrades again.
+- **A newer format is refused before anything in the directory is touched**, even the lock.
+  It is checked once more under the lock.
+- **`rclinc --version` prints three lines**, the version first. This needs the feature
+  `string` of clap.

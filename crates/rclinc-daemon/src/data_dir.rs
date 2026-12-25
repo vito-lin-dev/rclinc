@@ -22,16 +22,24 @@ const STATE_FILE: &str = "state";
 const CONFIG_FILE: &str = "config.toml";
 const LOCK_FILE: &str = "lock";
 
-/// First bytes of the state file; the number is the format version.
-const STATE_MAGIC: &[u8] = b"rclinc-state-3\n";
+/// The state file starts with this, the number of its format and a line break.
+const STATE_MAGIC: &str = "rclinc-state-";
+
+/// The format this program writes.
+const STATE_FORMAT: u32 = 3;
 
 /// Older formats and what they lack at the end: 2 had no pause, and 1 no addresses
 /// either. An empty map and an absent value are both written as a zero.
-const OLD_STATES: [(&[u8], &[u8]); 2] =
-    [(b"rclinc-state-2\n", &[0]), (b"rclinc-state-1\n", &[0, 0])];
+const OLD_FORMATS: [(u32, &[u8]); 2] = [(2, &[0]), (1, &[0, 0])];
+
+/// Enough for the first line of a state file.
+const MAX_FIRST_LINE: u64 = 32;
 
 /// Far above what the largest permitted membership needs.
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
+
+/// So many copies of state files in one old format are kept.
+const MAX_BACKUPS: u32 = 20;
 
 /// Another process is using the data directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +55,11 @@ pub struct DataDir {
 
 impl DataDir {
     /// Creates the directory if necessary and locks it.
+    ///
+    /// Refuses a directory whose state was written by a newer version, before
+    /// changing anything in it.
     pub fn open(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
+        refuse_newer_state(path)?;
         fs::create_dir_all(path)
             .with_context(|| format!("cannot create the data directory {}", path.display()))?;
         let lock = File::options()
@@ -57,10 +69,14 @@ impl DataDir {
             .open(path.join(LOCK_FILE))
             .context("cannot open the lock file")?;
         match lock.try_lock() {
-            Ok(()) => Ok(Ok(Self {
-                path: path.to_owned(),
-                _lock: lock,
-            })),
+            Ok(()) => {
+                // Whoever had the lock before may have been newer.
+                refuse_newer_state(path)?;
+                Ok(Ok(Self {
+                    path: path.to_owned(),
+                    _lock: lock,
+                }))
+            }
             Err(TryLockError::WouldBlock) => Ok(Err(InUse)),
             Err(TryLockError::Error(error)) => Err(error).context("cannot lock the data directory"),
         }
@@ -92,7 +108,8 @@ impl DataDir {
         }
     }
 
-    /// Loads the state, or starts with an empty one.
+    /// Loads the state, or starts with an empty one. A state in an older format is
+    /// converted on disk, after a copy of the file has been stored next to it.
     pub fn load_state(&self, key: &DeviceKey) -> anyhow::Result<PersistentState> {
         let path = self.path.join(STATE_FILE);
         let bytes = match fs::read(&path) {
@@ -104,22 +121,60 @@ impl DataDir {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        let old = OLD_STATES.iter().find_map(|(magic, missing)| {
-            let payload = bytes.strip_prefix(*magic)?;
-            Some([payload, missing].concat())
-        });
-        let state = match (bytes.strip_prefix(STATE_MAGIC), old) {
-            (Some(payload), _) => decode_payload(payload),
-            (None, Some(payload)) => decode_payload(&payload),
-            (None, None) => bail!("{} has an unknown format", path.display()),
+        let damaged = || format!("{} is damaged", path.display());
+        let Some((format, payload)) = split_state(&bytes) else {
+            bail!("{} is not a state file of rclinc", path.display());
         };
-        state.with_context(|| format!("{} is damaged", path.display()))
+        if format == STATE_FORMAT {
+            return decode_payload(payload).with_context(damaged);
+        }
+        let Some((_, missing)) = OLD_FORMATS.iter().find(|(old, _)| *old == format) else {
+            bail!("{} has the unknown format {format}", path.display());
+        };
+        let state = decode_payload(&[payload, *missing].concat()).with_context(damaged)?;
+        let backup = self.back_up_state(format, &bytes)?;
+        self.save_state(&state)?;
+        tracing::info!(
+            "converted the state from format {format} to {STATE_FORMAT}; the old file is {}",
+            backup.display()
+        );
+        Ok(state)
+    }
+
+    /// Stores a copy of the state file and returns where. Copies with other content,
+    /// from an earlier conversion, are left alone.
+    fn back_up_state(&self, format: u32, content: &[u8]) -> anyhow::Result<PathBuf> {
+        for number in 1..=MAX_BACKUPS {
+            let mut name = format!("{STATE_FILE}.format-{format}.backup");
+            if number > 1 {
+                name = format!("{name}-{number}");
+            }
+            let path = self.path.join(&name);
+            match fs::read(&path) {
+                // The conversion was interrupted after this step.
+                Ok(existing) if existing == content => return Ok(path),
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    self.write_atomically(&name, content)?;
+                    return Ok(path);
+                }
+                Err(error) => {
+                    return Err(error).with_context(|| format!("cannot read {}", path.display()));
+                }
+            }
+        }
+        bail!(
+            "there are {MAX_BACKUPS} copies of old state files in {} already; remove those you \
+             do not need",
+            self.path.display()
+        )
     }
 
     /// Replaces the stored state. Returns once it is on disk.
     pub fn save_state(&self, state: &PersistentState) -> anyhow::Result<()> {
         let frame = encode_frame(state, MAX_STATE_BYTES).context("cannot encode the state")?;
-        let content = [STATE_MAGIC, &frame[HEADER_BYTES..]].concat();
+        let first_line = format!("{STATE_MAGIC}{STATE_FORMAT}\n");
+        let content = [first_line.as_bytes(), &frame[HEADER_BYTES..]].concat();
         self.write_atomically(STATE_FILE, &content)
     }
 
@@ -151,8 +206,54 @@ impl DataDir {
     }
 }
 
+/// Takes a state file apart: the number of its format and what comes after it.
+fn split_state(bytes: &[u8]) -> Option<(u32, &[u8])> {
+    let rest = bytes.strip_prefix(STATE_MAGIC.as_bytes())?;
+    let end = rest.iter().position(|byte| *byte == b'\n')?;
+    let (number, payload) = rest.split_at(end);
+    if !number.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = std::str::from_utf8(number).ok()?;
+    // A number that is too large is still a newer format.
+    let format = match number.parse() {
+        Ok(format) => format,
+        Err(_) if number.is_empty() => return None,
+        Err(_) => u32::MAX,
+    };
+    Some((format, payload.get(1..)?))
+}
+
+/// An error if the state in `directory` is in a format that came after ours.
+fn refuse_newer_state(directory: &Path) -> anyhow::Result<()> {
+    let path = directory.join(STATE_FILE);
+    let mut start = Vec::new();
+    match File::open(&path) {
+        Ok(file) => {
+            let read = file.take(MAX_FIRST_LINE).read_to_end(&mut start);
+            read.with_context(|| format!("cannot read {}", path.display()))?;
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot read {}", path.display()));
+        }
+    }
+    match split_state(&start) {
+        Some((format, _)) if format > STATE_FORMAT => bail!(
+            "{} was written by a newer version of rclinc: it has format {format}, and this \
+             version ({}) knows formats up to {STATE_FORMAT}. Install the newer version again. \
+             Nothing has been changed",
+            path.display(),
+            env!("CARGO_PKG_VERSION"),
+        ),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use rclinc_core::{DeviceId, Pause};
 
     use super::*;
@@ -206,6 +307,88 @@ mod tests {
         assert_eq!(data.load_state(&key).unwrap(), state);
     }
 
+    /// Names of all files with their contents.
+    fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
+        let entries = fs::read_dir(directory).unwrap().map(Result::unwrap);
+        entries
+            .map(|entry| {
+                let name = entry.file_name().into_string().unwrap();
+                (name, fs::read(entry.path()).unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_newer_state_is_refused_and_nothing_is_changed() {
+        for first_line in ["rclinc-state-4", "rclinc-state-40000000000"] {
+            let directory = tempfile::tempdir().unwrap();
+            let content = format!("{first_line}\nsomething new");
+            fs::write(directory.path().join(STATE_FILE), &content).unwrap();
+            let before = files(directory.path());
+            let error = format!("{:#}", DataDir::open(directory.path()).unwrap_err());
+            assert!(error.contains("newer version of rclinc"), "{error}");
+            assert_eq!(files(directory.path()), before, "not even a lock or a key");
+        }
+    }
+
+    #[test]
+    fn older_states_are_kept_when_they_are_converted() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = open(&directory);
+        let key = data.load_or_create_key().unwrap();
+        let mut state = data.load_state(&key).unwrap();
+        let path = directory.path().join(STATE_FILE);
+        let mut old = |counter| {
+            state.counter = counter;
+            let frame = encode_frame(&state, MAX_STATE_BYTES).unwrap();
+            let rest = frame[HEADER_BYTES..].strip_suffix(&[0]).unwrap();
+            [b"rclinc-state-2\n", rest].concat()
+        };
+        let (first, second) = (old(1), old(2));
+        let backups = || {
+            let mut files = files(directory.path());
+            files.retain(|name, _| name.contains("backup"));
+            files.into_iter().collect::<Vec<_>>()
+        };
+        let backup = |name: &str, content: &Vec<u8>| (name.to_owned(), content.clone());
+
+        fs::write(&path, &first).unwrap();
+        assert_eq!(data.load_state(&key).unwrap().counter, 1);
+        assert_eq!(backups(), [backup("state.format-2.backup", &first)]);
+        assert!(fs::read(&path).unwrap().starts_with(b"rclinc-state-3\n"));
+
+        // As if the computer had been switched off right after the copy was made.
+        fs::write(&path, &first).unwrap();
+        assert_eq!(data.load_state(&key).unwrap().counter, 1);
+        assert_eq!(backups().len(), 1);
+
+        // Somebody went back to the old version, used it and upgraded again.
+        fs::write(&path, &second).unwrap();
+        assert_eq!(data.load_state(&key).unwrap().counter, 2);
+        let expected = [
+            backup("state.format-2.backup", &first),
+            backup("state.format-2.backup-2", &second),
+        ];
+        assert_eq!(backups(), expected);
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_copied_is_not_converted() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = open(&directory);
+        let key = data.load_or_create_key().unwrap();
+        let state = data.load_state(&key).unwrap();
+        let frame = encode_frame(&state, MAX_STATE_BYTES).unwrap();
+        let rest = frame[HEADER_BYTES..].strip_suffix(&[0]).unwrap();
+        let old = [b"rclinc-state-2\n", rest].concat();
+        let path = directory.path().join(STATE_FILE);
+        fs::write(&path, &old).unwrap();
+        // Something else is in the way.
+        fs::create_dir(directory.path().join("state.format-2.backup")).unwrap();
+        assert!(data.load_state(&key).is_err());
+        assert_eq!(fs::read(&path).unwrap(), old);
+    }
+
     #[test]
     fn a_directory_is_used_by_one_process_at_a_time() {
         let directory = tempfile::tempdir().unwrap();
@@ -226,7 +409,9 @@ mod tests {
             b"rclinc-state-1\n\xff\xff",
             b"rclinc-state-2\n\xff\xff",
             b"rclinc-state-3\n\xff\xff",
-            b"rclinc-state-4\n",
+            b"rclinc-state-0\n",
+            b"rclinc-state-\n",
+            b"rclinc-state-+3\n",
         ];
         for content in contents {
             fs::write(directory.path().join(STATE_FILE), content).unwrap();
