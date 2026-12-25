@@ -51,8 +51,12 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// Names and contents of all files below `directory`. A file that cannot be read
-/// is a failure, because nobody could tell what is in it.
+/// The file a running daemon keeps locked.
+const LOCK_FILE: &str = "lock";
+
+/// Names and contents of all files below `directory`, which no daemon uses any
+/// more. A file that cannot be read is a failure, because nobody could tell what
+/// is in it.
 fn files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut found = Vec::new();
     let mut unreadable = Vec::new();
@@ -61,10 +65,24 @@ fn files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     found
 }
 
+/// The same while a daemon runs. On Windows nobody can read its lock file then,
+/// so here the length proves that nothing is in it. [`files`] reads it once the
+/// daemon has stopped. Every other file has to be readable.
+fn files_in_use(directory: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut unreadable = Vec::new();
+    collect_files(directory, &mut found, &mut unreadable);
+    let length = fs::metadata(directory.join(LOCK_FILE)).unwrap().len();
+    assert_eq!(length, 0, "something is in the lock file");
+    unreadable.retain(|(name, _)| name != LOCK_FILE);
+    assert!(unreadable.is_empty(), "cannot read {unreadable:#?}");
+    found
+}
+
 fn collect_files(
     directory: &Path,
     found: &mut Vec<(String, Vec<u8>)>,
-    unreadable: &mut Vec<String>,
+    unreadable: &mut Vec<(String, String)>,
 ) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
@@ -76,7 +94,7 @@ fn collect_files(
                 Ok(content) => found.push((name, content)),
                 Err(error) => {
                     let length = fs::metadata(&path).map(|metadata| metadata.len());
-                    unreadable.push(format!("{name} ({length:?} bytes): {error:?}"));
+                    unreadable.push((name, format!("{length:?} bytes: {error:?}")));
                 }
             }
         }
@@ -84,7 +102,7 @@ fn collect_files(
 }
 
 /// Sends clipboard text along every path it can take. Returns all files the
-/// daemons had while running and after their end.
+/// daemons had while running, after stopping with a full history, and at the end.
 async fn exercise_all_paths() -> Vec<(String, Vec<u8>)> {
     let (mut a, mut b) = two_devices().await;
 
@@ -102,16 +120,24 @@ async fn exercise_all_paths() -> Vec<(String, Vec<u8>)> {
     assert_eq!(a.texts().await.len(), 3);
     assert_eq!(b.texts().await.len(), 3);
 
-    // Restart one side so that the history travels as a whole as well.
+    // Restart each side so that the history travels as a whole as well.
+    let running = [files_in_use(a.path()), files_in_use(b.path())].concat();
     b.stop().await;
+    let mut stopped = files(b.path());
     b.start().await;
     b.wait_for_status(|status| status.history == 3).await;
-    let running = [files(a.path()), files(b.path())].concat();
+    a.stop().await;
+    stopped.extend(files(a.path()));
+    a.start().await;
+    a.wait_for_status(|status| status.history == 3).await;
+    b.wait_for_status(|status| status.online == 1).await;
+    let restarted = [files_in_use(a.path()), files_in_use(b.path())].concat();
     a.command(Command::ClearHistory).await;
     b.wait_for_status(|status| status.history == 0).await;
     tokio::join!(a.stop(), b.stop());
 
-    [running, files(a.path()), files(b.path())].concat()
+    let end = [files(a.path()), files(b.path())].concat();
+    [running, stopped, restarted, end].concat()
 }
 
 #[tokio::test]
