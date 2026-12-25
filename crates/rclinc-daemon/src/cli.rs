@@ -11,8 +11,8 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
 use rclinc_core::{
-    ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIRING_WINDOW,
-    PairingCode, Pause, PeerAddr, Selection, parse_address,
+    ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
+    PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, parse_address,
 };
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -29,7 +29,7 @@ use crate::{
 
 /// Share the text clipboard between your own computers.
 #[derive(Debug, Parser)]
-#[command(name = "rclinc", version)]
+#[command(name = "rclinc", version = version())]
 struct Cli {
     /// Directory for key, state and settings instead of the default one.
     #[arg(long, global = true, value_name = "DIR")]
@@ -181,6 +181,17 @@ enum PairCommand {
         #[arg(long, value_name = "DEVICE")]
         peer: Option<PeerAddr>,
     },
+}
+
+/// The version of the program and of both protocols, which other devices must share.
+fn version() -> String {
+    let alpn = |alpn| String::from_utf8_lossy(alpn);
+    format!(
+        "{}\nsynchronisation protocol {}\npairing protocol {}",
+        env!("CARGO_PKG_VERSION"),
+        alpn(SYNC_ALPN),
+        alpn(PAIR_ALPN)
+    )
 }
 
 /// Lets clap validate device names.
@@ -582,6 +593,16 @@ mod tests {
     #[test]
     fn the_command_line_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn the_version_names_the_protocols() {
+        let error = Cli::try_parse_from(["rclinc", "--version"]).unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
+        let expected = "rclinc 0.1.0\n\
+                        synchronisation protocol rclinc/sync/1\n\
+                        pairing protocol rclinc/pair/1\n";
+        assert_eq!(error.to_string(), expected);
     }
 
     #[test]

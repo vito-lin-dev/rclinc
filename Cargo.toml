@@ -20,7 +20,7 @@ rclinc-net = { path = "crates/rclinc-net" }
 
 anyhow = "1.0"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "string"] }
 directories = "6.0"
 ed25519-dalek = "3.0"
 hmac = "0.13"
