@@ -215,3 +215,21 @@ async fn a_mistake_in_the_log_settings_keeps_the_daemon_from_starting() {
     let errors = String::from_utf8(output.stderr).unwrap();
     assert!(errors.contains("the only possible value is"), "{errors}");
 }
+
+#[tokio::test]
+async fn a_daemon_with_unusable_relays_does_not_start() {
+    let mut device = Device::new(&MemoryLookup::new()).await;
+    device.stop().await;
+    for (urls, reason) in [
+        ("", "relay.urls is empty"),
+        ("\"http://a.example\"", "https://"),
+    ] {
+        // No clipboard, in case the daemon starts after all.
+        let config = format!(
+            "clipboard.backend = \"none\"\nrelay.mode = \"custom\"\nrelay.urls = [{urls}]\n"
+        );
+        std::fs::write(device.path().join("config.toml"), config).unwrap();
+        let (ok, _, errors) = run(&device, "daemon").await;
+        assert!(!ok && errors.contains(reason), "{errors}");
+    }
+}

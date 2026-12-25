@@ -8,7 +8,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, SecretKey, Watcher,
+    Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, Watcher,
     endpoint::{
         Builder, ConnectError, ConnectingError, Connection, ConnectionError, TransportErrorCode,
     },
@@ -113,6 +113,8 @@ pub struct Network {
     sponsor: Sponsor,
     /// Devices on the local network, if discovery works there.
     nearby: Option<Nearby>,
+    /// Self-hosted relays, where the other members are as well.
+    relays: Vec<RelayUrl>,
 }
 
 impl Network {
@@ -122,14 +124,14 @@ impl Network {
         key: &DeviceKey,
         config: &NetConfig,
     ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
-        Self::start_endpoint(key, config.endpoint(key)?, config.mdns).await
+        Self::start_endpoint(key, config, config.endpoint(key)?).await
     }
 
-    /// Starts with an endpoint that is configured already.
+    /// Starts with an endpoint made from `config` that may have been changed since.
     pub(crate) async fn start_endpoint(
         key: &DeviceKey,
+        config: &NetConfig,
         endpoint: Builder,
-        mdns: bool,
     ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
         let (sender, events) = mpsc::channel(EVENT_QUEUE_LENGTH);
         let gate = Gate::default();
@@ -144,7 +146,7 @@ impl Network {
             .bind()
             .await
             .map_err(|error| NetError::Start(error.to_string()))?;
-        let nearby = if mdns {
+        let nearby = if config.mdns {
             // Fails without a usable network interface; everything else still
             // works.
             start_mdns(&endpoint)
@@ -177,6 +179,7 @@ impl Network {
             dialers: Mutex::default(),
             sponsor,
             nearby,
+            relays: config.relay.own().to_vec(),
         };
         Ok((network, events))
     }
@@ -223,7 +226,8 @@ impl Network {
             dialers.entry(peer.device).or_insert_with(|| {
                 let endpoint = self.router.endpoint().clone();
                 let (registry, gate) = (self.registry.clone(), self.gate.clone());
-                let task = tokio::spawn(keep_connected(endpoint, registry, gate, *peer));
+                let relays = self.relays.clone();
+                let task = tokio::spawn(keep_connected(endpoint, registry, gate, relays, *peer));
                 Dialer {
                     peer: *peer,
                     task: task.abort_handle(),
@@ -279,6 +283,7 @@ impl Network {
     ) -> impl Future<Output = Result<DeviceId, JoinError>> + Send + 'static {
         let joiner = Joiner {
             endpoint: self.router.endpoint().clone(),
+            relays: self.relays.clone(),
             local: self.registry.local(),
             name,
             code,
@@ -327,8 +332,17 @@ impl ProtocolHandler for SyncHandler {
 /// connection here, the other side has not noticed yet that the old one is
 /// dead, for example because this device crashed. It will accept a new one
 /// soon, and longer pauses would miss the moment.
-async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate, peer: PeerAddr) {
-    let Some(remote) = endpoint_addr(&peer) else {
+async fn keep_connected(
+    endpoint: Endpoint,
+    registry: Arc<Registry>,
+    gate: Gate,
+    relays: Vec<RelayUrl>,
+    peer: PeerAddr,
+) {
+    let (Some(remote), Some(remote_elsewhere)) = (
+        endpoint_addr(&peer, &relays),
+        endpoint_addr(&peer.device.into(), &relays),
+    ) else {
         tracing::warn!(peer = %peer.device.short(), "not a usable device id");
         return;
     };
@@ -347,7 +361,7 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
         // If somebody else was at the address, every other attempt goes without it, so
         // that the device can be found in other ways.
         let target = if mistaken {
-            EndpointAddr::new(remote.id)
+            remote_elsewhere.clone()
         } else {
             remote.clone()
         };
@@ -390,12 +404,14 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
     }
 }
 
-/// What iroh needs to dial a device. An address given here does not replace the other
-/// ways to find it: iroh starts those as well.
-pub(crate) fn endpoint_addr(peer: &PeerAddr) -> Option<EndpointAddr> {
+/// What iroh needs to dial a device, which may be connected to any of `relays`. This
+/// does not replace the other ways to find it: iroh starts those as well.
+pub(crate) fn endpoint_addr(peer: &PeerAddr, relays: &[RelayUrl]) -> Option<EndpointAddr> {
     let id = EndpointId::from_bytes(peer.device.as_bytes()).ok()?;
     let ip = peer.address.into_iter();
-    Some(ip.fold(EndpointAddr::new(id), EndpointAddr::with_ip_addr))
+    let address = ip.fold(EndpointAddr::new(id), EndpointAddr::with_ip_addr);
+    let relays = relays.iter().cloned();
+    Some(relays.fold(address, EndpointAddr::with_relay_url))
 }
 
 /// Why a handshake failed, if it got as far as one.

@@ -8,7 +8,7 @@ use std::{
 };
 
 use iroh::{
-    Endpoint,
+    Endpoint, RelayUrl,
     endpoint::{Connection, ConnectionError, RecvStream, SendStream},
     protocol::{AcceptError, ProtocolHandler},
 };
@@ -246,6 +246,7 @@ async fn read(stream: &mut RecvStream) -> Result<PairingMessage, PairingError> {
 #[derive(Debug, Clone)]
 pub(crate) struct Joiner {
     pub(crate) endpoint: Endpoint,
+    pub(crate) relays: Vec<RelayUrl>,
     pub(crate) local: DeviceId,
     pub(crate) name: DeviceName,
     pub(crate) code: PairingCode,
@@ -254,7 +255,7 @@ pub(crate) struct Joiner {
 impl Joiner {
     /// Enters the code at one device.
     pub(crate) async fn join(&self, sponsor: PeerAddr) -> Result<(), JoinError> {
-        let remote = endpoint_addr(&sponsor).ok_or(JoinError::Unreachable)?;
+        let remote = endpoint_addr(&sponsor, &self.relays).ok_or(JoinError::Unreachable)?;
         let sponsor = sponsor.device;
         let connect = self.endpoint.connect(remote, PAIR_ALPN);
         let connection = timeout(CONNECT_TIMEOUT, connect)
@@ -368,6 +369,7 @@ mod tests {
         let key = DeviceKey::from_bytes(&[9; 32]);
         let config = NetConfig::loopback(lookup.clone());
         Joiner {
+            relays: Vec::new(),
             endpoint: config.endpoint(&key).unwrap().bind().await.unwrap(),
             local: key.id(),
             name: DeviceName::new("newcomer").unwrap(),

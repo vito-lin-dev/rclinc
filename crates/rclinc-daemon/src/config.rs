@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use anyhow::{Context, bail};
 use rclinc_clipboard::{BackendKind, BackendOptions};
 use rclinc_core::Direction;
-use rclinc_net::{NetConfig, RelayChoice};
+use rclinc_net::{NetConfig, RelayChoice, RelayUrl};
 use serde::Deserialize;
 
 /// All settings. Everything has a default, unknown names are errors.
@@ -133,6 +133,18 @@ pub struct WindowsConfig {
     pub exclude_from_history: bool,
 }
 
+/// Checks the address of a relay. Without TLS, anybody on the way could see which
+/// devices use it.
+fn relay_url(text: &str) -> anyhow::Result<RelayUrl> {
+    let url: RelayUrl = text
+        .parse()
+        .with_context(|| format!("bad address in relay.urls: {text:?}"))?;
+    if url.scheme() != "https" {
+        bail!("bad address in relay.urls: {text:?} does not start with https://");
+    }
+    Ok(url)
+}
+
 impl Config {
     /// Parses the content of a configuration file.
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
@@ -147,7 +159,7 @@ impl Config {
             (RelayMode::Custom, []) => bail!("relay.mode is \"custom\" but relay.urls is empty"),
             (RelayMode::Custom, urls) => RelayChoice::Custom(
                 urls.iter()
-                    .map(|url| url.parse().with_context(|| format!("bad relay url {url}")))
+                    .map(|url| relay_url(url))
                     .collect::<anyhow::Result<_>>()?,
             ),
             (_, _) => bail!("relay.urls needs relay.mode = \"custom\""),
@@ -241,7 +253,33 @@ mod tests {
 
         assert!(network(&format!("[relay]\n{urls}")).is_err());
         assert!(network("[relay]\nmode = \"custom\"").is_err());
-        assert!(network("[relay]\nmode = \"custom\"\nurls = [\"::\"]").is_err());
+    }
+
+    #[test]
+    fn unusable_relay_settings_say_what_is_wrong() {
+        let problem = |lines: &str| {
+            let config = Config::parse(&format!("[relay]\n{lines}")).unwrap();
+            format!("{:#}", config.network().unwrap_err())
+        };
+        let custom = |urls: &str| problem(&format!("mode = \"custom\"\nurls = [{urls}]"));
+        assert!(custom("").contains("relay.urls is empty"));
+        for bad in [
+            "::",
+            "relay.example",
+            "",
+            "http://relay.example",
+            "ftp://relay.example",
+        ] {
+            // One good address does not make up for a bad one.
+            let error = custom(&format!("\"https://relay.example\", \"{bad}\""));
+            assert!(error.contains(&format!("relay.urls: {bad:?}")), "{error}");
+        }
+        for mode in ["default", "disabled"] {
+            let error = problem(&format!(
+                "mode = \"{mode}\"\nurls = [\"https://a.example\"]"
+            ));
+            assert!(error.contains("needs relay.mode"), "{error}");
+        }
     }
 
     #[test]

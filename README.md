@@ -193,7 +193,7 @@ dns = true         # find devices anywhere through iroh's public DNS service
 
 [relay]
 mode = "default"   # default, disabled, custom
-# urls = ["https://relay.example.com"]   # only with mode = "custom"
+# urls = ["https://relay.example.com"]   # only with mode = "custom", https only
 
 [network]
 # bind = "0.0.0.0:7420"   # listen on one address with a fixed port
@@ -241,6 +241,26 @@ discovery, if it is on, continues next to the addresses.
 
 `id --addr` only knows the addresses of the computer itself. Behind a router, others
 need the router's public address and a port forwarded to this device.
+
+## Your own relay
+
+By default, devices that cannot reach each other directly use the public relays of
+iroh. They only see encrypted data, but they learn ids and IP addresses, and their
+traffic is limited. To use your own relays instead, on every device:
+
+```toml
+[relay]
+mode = "custom"
+urls = ["https://relay.example.com"]
+```
+
+**All members have to list the same relays.** A device looks for the others at the
+relays in its own list, so with different lists they may never meet. With the same
+list, devices find each other even with `mdns = false` and `dns = false`.
+
+rclinc has no relay of its own. iroh's documentation explains
+[how to run one](https://docs.iroh.computer/iroh-services/relays/self-hosted). This has
+been tested only with a relay inside the automated tests.
 
 ## Starting automatically
 

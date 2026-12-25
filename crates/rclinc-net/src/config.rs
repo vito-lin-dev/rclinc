@@ -38,6 +38,14 @@ impl RelayChoice {
             Self::Custom(urls) => RelayMode::custom(urls.iter().cloned()),
         }
     }
+
+    /// The relays every member uses, which is only known of self-hosted ones.
+    pub(crate) fn own(&self) -> &[RelayUrl] {
+        match self {
+            Self::Custom(urls) => urls,
+            Self::Default | Self::Disabled => &[],
+        }
+    }
 }
 
 /// Settings of the endpoint.

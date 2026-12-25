@@ -347,3 +347,10 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`ignored` counts changes and does not look at them**, so it includes sensitive ones.
 - **`copy` while nothing is sent only writes the clipboard**, also for an older entry; the
   order of the history stays.
+- **Dialing with nothing but an id and a relay works** in iroh 1.7.0: the relay passes the
+  packets on to whoever is connected to it with that id. So with self-hosted relays (D40)
+  every member is dialed with all relays from the settings, and pairing with `--peer`
+  as well. This is not done with the public relays, where DNS tells which one a device
+  uses.
+- **A relay address must start with `https://`.** iroh would accept `http` too, but then
+  everybody on the way sees which devices use the relay.
