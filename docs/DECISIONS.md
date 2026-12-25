@@ -431,3 +431,12 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The clock warns from half of its range on**, which no use of rclinc reaches.
 - **`--redact` keeps ports**, which show whether `network.bind` works, and hides relays,
   whose names often tell who runs them.
+- **The same workflow builds the programs for every push and for a release**
+  (`build.yml`), so only the last step of a release, publishing, has never run.
+- **A program is only packed after it has shown the right version** on its own system. The
+  Intel Mac therefore has a machine of its own instead of a build across systems.
+- **The formula has no version before the first release.** `scripts/update-formula.sh`
+  computes the checksum from the archive that GitHub makes of the tag, and accepts only tags
+  such as `v0.1.0`, because the text ends up in a Ruby program.
+- **Checksums do not prove who made a file.** `docs/INSTALL.md` says so; signing is left
+  out (D43).

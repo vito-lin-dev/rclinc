@@ -381,3 +381,13 @@ handled:
   stand-in on a message bus and with the source of the extension, not in GNOME Shell.
 - On the development machine, `doctor` only ran in tests with directories of their own.
 - R2 passed on all three systems in run 51766336362, including the real service on macOS.
+
+## R6 Installing and releasing
+
+- `docs/INSTALL.md`, a Homebrew formula, a workflow that publishes a release when the owner
+  pushes a tag, and scripts for both with tests.
+- The CI now builds the programs of all three systems, for macOS on Apple silicon and on
+  Intel, runs `rclinc --version` in each and keeps the archives.
+- `cargo install --path` into a directory inside the project worked, and the program there
+  said `0.1.0`.
+- Never run: the formula, and the workflow for releases.
