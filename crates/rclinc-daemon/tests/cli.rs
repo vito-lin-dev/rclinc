@@ -24,6 +24,7 @@ fn rclinc(device: &Device, arguments: &str) -> Command {
         .arg(device.path())
         .args(arguments.split_whitespace())
         .env_remove("RCLINC_LOG")
+        .env_remove("RCLINC_LOG_DEPENDENCIES")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -200,4 +201,17 @@ async fn without_a_daemon_only_the_files_are_used() {
         let (ok, _, errors) = run(&device, command).await;
         assert!(!ok && errors.contains("not running"), "{command}: {errors}");
     }
+}
+
+#[tokio::test]
+async fn a_mistake_in_the_log_settings_keeps_the_daemon_from_starting() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
+    command.arg("--data-dir").arg(directory.path());
+    command.arg("daemon").kill_on_drop(true);
+    command.env("RCLINC_LOG_DEPENDENCIES", "trace");
+    let output = timeout(PATIENCE, command.output()).await.unwrap().unwrap();
+    assert!(!output.status.success());
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(errors.contains("the only possible value is"), "{errors}");
 }

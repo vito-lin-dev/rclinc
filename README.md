@@ -129,10 +129,23 @@ moment.
 private: the text stays in the history of your shell, and other programs and users
 on the computer can see it in the list of processes.
 
-All commands accept `--data-dir <dir>`. The environment variable `RCLINC_LOG`
-controls the log, for example `RCLINC_LOG=debug`. Texts are never
-logged. Messages of other libraries at the level `trace` could contain them and are
-therefore left out, whatever the setting.
+All commands accept `--data-dir <dir>`.
+
+### Log
+
+The environment variable `RCLINC_LOG` controls the log, for example
+`RCLINC_LOG=debug`. rclinc never logs texts.
+
+The libraries rclinc uses do not know what is confidential, so whatever `RCLINC_LOG`
+says, their messages are shown up to the level `info` only. To look into connection
+problems, `RCLINC_LOG_DEPENDENCIES=debug` allows their `debug` messages in addition:
+
+```bash
+RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug rclinc daemon
+```
+
+The daemon then starts with a warning: check such a log before you share it. There
+is no other value, and no way to see `trace` messages of libraries.
 
 ## Settings
 

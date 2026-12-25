@@ -14,7 +14,7 @@ use std::{
 };
 
 use rclinc_core::{Command, MAX_TEXT_BYTES, Sensitivity};
-use rclinc_daemon::logging;
+use rclinc_daemon::logging::LogSettings;
 use support::{MARKER, two_devices};
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -39,7 +39,12 @@ fn capture_logs() -> Capture {
         .get_or_init(|| {
             let capture = Capture::default();
             let writer = capture.clone();
-            logging::subscriber(Some("trace"), move || writer.clone(), false).init();
+            let most_detailed = LogSettings {
+                rules: Some("trace".to_owned()),
+                debug_dependencies: true,
+            };
+            let log = most_detailed.subscriber(move || writer.clone(), false);
+            log.init();
             capture
         })
         .clone()
@@ -158,7 +163,7 @@ async fn invariant_s2_no_clipboard_text_in_logs() {
     let logs = logs.0.lock().unwrap();
     // The capture works and the network library takes part in it.
     assert!(contains(&logs, b"daemon started"));
-    assert!(contains(&logs, b"iroh"));
+    assert!(contains(&logs, b"DEBUG iroh"));
     assert!(contains(&logs, b"writing to the clipboard"));
     assert!(!contains(&logs, MARKER.as_bytes()), "found as text");
     // The same text dumped as a list of byte values.

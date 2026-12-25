@@ -58,7 +58,13 @@ rclinc events
 RCLINC_LOG=info,rclinc_net=debug,rclinc_daemon=debug rclinc daemon 2> rclinc-debug.log
 ```
 
-若問題在連線，改用 `RCLINC_LOG=debug`，會包含 iroh 的訊息，量很大。
+若問題在連線，還需要 iroh 的訊息。只設定 `RCLINC_LOG=debug` 看不到它們，必須另外設定 `RCLINC_LOG_DEPENDENCIES=debug`。量很大：
+
+```bash
+RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug rclinc daemon 2> rclinc-debug.log
+```
+
+這時 daemon 一啟動就會警告：這份日誌含有其他套件的除錯訊息，分享之前要先檢查。
 
 - 日誌與 `events` 不含剪貼簿文字，但含有裝置 ID、裝置名稱與 IP 位址。公開貼出之前請先遮蔽。
 - **不要**附上 `history --show` 的輸出，也不要附上資料目錄裡的 `identity.key`。
@@ -344,7 +350,7 @@ RCLINC_LOG=info,rclinc_net=debug,rclinc_daemon=debug rclinc daemon 2> rclinc-deb
 ### 失敗時另外收集
 
 - 兩端的網路種類，以及是否有 VPN。
-- `RCLINC_LOG=debug` 的日誌，連線建立前後各一分鐘。
+- `RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug` 的日誌，連線建立前後各一分鐘。
 
 ---
 

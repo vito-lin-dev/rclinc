@@ -21,7 +21,7 @@ use crate::{
         Response, StatusReport,
     },
     daemon::answer_offline,
-    logging,
+    logging::LogSettings,
 };
 
 /// Share the text clipboard between your own computers.
@@ -136,9 +136,10 @@ impl std::str::FromStr for DeviceNameArg {
 /// Runs the command given on the command line.
 pub fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let directives = std::env::var("RCLINC_LOG").ok();
-    let with_colours = io::stderr().is_terminal();
-    logging::subscriber(directives.as_deref(), io::stderr, with_colours).init();
+    let log = LogSettings::from_variables(|name| std::env::var_os(name))?;
+    log.subscriber(io::stderr, io::stderr().is_terminal())
+        .init();
+    log.warn();
     let data_dir = match cli.data_dir {
         Some(path) => path,
         None => directories::ProjectDirs::from("", "", "rclinc")

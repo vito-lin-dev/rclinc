@@ -78,6 +78,7 @@ impl Device {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
         command.arg("--data-dir").arg(self.path()).arg("daemon");
         command.env("RCLINC_LOG", "info");
+        command.env_remove("RCLINC_LOG_DEPENDENCIES");
         command.stdin(Stdio::null()).stdout(Stdio::null());
         self.daemon = Some(Process(command.stderr(log).spawn().unwrap()));
         eventually("daemon start", PATIENCE, async || {
@@ -101,6 +102,7 @@ impl Device {
         command.arg("--data-dir").arg(self.path());
         command.args(arguments.split_whitespace());
         command.env_remove("RCLINC_LOG").kill_on_drop(true);
+        command.env_remove("RCLINC_LOG_DEPENDENCIES");
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();

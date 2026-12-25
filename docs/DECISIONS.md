@@ -256,4 +256,10 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   `noq_proto` 1.7.0 writes frames that arrive while a connection closes with all their
   data ("processing frame in closed state"), and that data can be clipboard text. The
   rule covers all libraries and not only this one, because their messages can change
-  with every update. Their `DEBUG` messages stay available.
+  with every update.
+- **Their `DEBUG` messages need `RCLINC_LOG_DEPENDENCIES=debug` as well (D33).** The
+  limit is a layer of its own around the filter for `RCLINC_LOG`, and a message has to
+  pass both, so no rule can get around it. Any other value is an error for every
+  command and not only for the daemon, because all of them read the same settings. The
+  warning goes to standard error directly and to the log, where it passes even if
+  `RCLINC_LOG` hides our own warnings.
