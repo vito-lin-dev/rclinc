@@ -241,3 +241,14 @@ handled:
 - The first run (51744988874) passed on macOS and Windows. On Linux three of four tests
   passed and one found no X server, because the server was just starting over. It now
   runs with `-noreset`; the tests did not change.
+
+## T4 Addresses given by hand
+
+- Devices can find each other with mDNS, DNS and relays off. `program.rs` proves it with
+  three real processes: joining by hand, joining with a code, an address added later, a
+  restart and a revocation. Unlike the test with mDNS, it always runs.
+- The address never counts as proof: a test puts another device there and sees a warning
+  and no connection.
+- That test showed that a wrong address, once used, kept the right device from being
+  found, because iroh remembers it. The device now waits until iroh has forgotten. Both
+  tests about this passed here (65 seconds); they are ignored by default.
