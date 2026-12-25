@@ -330,3 +330,14 @@ handled:
   Windows 217 passed and 8 ignored. macOS had no machine yet; the development machine, a
   Mac, has 235 passed and 8 ignored.
 - The owner decided not to wait for macOS for now.
+
+## R1 Version and state
+
+- `state` already carried a format number, 1 to 3. Files in an older format are now copied
+  before they are converted, and newer ones are refused without a change.
+- The fixtures were written by the programs of phase 1, 2 and 3, and by one from the
+  middle of phase 3 for format 2. Each was built from its commit in a directory of its
+  own: with a shared one, cargo took the second and third for the first, which the sizes
+  of the programs gave away.
+- Phase 1 and 2 share format 1.
+- `CHANGELOG.md` is new, `rclinc --version` shows both protocols.
