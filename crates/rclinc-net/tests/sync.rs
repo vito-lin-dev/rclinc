@@ -10,7 +10,9 @@ use iroh::{
     endpoint::{ApplicationClose, Connection, ConnectionError, presets},
 };
 use rclinc_core::{ClipText, Command, DeviceId, Event, GroupStatus, SYNC_ALPN};
-use rclinc_net::{MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice};
+use rclinc_net::{
+    EndpointAddr, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
+};
 use support::{Node, PATIENCE, drive, join, key};
 use tokio::time::timeout;
 
@@ -155,4 +157,38 @@ async fn an_unreachable_relay_does_not_delay_the_start() {
         EndpointId::from_bytes(key.id().as_bytes()).unwrap()
     );
     network.shutdown().await;
+}
+
+/// After a crash, the other side needs a while to notice that the old
+/// connection is dead. Until then it refuses the new one as a duplicate.
+#[tokio::test]
+async fn a_device_refused_as_a_duplicate_keeps_trying() {
+    let refuser = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&key(1).to_bytes()))
+        .alpns(vec![SYNC_ALPN.to_vec()])
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let lookup = MemoryLookup::new();
+    let address = EndpointAddr::new(refuser.id()).with_ip_addr(refuser.bound_sockets()[0]);
+    lookup.set_endpoint_info(address);
+    let config = NetConfig::loopback(lookup);
+    let (network, _events) = Network::start(&key(2), &config).await.unwrap();
+    network.set_peers(&Peers {
+        devices: vec![key(1).id()],
+        accept_incoming: true,
+    });
+    let refuse_five_times = async {
+        for _ in 0..5 {
+            let connection = refuser.accept().await.unwrap().await.unwrap();
+            connection.close(2u32.into(), b"duplicate");
+        }
+    };
+    // With growing pauses the fifth attempt would come after 15 seconds.
+    timeout(Duration::from_secs(10), refuse_five_times)
+        .await
+        .unwrap();
 }

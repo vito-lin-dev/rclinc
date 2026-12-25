@@ -7,6 +7,9 @@ use crate::DeviceId;
 /// Longest pause between two connection attempts.
 pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 
+/// How long one connection attempt may take.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Which of two connections between the same devices survives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keep {
@@ -19,16 +22,22 @@ pub enum Keep {
 /// Decides between two connections of `local` and `remote`, each described by
 /// the device that dialed it.
 ///
-/// The connection dialed by the smaller device id wins, so both ends keep the
-/// same one without talking about it. If the same device dialed both, it has
-/// given up on the first one, and the new one wins.
+/// If both dialed at the same time, the connection dialed by the smaller device
+/// id wins, so both ends keep the same one without talking about it.
+///
+/// Otherwise the new one wins, because a device only dials while it has no
+/// connection. So the remote device has lost the existing one, for example in a
+/// crash, even if it still looks alive from here. This is certain if it dialed
+/// both, or if the existing one is older than any attempt can last.
 pub fn choose_connection(
     local: DeviceId,
     remote: DeviceId,
     existing_dialer: DeviceId,
+    existing_age: Duration,
     new_dialer: DeviceId,
 ) -> Keep {
-    if existing_dialer != new_dialer && existing_dialer == local.min(remote) {
+    let simultaneous = existing_dialer != new_dialer && existing_age <= CONNECT_TIMEOUT;
+    if simultaneous && existing_dialer == local.min(remote) {
         Keep::Existing
     } else {
         Keep::New
@@ -53,17 +62,36 @@ mod tests {
     fn both_ends_keep_the_connection_dialed_by_the_smaller_id() {
         for (local, remote) in [(SMALL, LARGE), (LARGE, SMALL)] {
             assert_eq!(
-                choose_connection(local, remote, SMALL, LARGE),
+                choose_connection(local, remote, SMALL, CONNECT_TIMEOUT, LARGE),
                 Keep::Existing
             );
-            assert_eq!(choose_connection(local, remote, LARGE, SMALL), Keep::New);
+            assert_eq!(
+                choose_connection(local, remote, LARGE, CONNECT_TIMEOUT, SMALL),
+                Keep::New
+            );
         }
     }
 
     #[test]
     fn a_redial_by_the_same_device_replaces_the_old_connection() {
         for dialer in [SMALL, LARGE] {
-            assert_eq!(choose_connection(SMALL, LARGE, dialer, dialer), Keep::New);
+            assert_eq!(
+                choose_connection(SMALL, LARGE, dialer, Duration::ZERO, dialer),
+                Keep::New
+            );
+        }
+    }
+
+    #[test]
+    fn a_dial_long_after_the_connection_means_that_it_was_lost() {
+        let old = CONNECT_TIMEOUT + Duration::from_millis(1);
+        for (local, remote) in [(SMALL, LARGE), (LARGE, SMALL)] {
+            for (existing, new) in [(SMALL, LARGE), (LARGE, SMALL)] {
+                assert_eq!(
+                    choose_connection(local, remote, existing, old, new),
+                    Keep::New
+                );
+            }
         }
     }
 

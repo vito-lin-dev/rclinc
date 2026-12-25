@@ -74,6 +74,20 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 
 - **Specification file stays out of the repository.** It carries the owner's
   name and is excluded through `.git/info/exclude`.
+- **The rule for duplicate connections only settles simultaneous dials.** The
+  specification keeps the connection dialed by the smaller id. Taken literally,
+  a device that crashed and came back was refused for up to 30 seconds, until the
+  other side gave up the dead connection, and longer because its pauses kept
+  growing; tests with real processes showed more than 35 seconds. A device only
+  dials while it has no connection. If the existing one is older than an attempt
+  can last (15 seconds), the dial therefore proves that it is lost, and the new
+  one wins. Before that, the refused device tries again every second.
+  Shortening the idle timeout would have been the alternative, but iroh keeps it
+  long on purpose, to survive reconnects to a relay.
+- **Tests that need multicast are left out by default**, also the ones that run
+  the compiled program with several devices: with DNS and relays off, mDNS is
+  the only way for separate processes to find each other.
+  `scripts/check-multicast.sh` runs them.
 - **The relay test is a unit test of `rclinc-net`.** Its endpoints must have no
   direct connections and trust the self-made certificate of the test relay.
   Offering that as a setting would put a way to skip a check into the program, so

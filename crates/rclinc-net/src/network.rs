@@ -12,8 +12,8 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use rclinc_core::{
-    ByeReason, DeviceId, DeviceKey, DeviceName, Message, PAIR_ALPN, PairingCode, PairingError,
-    SYNC_ALPN, retry_delay,
+    ByeReason, CONNECT_TIMEOUT, DeviceId, DeviceKey, DeviceName, Message, PAIR_ALPN, PairingCode,
+    PairingError, SYNC_ALPN, retry_delay,
 };
 use tokio::{
     sync::mpsc,
@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 use crate::{
     NetConfig, NetError,
     config::start_mdns,
-    connection,
+    connection::{self, End},
     gate::{Gate, GateHook},
     pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
     path::PeerPath,
@@ -34,9 +34,6 @@ use crate::{
 
 /// Events that may wait for the consumer before the network slows down.
 const EVENT_QUEUE_LENGTH: usize = 64;
-
-/// How long a single connection attempt may take.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// A connection that ends sooner counts as a failed attempt, so that peers
 /// refusing each other do not reconnect every second.
@@ -282,6 +279,11 @@ impl ProtocolHandler for SyncHandler {
 
 /// Dials `peer` whenever there is no connection to it, with growing pauses
 /// between failures.
+///
+/// The pause does not grow after a refusal as a duplicate. If there is no other
+/// connection here, the other side has not noticed yet that the old one is
+/// dead, for example because this device crashed. It will accept a new one
+/// soon, and longer pauses would miss the moment.
 async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate, peer: DeviceId) {
     let Ok(remote) = EndpointId::from_bytes(peer.as_bytes()) else {
         tracing::warn!(peer = %peer.short(), "not a usable device id");
@@ -290,14 +292,16 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
     let mut failures: u32 = 0;
     loop {
         registry.disconnected(peer).await;
-        let mut stable = false;
+        let (mut stable, mut duplicate) = (false, false);
         match timeout(CONNECT_TIMEOUT, endpoint.connect(remote, SYNC_ALPN)).await {
             Ok(Ok(connection)) => {
                 let started = Instant::now();
                 // Runs in its own task, so that it can finish its goodbye even
                 // if this dialer is stopped.
                 let run = connection::run(registry.clone(), gate.clone(), connection);
-                let _ = tokio::spawn(run).await;
+                duplicate = tokio::spawn(run)
+                    .await
+                    .is_ok_and(|end| end == End::Duplicate);
                 stable = started.elapsed() >= STABLE_AFTER;
             }
             Ok(Err(error)) => {
@@ -305,11 +309,14 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
             }
             Err(_) => tracing::debug!(peer = %peer.short(), "connecting timed out"),
         }
-        failures = if stable {
+        failures = if stable || duplicate {
             0
         } else {
             failures.saturating_add(1)
         };
+        if duplicate {
+            tracing::debug!(peer = %peer.short(), "the other side still has a connection");
+        }
         sleep(retry_delay(failures.saturating_sub(1))).await;
     }
 }

@@ -20,7 +20,7 @@ mod pairing;
 mod record;
 
 pub use clock::{ClockExhausted, LamportClock, LamportTs};
-pub use connection::{Keep, MAX_RETRY_DELAY, choose_connection, retry_delay};
+pub use connection::{CONNECT_TIMEOUT, Keep, MAX_RETRY_DELAY, choose_connection, retry_delay};
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
 pub use engine::{
     Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState,

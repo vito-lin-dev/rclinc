@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use iroh::endpoint::{Connection, RecvStream, SendStream, Side};
+use iroh::endpoint::{ApplicationClose, Connection, ConnectionError, RecvStream, SendStream, Side};
 use rclinc_core::{
     ByeReason, DeviceId, Message,
     codec::{HEADER_BYTES, MAX_FRAME_BYTES, payload_length},
@@ -25,14 +25,38 @@ const STREAM_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long to wait for the other side to read our goodbye.
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How a connection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum End {
+    /// The other side refused it because it has another one with this device.
+    Duplicate,
+    /// Anything else.
+    Other,
+}
+
+impl End {
+    /// Closes the connection, unless the other side did so before.
+    fn close(connection: &Connection, code: u32, reason: &str) -> Self {
+        // Closing replaces the reason given by the other side.
+        let end =
+            match connection.close_reason() {
+                Some(ConnectionError::ApplicationClosed(ApplicationClose {
+                    error_code, ..
+                })) if error_code == close_code::DUPLICATE.into() => Self::Duplicate,
+                _ => Self::Other,
+            };
+        connection.close(code.into(), reason.as_bytes());
+        end
+    }
+}
+
 /// Runs a sync connection until it ends, whichever side dialed it.
-pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connection) {
+pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connection) -> End {
     let peer = DeviceId::from_bytes(*connection.remote_id().as_bytes());
     let side = connection.side();
     // Second membership check, in case the list changed since the handshake.
     if !gate.allows(&peer, side) {
-        connection.close(close_code::NOT_MEMBER.into(), b"not a member");
-        return;
+        return End::close(&connection, close_code::NOT_MEMBER, "not a member");
     }
     let streams = timeout(STREAM_TIMEOUT, async {
         match side {
@@ -41,19 +65,15 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
         }
     });
     let Ok(Ok((send, receive))) = streams.await else {
-        connection.close(close_code::PROTOCOL_ERROR.into(), b"no stream");
-        return;
+        return End::close(&connection, close_code::PROTOCOL_ERROR, "no stream");
     };
     let dialer = match side {
         Side::Client => registry.local(),
         Side::Server => peer,
     };
-    let Some(mut registration) = registry
-        .register(peer, dialer, Some(connection.clone()))
-        .await
-    else {
-        connection.close(close_code::DUPLICATE.into(), b"duplicate");
-        return;
+    let registered = registry.register(peer, dialer, Some(connection.clone()));
+    let Some(mut registration) = registered.await else {
+        return End::close(&connection, close_code::DUPLICATE, "duplicate");
     };
 
     let id = registration.id();
@@ -61,8 +81,9 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
         code = read_messages(&registry, id, peer, receive) => code,
         code = write_messages(&mut registration, send, &connection) => code,
     };
-    connection.close(code.into(), b"");
+    let end = End::close(&connection, code, "");
     registry.unregister(registration).await;
+    end
 }
 
 /// Forwards incoming messages until the connection ends or misbehaves.

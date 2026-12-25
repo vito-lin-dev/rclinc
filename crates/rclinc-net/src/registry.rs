@@ -10,7 +10,10 @@ use std::{
 
 use iroh::endpoint::Connection;
 use rclinc_core::{ByeReason, DeviceId, Keep, Message, choose_connection};
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 use crate::{network::NetEvent, path::PeerPath};
 
@@ -30,6 +33,7 @@ pub(crate) enum Outgoing {
 struct Current {
     id: u64,
     dialer: DeviceId,
+    since: Instant,
     queue: mpsc::Sender<Outgoing>,
     /// To look at its path. Only absent in unit tests.
     connection: Option<Connection>,
@@ -88,7 +92,14 @@ impl Registry {
         let mut permits = self.events.reserve_many(2).await.ok()?;
         let mut current = self.lock();
         if let Some(existing) = current.get(&peer) {
-            if choose_connection(self.local, peer, existing.dialer, dialer) == Keep::Existing {
+            if choose_connection(
+                self.local,
+                peer,
+                existing.dialer,
+                existing.since.elapsed(),
+                dialer,
+            ) == Keep::Existing
+            {
                 return None;
             }
             // Dropping the old queue tells the old connection to close.
@@ -102,6 +113,7 @@ impl Registry {
             Current {
                 id,
                 dialer,
+                since: Instant::now(),
                 queue: sender,
                 connection,
             },
