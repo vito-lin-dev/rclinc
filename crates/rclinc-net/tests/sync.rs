@@ -1,126 +1,25 @@
 //! Endpoints talking to each other over the loopback interface.
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
+mod support;
+
 use std::time::Duration;
 
 use iroh::{
     Endpoint, EndpointId, SecretKey,
     endpoint::{ApplicationClose, Connection, ConnectionError, presets},
 };
-use rclinc_core::{
-    Action, ClipText, Command, DeviceId, DeviceKey, DeviceName, Engine, Event, GroupStatus, Input,
-    PersistentState, SYNC_ALPN,
-};
-use rclinc_net::{MemoryLookup, NetConfig, NetEvent, Network, Peers, RelayChoice};
-use tokio::{sync::mpsc, time::timeout};
-
-const PATIENCE: Duration = Duration::from_secs(20);
-
-fn key(n: u8) -> DeviceKey {
-    DeviceKey::from_bytes(&[n; 32])
-}
-
-fn name(n: u8) -> DeviceName {
-    DeviceName::new(format!("device {n}")).unwrap()
-}
-
-/// An engine driven by a real endpoint.
-struct Node {
-    engine: Engine,
-    network: Network,
-    events: mpsc::Receiver<NetEvent>,
-    log: Vec<Event>,
-    clipboard: Vec<String>,
-}
-
-impl Node {
-    async fn start(n: u8, lookup: &MemoryLookup) -> Self {
-        let config = NetConfig::loopback(lookup.clone());
-        let (network, events) = Network::start(&key(n), &config).await.unwrap();
-        lookup.set_endpoint_info(network.local_addr());
-        Self {
-            engine: Engine::new(key(n), PersistentState::new(name(n))).unwrap(),
-            network,
-            events,
-            log: Vec::new(),
-            clipboard: Vec::new(),
-        }
-    }
-
-    fn command(&mut self, command: Command) {
-        let actions = self.engine.execute(command).unwrap();
-        self.run(actions);
-    }
-
-    fn run(&mut self, actions: Vec<Action>) {
-        self.network.set_peers(&Peers {
-            devices: self.engine.allowed_peers(),
-            accept_incoming: self.engine.status() == GroupStatus::Member,
-        });
-        for action in actions {
-            match action {
-                Action::SaveState => {}
-                Action::WriteClipboard(text) => self.clipboard.push(text.as_str().to_owned()),
-                Action::Send { to, message } => {
-                    for peer in to {
-                        self.network.send(peer, message.clone());
-                    }
-                }
-                Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
-                Action::Event(event) => self.log.push(event),
-            }
-        }
-    }
-
-    async fn next(&mut self) {
-        let input = match self.events.recv().await.unwrap() {
-            NetEvent::Connected(peer) => Input::PeerConnected(peer),
-            NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
-            NetEvent::Message(from, message) => Input::MessageReceived { from, message },
-            NetEvent::NonMemberRejected(device) => {
-                self.log.push(Event::NonMemberRejected { device });
-                return;
-            }
-            NetEvent::ProtocolViolation(peer, problem) => {
-                self.log.push(Event::ProtocolViolation { peer, problem });
-                return;
-            }
-            other => panic!("{other:?}"),
-        };
-        let actions = self.engine.handle(input);
-        self.run(actions);
-    }
-}
-
-/// Runs both nodes until `done`, failing the test if that takes too long.
-async fn drive(a: &mut Node, b: &mut Node, done: impl Fn(&Node, &Node) -> bool) {
-    let work = async {
-        while !done(a, b) {
-            tokio::select! {
-                () = a.next() => {}
-                () = b.next() => {}
-            }
-        }
-    };
-    timeout(PATIENCE, work).await.unwrap();
-}
-
-fn synced(a: &Node, b: &Node) -> bool {
-    a.engine.is_synced_with(&b.engine.id()) && b.engine.is_synced_with(&a.engine.id())
-}
+use rclinc_core::{ClipText, Command, DeviceId, Event, GroupStatus, SYNC_ALPN};
+use rclinc_net::{MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice};
+use support::{Node, PATIENCE, drive, join, key};
+use tokio::time::timeout;
 
 /// Two devices of one group, connected and settled.
 async fn pair() -> (Node, Node) {
     let lookup = MemoryLookup::new();
     let mut a = Node::start(1, &lookup).await;
     let mut b = Node::start(2, &lookup).await;
-    a.command(Command::Init { name: None });
-    a.command(Command::AddMember {
-        device: key(2).id(),
-        name: name(2),
-    });
-    b.command(Command::Join(key(1).id()));
-    drive(&mut a, &mut b, synced).await;
+    join(&mut a, &mut b).await;
     (a, b)
 }
 
@@ -153,6 +52,12 @@ async fn close_code(connection: &Connection) -> u64 {
 async fn two_endpoints_join_and_exchange_items() {
     let (mut a, mut b) = pair().await;
     assert_eq!(b.engine.status(), GroupStatus::Member);
+    for (node, peer) in [(&a, &b), (&b, &a)] {
+        let path = node.network.path(peer.engine.id()).unwrap();
+        assert_eq!(path.kind, PathKind::Direct);
+        assert!(path.rtt < PATIENCE);
+        assert_eq!(node.network.path(key(9).id()), None);
+    }
 
     a.command(Command::Push(ClipText::new("from a")));
     drive(&mut a, &mut b, |_, b| b.clipboard == ["from a"]).await;

@@ -1,0 +1,121 @@
+//! Engines driven by real endpoints. Also used by the unit tests of the crate.
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+#![allow(dead_code)] // every user needs a different subset
+
+use std::time::Duration;
+
+use rclinc_core::{
+    Action, Command, DeviceKey, DeviceName, Engine, Event, GroupStatus, Input, PersistentState,
+};
+use rclinc_net::{MemoryLookup, NetConfig, NetEvent, Network, Peers};
+use tokio::{sync::mpsc, time::timeout};
+
+pub const PATIENCE: Duration = Duration::from_secs(20);
+
+pub fn key(n: u8) -> DeviceKey {
+    DeviceKey::from_bytes(&[n; 32])
+}
+
+pub fn name(n: u8) -> DeviceName {
+    DeviceName::new(format!("device {n}")).unwrap()
+}
+
+/// An engine driven by a real endpoint.
+pub struct Node {
+    pub engine: Engine,
+    pub network: Network,
+    pub events: mpsc::Receiver<NetEvent>,
+    pub log: Vec<Event>,
+    pub clipboard: Vec<String>,
+}
+
+impl Node {
+    pub async fn start(n: u8, lookup: &MemoryLookup) -> Self {
+        let config = NetConfig::loopback(lookup.clone());
+        let (network, events) = Network::start(&key(n), &config).await.unwrap();
+        lookup.set_endpoint_info(network.local_addr());
+        Self::with_network(n, network, events)
+    }
+
+    pub fn with_network(n: u8, network: Network, events: mpsc::Receiver<NetEvent>) -> Self {
+        Self {
+            engine: Engine::new(key(n), PersistentState::new(name(n))).unwrap(),
+            network,
+            events,
+            log: Vec::new(),
+            clipboard: Vec::new(),
+        }
+    }
+
+    pub fn command(&mut self, command: Command) {
+        let actions = self.engine.execute(command).unwrap();
+        self.run(actions);
+    }
+
+    pub fn run(&mut self, actions: Vec<Action>) {
+        self.network.set_peers(&Peers {
+            devices: self.engine.allowed_peers(),
+            accept_incoming: self.engine.status() == GroupStatus::Member,
+        });
+        for action in actions {
+            match action {
+                Action::SaveState => {}
+                Action::WriteClipboard(text) => self.clipboard.push(text.as_str().to_owned()),
+                Action::Send { to, message } => {
+                    for peer in to {
+                        self.network.send(peer, message.clone());
+                    }
+                }
+                Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
+                Action::Event(event) => self.log.push(event),
+            }
+        }
+    }
+
+    pub async fn next(&mut self) {
+        let input = match self.events.recv().await.unwrap() {
+            NetEvent::Connected(peer) => Input::PeerConnected(peer),
+            NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
+            NetEvent::Message(from, message) => Input::MessageReceived { from, message },
+            NetEvent::NonMemberRejected(device) => {
+                self.log.push(Event::NonMemberRejected { device });
+                return;
+            }
+            NetEvent::ProtocolViolation(peer, problem) => {
+                self.log.push(Event::ProtocolViolation { peer, problem });
+                return;
+            }
+            other => panic!("{other:?}"),
+        };
+        let actions = self.engine.handle(input);
+        self.run(actions);
+    }
+}
+
+/// Runs both nodes until `done`, failing the test if that takes too long.
+pub async fn drive(a: &mut Node, b: &mut Node, done: impl Fn(&Node, &Node) -> bool) {
+    let work = async {
+        while !done(a, b) {
+            tokio::select! {
+                () = a.next() => {}
+                () = b.next() => {}
+            }
+        }
+    };
+    timeout(PATIENCE, work).await.unwrap();
+}
+
+pub fn synced(a: &Node, b: &Node) -> bool {
+    a.engine.is_synced_with(&b.engine.id()) && b.engine.is_synced_with(&a.engine.id())
+}
+
+/// Lets `b` join a group founded by `a` and waits until both are settled.
+pub async fn join(a: &mut Node, b: &mut Node) {
+    a.command(Command::Init { name: None });
+    a.command(Command::AddMember {
+        device: b.engine.id(),
+        name: name(2),
+    });
+    b.command(Command::Join(a.engine.id()));
+    drive(a, b, synced).await;
+}

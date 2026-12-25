@@ -19,3 +19,7 @@ tokio.workspace = true
 tokio-stream.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+# Runs a relay inside a test. Never part of the program.
+iroh = { workspace = true, features = ["test-utils"] }

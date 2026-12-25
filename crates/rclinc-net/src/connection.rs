@@ -45,7 +45,10 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
         Side::Client => registry.local(),
         Side::Server => peer,
     };
-    let Some(mut registration) = registry.register(peer, dialer).await else {
+    let Some(mut registration) = registry
+        .register(peer, dialer, Some(connection.clone()))
+        .await
+    else {
         connection.close(close_code::DUPLICATE.into(), b"duplicate");
         return;
     };

@@ -11,9 +11,17 @@ mod connection;
 mod gate;
 mod network;
 mod pairing;
+mod path;
 mod registry;
+#[cfg(test)]
+mod relay_test;
+
+// Lets the helpers in `tests/support` serve the unit tests as well.
+#[cfg(test)]
+extern crate self as rclinc_net;
 
 pub use config::{NetConfig, NetError, RelayChoice};
 pub use iroh::{EndpointAddr, RelayUrl, address_lookup::memory::MemoryLookup};
 pub use network::{NetEvent, Network, Peers, generate_key};
 pub use pairing::JoinError;
+pub use path::{PathKind, PeerPath};

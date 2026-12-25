@@ -8,10 +8,11 @@ use std::{
     },
 };
 
+use iroh::endpoint::Connection;
 use rclinc_core::{ByeReason, DeviceId, Keep, Message, choose_connection};
 use tokio::sync::{mpsc, watch};
 
-use crate::network::NetEvent;
+use crate::{network::NetEvent, path::PeerPath};
 
 /// Messages that may wait for a slow connection. A peer that falls further
 /// behind is disconnected and catches up through the opening exchange.
@@ -30,6 +31,8 @@ struct Current {
     id: u64,
     dialer: DeviceId,
     queue: mpsc::Sender<Outgoing>,
+    /// To look at its path. Only absent in unit tests.
+    connection: Option<Connection>,
 }
 
 /// A connection's claim to be the current one for its device.
@@ -76,7 +79,12 @@ impl Registry {
 
     /// Makes a connection the current one. Returns `None` if the existing
     /// connection is kept instead.
-    pub(crate) async fn register(&self, peer: DeviceId, dialer: DeviceId) -> Option<Registration> {
+    pub(crate) async fn register(
+        &self,
+        peer: DeviceId,
+        dialer: DeviceId,
+        connection: Option<Connection>,
+    ) -> Option<Registration> {
         let mut permits = self.events.reserve_many(2).await.ok()?;
         let mut current = self.lock();
         if let Some(existing) = current.get(&peer) {
@@ -95,6 +103,7 @@ impl Registry {
                 id,
                 dialer,
                 queue: sender,
+                connection,
             },
         );
         self.connected.send_modify(|connected| {
@@ -147,6 +156,12 @@ impl Registry {
         }
     }
 
+    /// The path the connection to `peer` uses.
+    pub(crate) fn path(&self, peer: DeviceId) -> Option<PeerPath> {
+        let connection = self.lock().get(&peer)?.connection.clone()?;
+        PeerPath::of(&connection)
+    }
+
     /// Asks all connections to say goodbye.
     pub(crate) fn close_all(&self, reason: ByeReason) {
         let peers: Vec<_> = self.lock().keys().copied().collect();
@@ -189,8 +204,8 @@ mod tests {
     async fn a_replaced_connection_goes_silent() {
         let (sender, mut events) = mpsc::channel(16);
         let registry = Registry::new(SMALL, sender);
-        let mut old = registry.register(LARGE, LARGE).await.unwrap();
-        let new = registry.register(LARGE, SMALL).await.unwrap();
+        let mut old = registry.register(LARGE, LARGE, None).await.unwrap();
+        let new = registry.register(LARGE, SMALL, None).await.unwrap();
         assert!(old.queue.recv().await.is_none(), "told to close");
 
         let message = || NetEvent::Message(LARGE, Message::HistoryItems(Vec::new()));
@@ -212,8 +227,8 @@ mod tests {
     async fn the_losing_duplicate_leaves_no_trace() {
         let (sender, mut events) = mpsc::channel(16);
         let registry = Registry::new(SMALL, sender);
-        let _kept = registry.register(LARGE, SMALL).await.unwrap();
-        assert!(registry.register(LARGE, LARGE).await.is_none());
+        let _kept = registry.register(LARGE, SMALL, None).await.unwrap();
+        assert!(registry.register(LARGE, LARGE, None).await.is_none());
         assert_eq!(drain(&mut events), [NetEvent::Connected(LARGE)]);
     }
 
@@ -221,7 +236,7 @@ mod tests {
     async fn a_connection_that_cannot_keep_up_is_closed() {
         let (sender, _events) = mpsc::channel(16);
         let registry = Registry::new(SMALL, sender);
-        let mut slow = registry.register(LARGE, SMALL).await.unwrap();
+        let mut slow = registry.register(LARGE, SMALL, None).await.unwrap();
         for _ in 0..=QUEUE_LENGTH {
             registry.queue(LARGE, Outgoing::Message(Message::HistoryItems(Vec::new())));
         }

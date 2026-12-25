@@ -8,7 +8,7 @@ use std::{
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, SecretKey,
-    endpoint::Connection,
+    endpoint::{Builder, Connection},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use rclinc_core::{
@@ -28,6 +28,7 @@ use crate::{
     connection,
     gate::{Gate, GateHook},
     pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
+    path::PeerPath,
     registry::{Outgoing, Registry},
 };
 
@@ -102,6 +103,15 @@ impl Network {
         key: &DeviceKey,
         config: &NetConfig,
     ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
+        Self::start_endpoint(key, config.endpoint(key)?, config.mdns).await
+    }
+
+    /// Starts with an endpoint that is configured already.
+    pub(crate) async fn start_endpoint(
+        key: &DeviceKey,
+        endpoint: Builder,
+        mdns: bool,
+    ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
         let (sender, events) = mpsc::channel(EVENT_QUEUE_LENGTH);
         let gate = Gate::default();
         let sponsor = Sponsor::default();
@@ -110,13 +120,12 @@ impl Network {
             gate: gate.clone(),
             events: sender.clone(),
         };
-        let endpoint = config
-            .endpoint(key)?
+        let endpoint = endpoint
             .hooks(hook)
             .bind()
             .await
             .map_err(|error| NetError::Start(error.to_string()))?;
-        let nearby = if config.mdns {
+        let nearby = if mdns {
             // Fails without a usable network interface; everything else still
             // works.
             start_mdns(&endpoint)
@@ -181,6 +190,11 @@ impl Network {
                 tokio::spawn(keep_connected(endpoint, registry, gate, *device)).abort_handle()
             });
         }
+    }
+
+    /// How data travels to a connected device.
+    pub fn path(&self, peer: DeviceId) -> Option<PeerPath> {
+        self.registry.path(peer)
     }
 
     /// Queues a message for a connected device; otherwise it is dropped.
