@@ -145,8 +145,10 @@ An older version refuses to start with a newer `state` and leaves it as it is. T
 3. Install the older version and start it. Versions before 0.1.0 do not know
    `rclinc service`. Start those with `rclinc daemon`, or in the way you did before.
 
-Members that joined or were revoked since the update come back from the other devices
-as soon as they connect.
+**Let the device connect to the others before you copy anything.** The old `state` also
+brings back an old clock. Until the others have told the device the present one, what you
+copy can count as older than what they already have. Members that joined or were revoked
+since the update come back in the same way.
 
 ## Removing everything
 

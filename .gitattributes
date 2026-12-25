@@ -7,3 +7,5 @@ packaging/macos/local.rclinc.daemon.plist text eol=lf
 packaging/linux/rclinc.service text eol=lf
 # bash does not run them with the line ends of Windows.
 scripts/*.sh text eol=lf
+# scripts/version.sh reads it.
+Cargo.toml text eol=lf

@@ -29,6 +29,10 @@ for tag in "$version" "v$version.1" "v9$version" ""; do
     ! scripts/version.sh "$tag" 2> /dev/null || fail "the tag '$tag' is accepted"
 done
 
+# As Windows may check it out.
+sed "s/\$/$(printf '\r')/" Cargo.toml > crlf && mv crlf Cargo.toml
+[ "$(scripts/version.sh "v$version")" = "$version" ] || fail "line ends of Windows matter"
+
 original=$(cat "$formula")
 # shasum of these five bytes is known.
 printf hello > archive
