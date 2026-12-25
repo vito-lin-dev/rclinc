@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 pub use crate::{
     events::LoggedEvent,
     report::{
-        ClipboardReport, GroupReport, HistoryReport, PairingReport, PeerReport, StatusReport,
+        ClipboardReport, GroupReport, HistoryReport, PairingReport, PathReport, PeerReport,
+        StatusReport,
     },
 };
 

@@ -314,10 +314,15 @@ fn format_status(status: &StatusReport) -> String {
         0 => String::new(),
         count => format!(", {count} because the logical clock is used up (see the README)"),
     };
+    let peers = status.peers.iter();
+    let peers: String = peers
+        .map(|peer| format!("member     {}  {}\n", peer.name, format_connection(peer)))
+        .collect();
     format!(
         "device     {} ({})\n\
          daemon     {daemon}\n\
          group      {group}\n\
+         {peers}\
          clipboard  {clipboard}\n\
          history    {} entries\n\
          dropped    {} sensitive, {} too large{clock}\n\
@@ -332,11 +337,7 @@ fn format_status(status: &StatusReport) -> String {
 }
 
 fn format_peer(peer: &PeerReport) -> String {
-    let state = match peer.online {
-        None => "this device",
-        Some(true) => "online",
-        Some(false) => "offline",
-    };
+    let state = format_connection(peer);
     let introducer = if peer.introducer == peer.id {
         "founded the group".to_owned()
     } else if peer.introducer_revoked {
@@ -345,6 +346,19 @@ fn format_peer(peer: &PeerReport) -> String {
         format!("introduced by {}", peer.introducer.short())
     };
     format!("{}  {}  {state}  {introducer}\n", peer.id, peer.name)
+}
+
+/// Whether and how a member is connected.
+fn format_connection(peer: &PeerReport) -> String {
+    match (peer.online, peer.path) {
+        (None, _) => "this device".to_owned(),
+        (Some(false), _) => "offline".to_owned(),
+        (Some(true), None) => "online".to_owned(),
+        (Some(true), Some(path)) => {
+            let kind = if path.relayed { "relay" } else { "direct" };
+            format!("online ({kind}, {:.1} ms)", path.rtt.as_secs_f64() * 1000.0)
+        }
+    }
 }
 
 fn format_entry(entry: &HistoryReport) -> String {
@@ -380,6 +394,7 @@ mod tests {
     use clap::CommandFactory;
 
     use super::*;
+    use crate::control::PathReport;
 
     #[test]
     fn the_command_line_is_consistent() {
@@ -410,6 +425,52 @@ mod tests {
             let cli = Cli::try_parse_from(line.split(' ')).unwrap();
             assert_eq!(cli.data_dir, Some(PathBuf::from("/somewhere")), "{line}");
         }
+    }
+
+    #[test]
+    fn the_status_tells_how_each_member_is_connected() {
+        let name = |name: &str| DeviceName::new(name).unwrap();
+        let peer = |label, online, path: Option<(bool, u64)>| PeerReport {
+            id: DeviceId::from_bytes([1; 32]),
+            name: name(label),
+            introducer: DeviceId::from_bytes([1; 32]),
+            introducer_revoked: false,
+            online: Some(online),
+            path: path.map(|(relayed, micros)| PathReport {
+                relayed,
+                rtt: Duration::from_micros(micros),
+            }),
+        };
+        let peers = vec![
+            peer("near", true, Some((false, 1_240))),
+            peer("far", true, Some((true, 85_000))),
+            peer("switching", true, None),
+            peer("away", false, None),
+        ];
+        assert!(format_peer(&peers[1]).contains("  far  online (relay, 85.0 ms)  "));
+        let status = format_status(&StatusReport {
+            id: DeviceId::from_bytes([2; 32]),
+            name: name("here"),
+            group: GroupReport::Member,
+            clipboard: None,
+            members: 5,
+            online: 3,
+            peers,
+            history: 0,
+            dropped_sensitive: 0,
+            dropped_too_large: 0,
+            dropped_clock_exhausted: 0,
+            unknown_sensitivity: 0,
+        });
+        let expected = "\
+            group      5 members, 3 of them connected\n\
+            member     near  online (direct, 1.2 ms)\n\
+            member     far  online (relay, 85.0 ms)\n\
+            member     switching  online\n\
+            member     away  offline\n\
+            clipboard  -\n";
+        assert!(status.contains(expected), "{status}");
+        assert!(!status.contains("clock"));
     }
 
     #[test]

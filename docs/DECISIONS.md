@@ -66,11 +66,20 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   connections too; the gate tells them apart by `Connection::side()`.
 - `Connection::close` discards data the peer has not read yet. A goodbye is
   therefore followed by waiting for the peer to close, for two seconds at most.
+- `Connection::paths()` returns a snapshot that borrows the connection. At most one
+  path is selected, and there may be none for a moment, for example while the
+  selected one is being replaced. `status` then shows just `online`.
 
 ## Design
 
 - **Specification file stays out of the repository.** It carries the owner's
   name and is excluded through `.git/info/exclude`.
+- **The relay test is a unit test of `rclinc-net`.** Its endpoints must have no
+  direct connections and trust the self-made certificate of the test relay.
+  Offering that as a setting would put a way to skip a check into the program, so
+  the test sits inside the crate, next to a private function. The relay comes
+  from the feature `test-utils` of iroh, a dev-dependency: `cargo tree -e normal`
+  shows that `axum` and the rest of the server are not part of the program.
 - **Counters go up to `u64::MAX` and every received value is accepted** (D29). The
   first version refused values above 2^62, which protected nobody: a member could
   still use up the clock by sending exactly that value. At the end of the clock a

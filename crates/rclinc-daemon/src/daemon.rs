@@ -363,7 +363,11 @@ impl Running {
                         Health::Degraded(reason) => Some(reason),
                     },
                 };
-                Response::Status(report::status(&self.engine, Some(clipboard)))
+                let path_to = |peer| self.network.path(peer);
+                Response::Status(report::status(&self.engine, Some(clipboard), path_to))
+            }
+            Request::Peers => {
+                Response::Peers(report::peers(&self.engine, |peer| self.network.path(peer)))
             }
             Request::Events => Response::Events(self.events.to_vec()),
             Request::PairStart => self.start_sponsoring(),
@@ -389,8 +393,8 @@ impl Running {
 fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
     match request {
         Request::Id => Response::Id(engine.id()),
-        Request::Status => Response::Status(report::status(engine, None)),
-        Request::Peers => Response::Peers(report::peers(engine)),
+        Request::Status => Response::Status(report::status(engine, None, |_| None)),
+        Request::Peers => Response::Peers(report::peers(engine, |_| None)),
         Request::History { show } => Response::History(report::history(engine, *show)),
         Request::Events
         | Request::Command(_)

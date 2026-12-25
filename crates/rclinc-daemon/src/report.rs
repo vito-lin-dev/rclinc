@@ -1,6 +1,9 @@
 //! What the daemon tells the command line about itself.
 
+use std::time::Duration;
+
 use rclinc_core::{ClipText, DeviceId, DeviceName, Engine, GroupStatus, LamportTs};
+use rclinc_net::{PathKind, PeerPath};
 use serde::{Deserialize, Serialize};
 
 /// Answer to `rclinc status`.
@@ -18,6 +21,8 @@ pub struct StatusReport {
     pub members: usize,
     /// Number of members this device is synchronised with right now.
     pub online: usize,
+    /// The other members.
+    pub peers: Vec<PeerReport>,
     /// Entries in the history.
     pub history: usize,
     /// Clipboard changes dropped because they were sensitive.
@@ -83,6 +88,26 @@ pub struct PeerReport {
     pub introducer_revoked: bool,
     /// Whether it is synchronised right now. `None` for the device itself.
     pub online: Option<bool>,
+    /// How data travels to it, while it is online.
+    pub path: Option<PathReport>,
+}
+
+/// How data travels to a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathReport {
+    /// Through a relay instead of directly.
+    pub relayed: bool,
+    /// Estimated time to the member and back.
+    pub rtt: Duration,
+}
+
+impl From<PeerPath> for PathReport {
+    fn from(path: PeerPath) -> Self {
+        Self {
+            relayed: path.kind == PathKind::Relay,
+            rtt: path.rtt,
+        }
+    }
 }
 
 /// One line of `rclinc history`.
@@ -100,9 +125,15 @@ pub struct HistoryReport {
     pub text: Option<ClipText>,
 }
 
-/// Describes the engine.
-pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> StatusReport {
-    let members = engine.membership().members();
+/// Describes the engine. `path_to` knows how data travels to a member.
+pub(crate) fn status(
+    engine: &Engine,
+    clipboard: Option<ClipboardReport>,
+    path_to: impl Fn(DeviceId) -> Option<PeerPath>,
+) -> StatusReport {
+    let mut peers = peers(engine, path_to);
+    let members = peers.len();
+    peers.retain(|peer| peer.online.is_some());
     let counters = engine.counters();
     StatusReport {
         id: engine.id(),
@@ -116,11 +147,9 @@ pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> Sta
             } => GroupReport::Joining(peer),
         },
         clipboard,
-        members: members.count(),
-        online: peers(engine)
-            .iter()
-            .filter(|p| p.online == Some(true))
-            .count(),
+        members,
+        online: peers.iter().filter(|p| p.online == Some(true)).count(),
+        peers,
         history: engine.history().items().len(),
         dropped_sensitive: counters.sensitive,
         dropped_too_large: counters.too_large,
@@ -130,7 +159,10 @@ pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> Sta
 }
 
 /// Lists the members.
-pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
+pub(crate) fn peers(
+    engine: &Engine,
+    path_to: impl Fn(DeviceId) -> Option<PeerPath>,
+) -> Vec<PeerReport> {
     let membership = engine.membership();
     membership
         .members()
@@ -140,6 +172,11 @@ pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
             introducer: member.introducer,
             introducer_revoked: membership.is_revoked(&member.introducer),
             online: (*id != engine.id()).then(|| engine.is_synced_with(id)),
+            path: if engine.is_synced_with(id) {
+                path_to(*id).map(PathReport::from)
+            } else {
+                None
+            },
         })
         .collect()
 }

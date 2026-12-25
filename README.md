@@ -81,7 +81,7 @@ device who joined and who let it in.
 | `rclinc init [--name <name>]` | Found a new group with this device |
 | `rclinc id` | Show the id of this device |
 | `rclinc daemon` | Run the daemon in the foreground |
-| `rclinc status` | Backend and its health, members, connections, counters |
+| `rclinc status` | Backend and its health, members, how each is connected, counters |
 | `rclinc peers` | List the members |
 | `rclinc peers add <id> --name <name>` | Add a device by hand |
 | `rclinc pair start` | Show a pairing code and wait for the new device; Ctrl-C makes the code void |
@@ -92,6 +92,11 @@ device who joined and who let it in.
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
 | `rclinc push <text>` | Send a text without using the clipboard |
+
+`status` and `peers` show for each connected member whether data travels straight
+to it (`direct`) or through a relay (`relay`), and how long the way there and back
+takes. Most connections between networks start on a relay and turn direct after a
+moment.
 
 `push` is meant for testing: the text ends up in the history of your shell.
 

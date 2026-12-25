@@ -46,6 +46,8 @@ async fn reports_describe_the_group() {
     let peers = b.peers().await;
     let find = |name: &str| peers.iter().find(|p| p.name.as_str() == name).unwrap();
     assert_eq!(find("device a").online, Some(true));
+    assert!(!find("device a").path.unwrap().relayed);
+    assert_eq!(find("device b").path, None);
     assert_eq!(find("device b").online, None);
     assert_eq!(find("device b").introducer, a.id().await);
 
