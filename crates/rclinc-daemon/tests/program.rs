@@ -167,6 +167,7 @@ async fn one_device_works_and_leaves_no_process_behind() {
     device.run_with_input("push", "typed in\n").await;
     assert!(device.shows("history --show", "typed in").await);
     assert!(DataDir::open(device.path()).unwrap().is_err(), "in use");
+    assert!(!device.log().contains('\x1b'), "colours in a log file");
 
     // The operating system releases the lock when the process is gone.
     device.kill();
