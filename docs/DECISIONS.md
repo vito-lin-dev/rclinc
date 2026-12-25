@@ -279,6 +279,10 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   `RCLINC_REAL_CLIPBOARD=1`, which only `ci.yml` sets. On Linux it runs below `xvfb-run`,
   so it tests X11 and not Wayland. The test insists on the expected backend with health
   `Good`; a machine without a clipboard makes it fail instead of pass.
+- **The virtual X server runs with `-noreset`.** An X server starts over when its last
+  client leaves ([Xserver(1)](https://xorg.freedesktop.org/archive/current/doc/man/man1/Xserver.1.xhtml)).
+  Here that happened after every test, and in the first run the next test, 0.3 ms later,
+  could not connect. On a desktop there is always some client.
 - **`rclinc_clipboard::testing` is the other program that copies.** It puts texts on the
   clipboard the way password managers and ordinary programs do. It is a public module
   because integration tests cannot reach private ones, and it has to live in the only

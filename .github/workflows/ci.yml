@@ -42,8 +42,14 @@ jobs:
         shell: bash
         env:
           RCLINC_REAL_CLIPBOARD: 1
-          RUNNER: ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum' || '' }}
-        run: $RUNNER cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
+        # -noreset: otherwise the X server starts over whenever its last client leaves,
+        # here after every test, and refuses connections meanwhile.
+        run: |
+          screen=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            screen=(xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24 -noreset')
+          fi
+          "${screen[@]}" cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
       - name: Install Node.js
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/setup-node@v7

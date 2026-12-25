@@ -238,3 +238,6 @@ handled:
 - The 11 tests of the GNOME extension run on Linux.
 - Nothing of this ran on the development machine, where the tests were only compiled
   and skipped themselves.
+- The first run (51744988874) passed on macOS and Windows. On Linux three of four tests
+  passed and one found no X server, because the server was just starting over. It now
+  runs with `-noreset`; the tests did not change.
