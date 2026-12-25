@@ -6,41 +6,44 @@
 
 ## 數量
 
-Linux 與 Windows 取自 CI 執行編號 51759143318 的「Tests」步驟。這次執行的 macOS 工作沒有分配到機器，所以 macOS 的數字與名稱取自開發機（macOS 27.2）上對同一份程式碼執行的 `cargo test --workspace`：
+CI 執行編號 51771589287，「Tests」步驟：
 
 | 平台 | 執行 | 預設忽略 | 合計 |
 | --- | --- | --- | --- |
-| macOS | 235 | 8 | 243 |
-| Linux | 233 | 9 | 242 |
-| Windows | 217 | 8 | 225 |
+| macOS | 302 | 9 | 311 |
+| Linux | 299 | 11 | 310 |
+| Windows | 282 | 9 | 291 |
 
-三個平台合起來有 248 項不同的測試，221 項在每個平台都存在，其餘 27 項如下。
+三個平台合起來有 318 項不同的測試，286 項在每個平台都存在，其餘 32 項如下。
 
 ## 沒有在三個平台都執行的測試
 
-### 只在 macOS（2 項）
+### 只在 macOS（3 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `macos::tests::markers_win_over_text` | 測試 macOS 後端，其他平台不編譯這個模組 |
 | `macos::tests::the_text_type_is_the_one_appkit_uses` | 同上 |
+| `notify::macos::tests::invariant_s19_applescript_gets_the_texts_unchanged` | 執行 macOS 的 `osascript`，只讓它傳回參數，不顯示通知 |
 
-### 只在 Linux（1 項）
+### 只在 Linux（2 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 只有 X11 會發生。在 CI 的「Real clipboard」步驟執行 |
+| `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 需要真正的 D-Bus。在 CI 的「Notifications」步驟執行 |
 
-### 只在 Windows（4 項）
+### 只在 Windows（5 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `invariant_s8_key_file_is_private_on_windows` | 檢查 Windows 的存取控制清單 |
+| `platform::windows::access::tests::the_system_and_administrators_are_no_other_people` | 同上 |
 | `platform::windows::tests::a_connection_to_the_previous_daemon_delays_the_next_one_only_briefly` | 測試 Windows 專用的程式碼：named pipe |
 | `platform::windows::tests::invariant_s11_control_pipe_is_private` | 同上 |
 | `platform::windows::tests::the_own_user_can_connect_and_nobody_can_take_the_name` | 同上 |
 
-### 在 macOS 與 Linux，不在 Windows（20 項）
+### 在 macOS 與 Linux，不在 Windows（22 項）
 
 | 測試 | 原因 |
 | --- | --- |
@@ -53,8 +56,10 @@ Linux 與 Windows 取自 CI 執行編號 51759143318 的「Tests」步驟。這�
 | `gnome::tests::invariant_s10_the_service_has_no_method_to_read_the_clipboard` | 同上 |
 | `gnome::tests::invariant_s17_a_text_read_before_the_end_of_a_pause_is_dropped` | 同上 |
 | `gnome::tests::invariant_s7_calls_with_unexpected_arguments_are_errors` | 同上 |
+| `gnome::tests::the_extension_tells_its_version_in_its_description` | 同上 |
 | `interrupting_pair_start_voids_the_code` | 以 `kill` 送出 `SIGINT` 模擬 Ctrl-C，Windows 沒有這種訊號 |
 | `invariant_s8_key_file_is_private` | 檢查檔案權限 0600，Windows 沒有這種權限；Windows 有對應的另一項 |
+| `notify::desktop::tests::invariant_s19_the_desktop_gets_names_as_plain_text` | Linux 的通知，以 Unix socket 代替 D-Bus 的匯流排，在 macOS 上也能執行 |
 | `platform::unix::tests::a_directory_can_be_synced` | 測試 Unix 專用的程式碼 |
 | `platform::unix::tests::a_socket_left_behind_is_replaced` | 同上 |
 | `platform::unix::tests::invariant_s11_control_socket_is_private` | 同上 |
@@ -73,6 +78,8 @@ Linux 與 Windows 取自 CI 執行編號 51759143318 的「Tests」步驟。這�
 | --- | --- | --- |
 | `a_written_text_is_reported_back`、`a_text_marked_by_another_program_is_sensitive`、`a_text_without_a_mark_is_not_sensitive` | 會覆蓋真實的剪貼簿 | 三個平台的 CI，每次推送都執行（「Real clipboard」步驟）。Linux 上是 Xvfb 裡的 X11 後端 |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 同上，只有 X11 會發生 | Linux 的 CI |
+| `the_service_starts_and_stops_the_daemon` | 會改變這台電腦登入時啟動的程式 | 三個平台的 CI，每次推送都執行（「Real service」步驟） |
+| `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 會取代桌面接收通知 | Linux 的 CI，在獨立的 D-Bus 上（「Notifications」步驟） |
 | `a_wrong_address_can_be_corrected`、`a_wrong_address_does_not_keep_a_device_from_being_found` | 各要一分多鐘 | 開發機（macOS） |
 | `devices_find_each_other_through_mdns`、`a_code_is_enough_to_find_the_right_device`、`three_devices_from_pairing_to_revocation` | 需要 multicast | 第二階段在開發機（macOS）以 `scripts/check-multicast.sh` 執行過。沒有在 Linux 與 Windows 上執行過 |
 
@@ -103,3 +110,5 @@ GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行�
 | S15 | 被撤銷裝置的項目消失而且不再接受 | 有 | 有 | 有 | |
 | S16 | 暫停與同步方向不影響紀錄、撤銷與清除的處理和轉送 | 有 | 有 | 有 | |
 | S17 | 暫停或 `receive-only` 時，本機剪貼簿的內容不進歷史也不送出 | 有 | 有 | 有 | 各後端交接時機的測試只在 macOS 與 Linux，Windows 後端沒有這類延遲讀取 |
+| S18 | 通知、`doctor` 與 `service` 的輸出不含剪貼簿內容 | 有 | 有 | 有 | 通知由替身收集。`service` 只執行 `status` 與 `--dry-run` |
+| S19 | 其他裝置的字串不會被當成指令、腳本或終端機控制碼 | 有 | 有 | 有 | macOS 另外以真正的 AppleScript 確認參數原樣傳遞；Linux 通知的部分在 macOS 與 Linux 測試 |

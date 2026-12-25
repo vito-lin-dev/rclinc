@@ -391,7 +391,14 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   whose directories change with every version, it is replaced by the lasting one below
   `opt`.
 - **`install` waits until the daemon answers**, and takes everything back if a step fails.
-  It refuses to start next to a daemon that was started in another way.
+  An old service that `--replace` has removed does not come back, so whatever can be
+  checked is checked before that, and the error says so.
+- **There is one service for each user, and it belongs to one data directory.** The commands
+  refuse to change it for another one. A definition written by hand that does not say
+  clearly which one it is for counts as fitting.
+- **The launcher on Windows looks every second during its pause** whether the service still
+  exists and no other daemon is running, because nothing can send it a signal. A daemon
+  started by hand during that time therefore ends it until the next login.
 - **On Linux the log is now a file, too**, instead of the journal, as the specification asks.
 - **`pick` hands the hash to `copy` (D46)**, not the number, which may have changed while
   the menu was open. The search looks at the whole text, the list shows its first line that
@@ -429,6 +436,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   for Linux and Windows, where it only points to the README.
 - **An offline member is a warning, not a failure**: computers are turned off all the time.
 - **The clock warns from half of its range on**, which no use of rclinc reaches.
+- **With `--redact`, a mistake in the settings is only shown with its position.** The errors
+  of the parser quote the file.
+- **On Windows, `doctor` accepts access for the system and for administrators.** Windows
+  gives it to all files of a user, for example after restoring a copy. What rclinc writes
+  itself is stricter.
 - **`--redact` keeps ports**, which show whether `network.bind` works, and hides relays,
   whose names often tell who runs them.
 - **The same workflow builds the programs for every push and for a release**

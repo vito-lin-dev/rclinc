@@ -2,7 +2,7 @@
 
 這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的；已經在真實環境看過的，列在[目前的實測結果](#目前的實測結果)**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1、7、8、9 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
 
-各部分互相獨立，建議從第 1 部分開始。
+各部分互相獨立，建議從第 1 部分開始。已經在使用 rclinc 的電腦，先做[第 14 部分](#14-從舊版升級)。
 
 | 部分 | 需要的環境 | 會不會離開本機 |
 | --- | --- | --- |
@@ -11,10 +11,15 @@
 | [3. 跨網路](#3-跨網路) | 兩個不同網路上的機器 | 會用到 iroh 的公用 DNS 與 relay |
 | [4. Linux](#4-linux) | GNOME 46，另加一個其他桌面 | 只在本機 |
 | [5. Windows](#5-windows) | Windows 10 或 11，兩個使用者帳號 | 只在本機 |
-| [6. 自動啟動](#6-自動啟動) | macOS、Linux | 依您的設定 |
+| [6. 自動啟動](#6-自動啟動) | 改為第 11 部分 | |
 | [7. 只用位址提示的私有網路](#7-只用位址提示的私有網路) | 兩台機器 | 只在區網內 |
 | [8. 暫停與同步方向](#8-暫停與同步方向) | 兩台已配對的機器 | 依您的設定 |
 | [9. 從歷史取回](#9-從歷史取回) | 兩台已配對的機器 | 依您的設定 |
+| [10. 各種安裝方式](#10-各種安裝方式) | 任何一台；部分要等第一次發佈 | 從 GitHub 與 crates.io 下載 |
+| [11. 以 `service install` 自動啟動](#11-以-service-install-自動啟動) | macOS、Linux、Windows | 依您的設定 |
+| [12. 歷史選單](#12-歷史選單) | 一台，最好另有一台已配對 | 依您的設定 |
+| [13. 桌面通知](#13-桌面通知) | macOS 或 Linux 桌面，兩台裝置 | 依您的設定 |
+| [14. 從舊版升級](#14-從舊版升級) | 已經在使用 rclinc 的電腦 | 依您的設定 |
 
 ## 目前的實測結果
 
@@ -41,11 +46,17 @@
 - **macOS 的區域網路權限。** 由 launchd 啟動時，頭兩秒出現 4 行 `error sending mDNS: No route to host`，之後沒有再出現。「系統設定 → 隱私權與安全性 → 區域網路」中的 `rclinc` 事後確認是開啟的。依 [Apple 的說明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)，從終端機執行的程式自動獲准，launchd agent 則需要允許。警告是不是因此而來，沒有進一步確認。
 - **新舊版本不能混用控制指令。** 執行中的 daemon 是第一版、指令是第二階段時，`rclinc status` 會回報 `the daemon did not answer properly`。更新後要重新啟動 daemon。
 
-還沒有實測：macOS 上真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試、第 7 到 9 部分。
+專案擁有者另外回報（macOS 27.2.1、Apple silicon、在本機編譯且沒有簽章的執行檔）：手動啟動與由 launchd 啟動時，都沒有出現防火牆或剪貼簿的詢問，重新編譯並更換執行檔之後也沒有；這台 Mac 與同一個區網的 Linux 可以雙向同步。**這不能說明兩件事：連線是由哪一方撥出的，以及從網路下載的執行檔會怎麼樣。**
+
+還沒有實測：macOS 上真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試、第 7 到 14 部分。
 
 ## 失敗時要收集的資訊
 
 每一部分都一樣，把下列輸出存下來：
+
+```bash
+rclinc doctor --redact
+```
 
 ```bash
 rclinc status
@@ -54,6 +65,8 @@ rclinc status
 ```bash
 rclinc events
 ```
+
+`doctor` 會指出常見的問題與處理方式。只有它的輸出經過遮蔽，仍請先看過再公開。
 
 再以較詳細的日誌重新啟動 daemon，重現一次問題：
 
@@ -71,7 +84,7 @@ RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug rclinc daemon 2> rclinc-debug.log
 
 - 日誌與 `events` 不含剪貼簿文字，但含有裝置 ID、裝置名稱與 IP 位址。公開貼出之前請先遮蔽。
 - **不要**附上 `history --show` 的輸出，也不要附上資料目錄裡的 `identity.key`。
-- 使用 `--data-dir` 啟動的 daemon，上面三個指令也要加上同樣的 `--data-dir`。
+- 使用 `--data-dir` 啟動的 daemon，上面的指令也要加上同樣的 `--data-dir`。
 
 ---
 
@@ -491,57 +504,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 ## 6. 自動啟動
 
-### 前置條件
-
-- `rclinc` 在 `PATH` 中，手動啟動時一切正常，而且手動啟動的 daemon 已經停止。
-- 目前沒有 Windows 的範本。
-
-### macOS
-
-1. 依 [packaging/macos/README.md](../packaging/macos/README.md) 的「Install」安裝。
-2. 立刻確認：
-
-   ```bash
-   rclinc status
-   ```
-
-   預期：`daemon     running`、`clipboard  macos (ok)`。若剪貼簿是 `degraded`，表示由 launchd 啟動時需要另外允許讀取剪貼簿；請記下是否有出現詢問。
-3. 複製一段文字，確認出現在 `rclinc history --show`。
-4. 登出再登入，重複第 2、3 步。
-5. 強制結束後會自動重啟：
-
-   ```bash
-   pkill -9 -x rclinc; sleep 15; rclinc status
-   ```
-
-   預期：`daemon     running`。
-6. 日誌沒有內容外洩。把 `verify: copied` 換成您剛才複製的文字：
-
-   ```bash
-   grep -c 'verify: copied' ~/Library/Application\ Support/rclinc/daemon.log
-   ```
-
-   預期：`0`。
-7. 依同一份說明的「Remove」移除，或保留。
-
-### Linux
-
-1. 依 [packaging/linux/README.md](../packaging/linux/README.md) 的「Install」安裝。`systemd-analyze` 預期沒有輸出。
-2. 確認：
-
-   ```bash
-   systemctl --user status rclinc.service --no-pager; rclinc status
-   ```
-
-   預期：`active (running)`，而且剪貼簿後端與第 4 部分手動啟動時相同。
-3. 登出再登入，重複第 2 步。
-4. 只登出、不登入，從另一台裝置查看 `rclinc status`。預期：這一台變成 `offline`。
-5. 依同一份說明的「Remove」移除，或保留。
-
-### 失敗時另外收集
-
-- macOS：`launchctl print gui/$(id -u)/local.rclinc.daemon`，以及資料目錄中的 `daemon.log`。
-- Linux：`journalctl --user -u rclinc.service -b`，以及 `systemctl --user show-environment` 中 `DISPLAY` 與 `WAYLAND_DISPLAY` 兩行。
+手動填寫範本的步驟已經由 `rclinc service install` 取代，見[第 11 部分](#11-以-service-install-自動啟動)。
 
 ---
 
@@ -774,3 +737,378 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 - 兩台各自的 `rclinc history`，**不要**加 `--show`。
 - 兩台的剪貼簿後端與狀態。
+
+---
+
+第 10 到 14 部分是第四階段的新功能。**都還沒有在實機上執行過**；自動化測試做到哪裡，寫在各部分開頭。
+
+**已經在使用 rclinc 的電腦，請先做第 14 部分（從舊版升級），再做其他部分。**
+
+## 10. 各種安裝方式
+
+確認 [INSTALL.md](INSTALL.md) 的每一種方式都裝得起來。開發時只做過 `cargo install --path`，裝到專案內的暫存目錄；CI 只建置下載檔並在各平台執行 `rclinc --version`。
+
+### 前置條件
+
+- 標有「發佈後」的步驟，要等第一個 release 完成，見 [RELEASING.md](RELEASING.md)。
+- 每種方式裝完只需要確認版本，不必設定群組。同一台電腦試多種方式時，先移除前一種，並以 `command -v rclinc` 確認執行的是哪一個。
+
+### 步驟
+
+1. 從本機的原始碼，三個平台都一樣，在專案目錄執行：
+
+   ```bash
+   cargo install --locked --path crates/rclinc-daemon
+   ```
+
+   ```bash
+   rclinc --version
+   ```
+
+   預期：第一行是 `rclinc 0.1.0`，接著是兩個協定的版本。
+
+2. 直接從 GitHub。`phase-4` 合併進 `main` 之前，加上 `--branch phase-4`：
+
+   ```bash
+   cargo install --locked --force --git https://github.com/vito-lin-dev/rclinc.git rclinc-daemon
+   ```
+
+   預期：同上。
+
+3. （發佈後）macOS，Homebrew：
+
+   ```bash
+   brew install vito-lin-dev/rclinc/rclinc
+   ```
+
+   ```bash
+   brew test rclinc
+   ```
+
+   預期：開始編譯，完成後 `rclinc --version` 同上，`brew test` 通過。**這個 formula 從來沒有執行過，失敗時請保留完整輸出。** 接著執行 `rclinc service install --dry-run`，預期 `ProgramArguments` 的路徑是 `…/opt/rclinc/bin/rclinc`，而不是帶有版本號的 `…/Cellar/rclinc/…`。
+
+4. （發佈後）macOS，以瀏覽器下載符合您處理器的 `.tar.gz`，解壓縮後在終端機執行裡面的 `rclinc --version`。
+
+   **請記下有沒有被擋下、完整的訊息，以及依 INSTALL.md「Downloads on macOS」的步驟能不能放行。** 這一段只依 Apple 的說明撰寫，沒有人試過。
+
+5. （發佈後）Windows，下載並解壓縮 `.zip`，在 PowerShell 執行 `.\rclinc.exe --version`。**請記下 SmartScreen 或防毒軟體有沒有反應。** 確認 `rclinc-background.exe` 在同一個資料夾。
+
+6. （發佈後）Linux，下載並解壓縮，執行 `./rclinc --version`。較舊的發行版可能顯示缺少某個版本的 `GLIBC`，請記下發行版與版本。
+
+### 失敗時另外收集
+
+- 安裝指令的完整輸出，`rustc --version`，macOS 另加 `sw_vers`。
+
+---
+
+## 11. 以 `service install` 自動啟動
+
+CI 每次都在三個平台上實際執行設定、重複設定、`--replace` 與移除，並確認 daemon 由系統啟動。**沒有驗證過的是登出再登入，以及由系統啟動的 daemon 能不能使用真實的剪貼簿。**
+
+### 前置條件
+
+- `rclinc` 已安裝在不會變動的位置，不是 `target/release`。
+- 手動啟動時一切正常，而且手動啟動的 daemon 已經停止。
+- 以前自己設定過 launchd 或 systemd 的，第 2 步加上 `--replace`。
+
+### 三個平台共同的步驟
+
+1. 先看會做什麼，這個指令不會改變任何東西：
+
+   ```bash
+   rclinc service install --dry-run
+   ```
+
+   預期：列出要寫入的檔案或登錄機碼，以及要執行的指令。程式與資料目錄的路徑都正確。若出現 `A service exists already`，表示以前設定過。
+
+2. 設定並啟動：
+
+   ```bash
+   rclinc service install
+   ```
+
+   預期：`The daemon is running and will start whenever you log in.`
+
+3. 確認：
+
+   ```bash
+   rclinc doctor
+   ```
+
+   預期：`daemon` 那一行是 `running, and starts at login`，`clipboard` 是 `ok`，沒有任何 `fail`。
+
+4. 複製一段文字 `verify: copied`，確認出現在 `rclinc history --show` 與另一台裝置。
+
+5. **登出再登入**，等 15 秒，重複第 3、4 步。
+
+6. 日誌沒有剪貼簿內容。位置由 `rclinc service status` 顯示，換成您的路徑：
+
+   ```bash
+   grep -c 'verify: copied' <日誌的路徑>
+   ```
+
+   預期：`0`。Windows 用 `Select-String 'verify: copied' <日誌的路徑>`，預期沒有輸出。
+
+7. 移除，然後再裝回來或保持移除：
+
+   ```bash
+   rclinc service uninstall
+   ```
+
+   預期：daemon 停止，`rclinc service status` 顯示 `not installed`。資料目錄還在。
+
+### macOS 另外確認
+
+- 第 2 步之後有沒有出現剪貼簿、防火牆或區域網路的詢問。**請記下完整文字。**
+- 強制結束後會自動重啟。先從 `launchctl print gui/$(id -u)/local.rclinc.daemon` 找到 `pid`：
+
+  ```bash
+  kill -9 <pid>
+  ```
+
+  15 秒後 `rclinc status`，預期 `daemon     running`。
+
+### Linux 另外確認
+
+- `systemctl --user is-active graphical-session.target` 是 `active`。不是的話，`service install` 會先警告。
+- 只登出、不登入，從另一台查看 `rclinc status`。預期：這一台變成 `offline`。
+
+### Windows 另外確認
+
+- 登入時與之後**都沒有**出現主控台視窗。
+- 「設定 → 應用程式 → 啟動」裡有 `rclinc`。把它關閉再登入一次，預期 daemon 沒有啟動。`rclinc service status` 可能仍然顯示 `installed`，因為它只看登錄機碼。
+
+### 失敗時另外收集
+
+- `rclinc service status` 與資料目錄中的 `daemon.log`。
+- macOS：`launchctl print gui/$(id -u)/local.rclinc.daemon`。
+- Linux：`systemctl --user status rclinc.service --no-pager`、`journalctl --user -u rclinc.service -b`。
+- Windows：`Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run`。
+
+---
+
+## 12. 歷史選單
+
+開發時以模擬終端機操作過真正的程式：選取、搜尋、取消、Ctrl-C、被終止之後還原畫面。沒有人用過真實的終端機，也沒有用過 Windows 的主控台。
+
+### 前置條件
+
+- daemon 正在執行，剪貼簿後端是 `ok`。
+- 選單會把文字顯示在畫面上，先確認歷史裡沒有不想被看到的內容。
+
+### 步驟
+
+1. 依序複製 `verify: apple`、`verify: banana`、一段有三行的文字、一段中文，以及一個表情符號。
+
+2. ```bash
+   rclinc pick
+   ```
+
+   預期：最新的在最上面，每筆一行，多行文字只顯示第一個有內容的行。中文與表情符號沒有讓欄位歪掉。
+
+3. 以上下鍵移動，再輸入 `apple`。預期：只剩符合的那一筆。
+
+4. 按 Enter。預期：回到原本的畫面，只印出 `copied …` 與雜湊；貼上是 `verify: apple`，兩台都一樣。
+
+5. 再執行一次，按 Esc。預期：剪貼簿不變。`echo $?` 是 `1`，PowerShell 用 `$LASTEXITCODE`。
+
+6. 再執行一次，按 Ctrl-C。預期：同上，而且終端機正常，輸入的字看得見。
+
+7. 開著選單時改變視窗大小。預期：畫面跟著調整。
+
+8. 往上捲動終端機。預期：看不到剛才選單裡的文字。
+
+9. 控制字元不會生效。複製下面這個指令的輸出，再看 `rclinc pick` 與 `rclinc history --show`：
+
+   ```bash
+   printf 'verify: \033[31mred\033[0m\n' | rclinc push
+   ```
+
+   預期：文字**不是**紅色，跳脫字元顯示成符號。但 `rclinc history --show | cat -v` 保留原樣，看得到 `^[[31m`。
+
+10. 選用：依 [LAUNCHERS.md](LAUNCHERS.md) 接到您的啟動器。裡面除了 `jq` 的過濾式，都沒有執行過。
+
+### 失敗時另外收集
+
+- 終端機的名稱與版本，以及 `echo $TERM`。
+
+---
+
+## 13. 桌面通知
+
+自動化測試以替身收集通知；Linux 另外在 CI 上經過真正的 D-Bus 送到一個假的桌面。**沒有人看過真正顯示出來的通知。** Windows 不支援。
+
+### 前置條件
+
+- macOS 或 Linux 桌面，沒有開啟勿擾或專注模式。
+- 有一台可以重新配對的裝置，或以另一個資料目錄啟動的第二個 daemon。
+
+### 步驟
+
+1. ```bash
+   rclinc doctor --notify
+   ```
+
+   預期：出現一則測試通知。macOS 上它會顯示為來自「工序指令編寫程式」，第一次可能要在「系統設定 → 通知」中允許。
+
+2. ```bash
+   rclinc status
+   ```
+
+   預期：`notify` 那一行是 `on`。若有問題，後面會寫原因。
+
+3. 在 A 執行 `rclinc pair start`，在 B 執行 `rclinc pair join <短碼>`。預期：A 出現有新裝置加入的通知，內容有 B 的名稱與 ID 開頭。B 自己沒有。
+
+4. 再配對一次，但故意輸入錯誤的短碼。預期：A 出現配對失敗的通知。
+
+5. 在 A 撤銷 B：`rclinc revoke <B 的 ID>`。預期：其他成員出現裝置被移除的通知；B 若仍連得上，會出現自己被移除的通知。
+
+6. 名稱裡的特殊字元只是文字。B 換一個新的資料目錄，以下面的名稱建立後再配對：
+
+   ```bash
+   rclinc --data-dir <新目錄> init --name '<b>x</b> "; say hi'
+   ```
+
+   預期：通知中原樣顯示這串文字，沒有粗體，也沒有執行任何東西。
+
+7. 在 `config.toml` 加上 `[notify]` 與 `enabled = false`，重新啟動 daemon。預期：`status` 顯示 `off`，再配對也沒有通知。
+
+8. 複製文字。預期：**不會**出現通知，通知裡也從來沒有剪貼簿的內容。
+
+### 失敗時另外收集
+
+- 桌面環境與版本、`rclinc status` 的 `notify` 那一行。
+
+---
+
+## 14. 從舊版升級
+
+自動化測試以第一、二、三階段的程式實際寫出的 `state` 檔確認可以升級，成員、撤銷紀錄與時鐘都還在，見 `crates/rclinc-daemon/tests/fixtures/state/README.md`。**沒有在您的電腦上升級過。**
+
+一次只升級一台。協定沒有改變，所以預期新舊版本可以互相同步，但沒有測試過新舊混用。先升級一台、觀察一天，再升級另一台。
+
+### 備份
+
+資料目錄裡有這台裝置的私鑰。備份要放在只有您讀得到的地方，不要上傳，也**不要在另一台電腦上使用**。
+
+1. 記下現在的狀態：
+
+   ```bash
+   rclinc status
+   ```
+
+   ```bash
+   rclinc peers
+   ```
+
+2. 停止 daemon。備份時它不能在執行。自己設定過自動啟動的，macOS：
+
+   ```bash
+   launchctl bootout gui/$(id -u)/local.rclinc.daemon
+   ```
+
+   Linux：
+
+   ```bash
+   systemctl --user stop rclinc.service
+   ```
+
+   手動啟動的，在它的終端機按 Ctrl-C。接著 `rclinc status` 預期顯示 `daemon     not running`。
+
+3. 備份資料目錄。macOS：
+
+   ```bash
+   cp -Rp ~/Library/Application\ Support/rclinc ~/rclinc-backup
+   ```
+
+   Linux：
+
+   ```bash
+   cp -a ~/.local/share/rclinc ~/rclinc-backup
+   ```
+
+   Windows，在 PowerShell：
+
+   ```powershell
+   Copy-Item -Recurse $env:LOCALAPPDATA\rclinc\data $HOME\rclinc-backup
+   ```
+
+4. 備份舊的執行檔：
+
+   ```bash
+   cp "$(command -v rclinc)" ~/rclinc-old
+   ```
+
+5. 確認備份裡有 `identity.key` 與 `state`：
+
+   ```bash
+   ls -l ~/rclinc-backup
+   ```
+
+### 升級
+
+1. 安裝新版，見 [INSTALL.md](INSTALL.md)。`command -v rclinc` 要指向新的檔案，`rclinc --version` 預期是 `rclinc 0.1.0`。舊的檔案若在另一個位置，請刪除它，否則可能仍然執行到舊版。
+
+2. 使用 GNOME 的電腦，依 [gnome-extension/README.md](../gnome-extension/README.md) 更新擴充套件，再登出並登入。
+
+3. 啟動。以前自己設定過自動啟動的：
+
+   ```bash
+   rclinc service install --replace
+   ```
+
+   其他人不加 `--replace`，或先以 `rclinc daemon` 試用。
+
+4. 確認：
+
+   ```bash
+   rclinc peers
+   ```
+
+   預期：與備份第 1 步的成員相同，沒有少，也沒有多。被撤銷的裝置沒有回來。
+
+   ```bash
+   rclinc doctor
+   ```
+
+   預期：沒有 `fail`。GNOME 上 `extension` 是 `answers and fits the daemon`。
+
+5. 看資料目錄。預期：`config.toml` 沒有改變；格式有變時多了 `state.format-1.backup` 或 `state.format-2.backup`。
+
+6. 兩台互相複製、貼上一次，確認新舊版本可以同步。
+
+### 失敗時還原
+
+`state.format-<數字>.backup` 只有成員資料。最完整的還原是換回整個備份：
+
+1. 停止並移除新版的自動啟動：
+
+   ```bash
+   rclinc service uninstall
+   ```
+
+2. 把升級後的資料目錄移開，換回備份。macOS：
+
+   ```bash
+   mv ~/Library/Application\ Support/rclinc ~/rclinc-failed && cp -Rp ~/rclinc-backup ~/Library/Application\ Support/rclinc
+   ```
+
+   Linux：
+
+   ```bash
+   mv ~/.local/share/rclinc ~/rclinc-failed && cp -a ~/rclinc-backup ~/.local/share/rclinc
+   ```
+
+3. 把 `~/rclinc-old` 複製回原本的位置，`rclinc --version` 確認是舊版。
+
+4. 以前自己設定的自動啟動檔案已經被取代，要依舊版的說明重新設定；或先用 `rclinc daemon` 手動啟動。
+
+5. GNOME 的擴充套件可以留在新版，也可以換回舊版的檔案。舊的 daemon 搭配新的擴充套件沒有測試過。
+
+6. 升級之後才加入或撤銷的成員，會在連上其他裝置後補回來。
+
+確定不再需要還原時，刪除 `~/rclinc-backup`、`~/rclinc-failed` 與 `~/rclinc-old`，前兩個裡面都有私鑰。
+
+### 失敗時另外收集
+
+- 升級前後的 `rclinc peers`，`daemon.log` 的最後 50 行，資料目錄的 `ls -l`。**不要**附上 `identity.key` 或 `state`。

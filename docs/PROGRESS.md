@@ -379,8 +379,14 @@ handled:
   against real daemons, and without one.
 - The daemon now sees whether the GNOME extension fits. This was only tested with a
   stand-in on a message bus and with the source of the extension, not in GNOME Shell.
-- On the development machine, `doctor` only ran in tests with directories of their own.
+- On the development machine, `doctor` only ran with data directories of its own: in tests,
+  and once by hand with a daemon without clipboard and network.
 - R2 passed on all three systems in run 51766336362, including the real service on macOS.
+- The first push failed on macOS and Windows and passed on Linux: a test took the second
+  member for the other device, but they are sorted by id, which is random.
+- A review by a second agent of everything since R1 found nine problems. Eight of them were
+  corrected here: among others, `--redact` showed addresses and names from mistakes in the
+  settings, and a failed `service install` could leave a unit that nothing removed.
 
 ## R6 Installing and releasing
 
@@ -390,4 +396,16 @@ handled:
   Intel, runs `rclinc --version` in each and keeps the archives.
 - `cargo install --path` into a directory inside the project worked, and the program there
   said `0.1.0`.
+- Run 51771589287 passed all tests on the three systems and built the programs for Linux and
+  Windows. GitHub had no machine for the two builds on macOS and cancelled them. The same
+  script built and ran both on the development machine, the one for Intel with Rosetta.
 - Never run: the formula, and the workflow for releases.
+- The ninth problem of the review was here: with the line ends of Windows, the script found
+  no version. It was corrected before the first push.
+
+## R7 Documents and report
+
+- `docs/VERIFY.md` has five new parts: ways to install, `service install`, the menu,
+  notifications, and updating with a backup and the way back. Nobody has gone through them.
+- `docs/RELEASING.md` leads the owner through the first release.
+- README, `docs/TEST-COVERAGE.md` and `docs/REPORT-phase4.md` follow the last CI run.

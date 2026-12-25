@@ -26,10 +26,15 @@ devices can be mixed.
 | Addresses set by hand, `copy`, `pause`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Own relay | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| `service install` | Real service on CI | Not on this desktop | Real service on CI | Real service on CI |
+| `pick`, `doctor` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Desktop notifications | Only automated tests | Only automated tests | Real message bus on CI | Not available |
+| Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Homebrew formula, downloads of a release | Nobody has tried them | – | Nobody has tried them | Nobody has tried them |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, in the same local network, on
-  2026-12-25. That was the version before the features in the last two rows. The GNOME
-  extension and its backend have changed since then.
+  2026-12-25. That was the version before `copy`, `pause`, `--json` and everything below
+  them in the table. The GNOME extension and its backend have changed since then.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
   the test; iroh's public relays and DNS service have not been tried.
@@ -38,9 +43,13 @@ devices can be mixed.
   has used it on a desktop, with other devices or with a real password manager. For
   X11, the test runs in a virtual screen (Xvfb). The backend for other Wayland
   desktops only compiles; nobody has seen it work.
+- **Real service on CI:** the test sets up a real service on a virtual machine, sees that
+  the system starts the daemon, and removes it again. Nobody has logged out and in there.
+- **Real message bus on CI:** the test takes the place of the desktop and receives the
+  notification. Nobody has seen one on a screen.
 
-Starting at login has worked on macOS and GNOME, but nobody has checked yet whether
-the daemon comes back after logging out and in again.
+Starting at login with files filled in by hand has worked on macOS and GNOME, but nobody has
+checked yet whether the daemon comes back after logging out and in again.
 
 [docs/VERIFY.md](docs/VERIFY.md) has the results in detail and leads through the
 rest, and [docs/TEST-COVERAGE.md](docs/TEST-COVERAGE.md) lists which tests run on
@@ -415,6 +424,10 @@ The first version accepts these risks:
   them off with `discovery.dns = false` and `relay.mode = "disabled"`.
 - There is no release yet. The protocol may still change, and different versions
   are not guaranteed to work together. Use the same version on all devices.
+- The programs are not signed. macOS is expected to block those of a release after a
+  download until you allow them, and Windows may warn. Programs that you or Homebrew
+  compiled are not affected, see [docs/INSTALL.md](docs/INSTALL.md).
+- There are no notifications on Windows. `rclinc events` lists the same events.
 - An older version cannot read the `state` file of a newer one. The newer one keeps the old
   file as `state.format-<number>.backup`, but that knows nothing of members added or
   revoked since. Versions before 0.1.0 say `has an unknown format`.
@@ -482,6 +495,9 @@ Also good to know:
   touches your clipboard nor contacts anything outside the local network.
 - `scripts/check-multicast.sh` runs the tests in which devices find each other
   through mDNS.
+- `scripts/package.sh` builds and packs the programs for a release, and
+  `scripts/update-formula.sh` updates the Homebrew formula. `docs/RELEASING.md` (in
+  Chinese) describes how to publish a version.
 - `scripts/cross-check.sh` type-checks the Linux and Windows backends.
 - `scripts/check-extension.sh` tests the GNOME Shell extension; needs Node.js.
 - `docs/PROTOCOL.md` describes what the devices say to each other.
