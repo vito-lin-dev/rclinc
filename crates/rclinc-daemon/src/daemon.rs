@@ -69,8 +69,9 @@ impl Daemon {
         let mut engine =
             Engine::new(key.clone(), state).context("the state file is inconsistent")?;
         engine.set_direction(direction);
-        let listener =
-            ControlListener::bind(data_dir.path()).context("cannot open the control channel")?;
+        let listener = ControlListener::bind(data_dir.path())
+            .await
+            .context("cannot open the control channel")?;
         let (network, net_events) = Network::start(&key, &network).await?;
         let address = network.local_addr();
 

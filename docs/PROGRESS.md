@@ -286,3 +286,7 @@ handled:
   the data-control backend itself has never run; its logic is tested without Wayland.
 - A text that GNOME did not accept is given up when a pause begins. It could have
   appeared during the pause after unlocking the screen.
+- The first run of T6 (51753145836) failed on Windows: a daemon that was started right
+  after the previous one had stopped could not create its pipe, `Access is denied`. The
+  name of a pipe stays in use until the last connection is closed on both sides. The
+  daemon now tries again for up to two seconds. macOS had no machine for this run.

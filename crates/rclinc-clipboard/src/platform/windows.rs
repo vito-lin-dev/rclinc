@@ -2,7 +2,11 @@
 
 pub mod access;
 
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use interprocess::{
     local_socket::{
@@ -14,6 +18,9 @@ use interprocess::{
 use sha2::{Digest, Sha256};
 
 pub use access::create_private_file;
+
+/// How long to wait for the pipe of a daemon that has just stopped.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// A connection between command line and daemon.
 pub type ControlStream = Stream;
@@ -37,7 +44,24 @@ fn pipe_name(data_dir: &Path) -> io::Result<Name<'static>> {
 
 impl ControlListener {
     /// Starts listening. The caller must hold the lock on `data_dir`.
-    pub fn bind(data_dir: &Path) -> io::Result<Self> {
+    ///
+    /// Windows refuses access as long as the name is in use. That can be the last
+    /// connection of the previous daemon, which exists until both sides have closed it.
+    /// If it is somebody else, this fails after a moment.
+    pub async fn bind(data_dir: &Path) -> io::Result<Self> {
+        let started = Instant::now();
+        loop {
+            match Self::bind_now(data_dir) {
+                Err(error)
+                    if error.kind() == io::ErrorKind::PermissionDenied
+                        && started.elapsed() < PATIENCE => {}
+                result => return result,
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    fn bind_now(data_dir: &Path) -> io::Result<Self> {
         ListenerOptions::new()
             .name(pipe_name(data_dir)?)
             .security_descriptor(access::current_user_only()?)
@@ -76,7 +100,7 @@ mod tests {
     #[tokio::test]
     async fn invariant_s11_control_pipe_is_private() {
         let data_dir = tempfile::tempdir().unwrap();
-        let listener = ControlListener::bind(data_dir.path()).unwrap();
+        let listener = ControlListener::bind(data_dir.path()).await.unwrap();
         let accept = tokio::spawn(async move { listener.accept().await.map(|_| listener) });
         let pipe = File::options()
             .read(true)
@@ -100,10 +124,24 @@ mod tests {
     async fn the_own_user_can_connect_and_nobody_can_take_the_name() {
         let data_dir = tempfile::tempdir().unwrap();
         assert!(connect_control(data_dir.path()).await.is_err());
-        let listener = ControlListener::bind(data_dir.path()).unwrap();
-        assert!(ControlListener::bind(data_dir.path()).is_err());
+        let listener = ControlListener::bind(data_dir.path()).await.unwrap();
+        assert!(ControlListener::bind(data_dir.path()).await.is_err());
         let (accepted, connected) =
             tokio::join!(listener.accept(), connect_control(data_dir.path()));
         assert!(accepted.is_ok() && connected.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_connection_to_the_previous_daemon_delays_the_next_one_only_briefly() {
+        let data_dir = tempfile::tempdir().unwrap();
+        let listener = ControlListener::bind(data_dir.path()).await.unwrap();
+        let connection = tokio::join!(listener.accept(), connect_control(data_dir.path()));
+        drop(listener);
+        assert!(ControlListener::bind_now(data_dir.path()).is_err());
+        // The second future runs once the first one had to wait.
+        let (bound, ()) = tokio::join!(ControlListener::bind(data_dir.path()), async {
+            drop(connection)
+        });
+        assert!(bound.is_ok());
     }
 }

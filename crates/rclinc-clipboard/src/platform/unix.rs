@@ -32,7 +32,7 @@ impl ControlListener {
     ///
     /// The socket is created inside a directory that has been private from the
     /// start, so nobody else can connect before its own mode is set.
-    pub fn bind(data_dir: &Path) -> io::Result<Self> {
+    pub async fn bind(data_dir: &Path) -> io::Result<Self> {
         let path = socket_path(data_dir);
         let directory = data_dir.join("run");
         match DirBuilder::new().mode(0o700).create(&directory) {
@@ -103,7 +103,7 @@ mod tests {
         let data_dir = tempfile::tempdir().unwrap();
         // A directory that is too open, as an older version might have left.
         fs::create_dir(data_dir.path().join("run")).unwrap();
-        let listener = ControlListener::bind(data_dir.path()).unwrap();
+        let listener = ControlListener::bind(data_dir.path()).await.unwrap();
         let path = socket_path(data_dir.path());
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
@@ -124,7 +124,7 @@ mod tests {
         fs::create_dir(data_dir.path().join("run")).unwrap();
         drop(std::os::unix::net::UnixListener::bind(socket_path(data_dir.path())).unwrap());
         assert!(connect_control(data_dir.path()).await.is_err());
-        let _listener = ControlListener::bind(data_dir.path()).unwrap();
+        let _listener = ControlListener::bind(data_dir.path()).await.unwrap();
         assert!(connect_control(data_dir.path()).await.is_ok());
     }
 }
