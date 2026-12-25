@@ -653,6 +653,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 ### 前置條件
 
 - 兩台已配對，`rclinc status` 都顯示對方 `online`，剪貼簿後端都是 `(ok)`。
+- 使用 GNOME 的裝置也要更新擴充套件，見 [gnome-extension/README.md](../gnome-extension/README.md)。舊版仍可使用，但第 5 步可能失敗。
 - 剪貼簿會真的同步，先確認裡面沒有私人內容。
 
 ### 步驟
