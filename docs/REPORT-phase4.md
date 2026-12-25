@@ -6,7 +6,7 @@
 
 ## 1. 總覽
 
-R0 到 R7 的內容全部完成，沒有卡住的項目。**寫這份報告時，R6 有一項驗收條件還沒有結果：兩個 macOS 執行檔在 CI 上的建置。** GitHub 沒有分配到機器，工作被取消，一個步驟都沒有執行。推送這份報告會再觸發一次，結果請看 GitHub。
+R0 到 R7 的內容全部完成，沒有卡住的項目。**寫這份報告時，還沒有任何一次執行同時通過全部的工作**，因為 GitHub 沒有足夠的 macOS 機器：R6 那次 macOS 的測試通過，兩個建置被取消；R7 第一次推送時兩個建置通過，macOS 的測試被取消。兩次的程式碼與腳本完全相同，只差文件。推送這一版報告會再觸發一次，結果請看 GitHub。
 
 `main` 在這個階段開始之後沒有變動。沒有 force push，沒有推送標籤，沒有建立 pull request 或 release。
 
@@ -40,8 +40,8 @@ R5 推送之後，請一個子代理獨立審查了整個階段的程式碼。�
 | R3 歷史選單 | 完成 | `r3-pick` | `f6a0c43` | 51767171769 | 通過 | 通過 | 通過 | |
 | R4 桌面通知 | 完成 | `r4-notify` | `c0861c3` | 51767996773 | 通過 | 通過 | 通過 | |
 | R5 診斷 | 完成 | `r5-doctor` | `61156e7` | 51770627989 | 通過 | 通過 | 通過 | 第一次（51768981643）Linux 通過，macOS 與 Windows 失敗，見第 8 節 |
-| R6 安裝與發佈 | 完成 | `r6-release` | `e45f4e8` | 51771589287 | 通過 | 通過 | 通過 | 測試都通過。四個建置執行檔的工作中，macOS 的兩個**被取消**，見第 5 節 |
-| R7 文件與報告 | 完成 | `r7-report` | 這份報告所在的 commit | 推送之後才會執行 | | | | 結果請看 GitHub |
+| R6 安裝與發佈 | 完成 | `r6-release` | `e45f4e8` | 51771589287 | 通過 | 通過 | 通過 | 測試都通過。四個建置執行檔的工作中，macOS 的兩個**被取消**，在 R7 的執行中通過，見第 5 節 |
+| R7 文件與報告 | 完成 | `r7-report` | 這份報告所在的 commit | 推送之後才會執行 | | | | 第一次推送（`504a132`，51773877225）：Linux、Windows 與四個建置都通過，macOS 的測試**被取消** |
 
 macOS 被取消的，都是 GitHub 沒有分配到機器，一個步驟都沒有執行，不算通過。第三階段最後的 T8（51761155022）與 `main` 也是這樣；它們的程式碼都包含在上表 macOS 通過的執行中。
 
@@ -99,16 +99,16 @@ macOS 被取消的，都是 GitHub 沒有分配到機器，一個步驟都沒有
 | `a_wrong_address_does_not_keep_a_device_from_being_found`、`a_wrong_address_can_be_corrected` | 各要一分多鐘 | 本階段沒有，第三階段在開發機上通過 |
 | `devices_find_each_other_through_mdns`、`a_code_is_enough_to_find_the_right_device`、`three_devices_from_pairing_to_revocation` | 需要 multicast | 本階段沒有，第二階段在開發機上通過 |
 
-建置執行檔，執行編號 51771589287。每一個都在自己的平台上執行 `rclinc --version`，並保存為產出物：
+建置執行檔，執行編號 51773877225。每一個都在自己的平台上執行 `rclinc --version`，並保存為產出物：
 
 | 目標 | 機器 | 結果 |
 | --- | --- | --- |
 | `x86_64-unknown-linux-gnu` | `ubuntu-latest` | 通過 |
 | `x86_64-pc-windows-msvc` | `windows-latest` | 通過 |
-| `aarch64-apple-darwin` | `macos-latest` | **被取消** |
-| `x86_64-apple-darwin` | `macos-15-intel` | **被取消** |
+| `aarch64-apple-darwin` | `macos-latest` | 通過 |
+| `x86_64-apple-darwin` | `macos-15-intel` | 通過 |
 
-兩個 macOS 執行檔另外在開發機（Apple silicon）上以同一個腳本 `scripts/package.sh` 建置並打包，執行後都顯示 `rclinc 0.1.0`。Intel 的是透過 Rosetta 執行，沒有在真正的 Intel Mac 上試過。
+四個都顯示 `rclinc 0.1.0`。在前一次執行（51771589287）中，macOS 的兩個被取消，Linux 與 Windows 的通過。
 
 其他檢查：
 
@@ -204,7 +204,7 @@ macOS 被取消的，都是 GitHub 沒有分配到機器，一個步驟都沒有
 | --- | --- | --- |
 | 開始前檢查不成立時，寫進 `docs/BLOCKED.md` 並結束 | 第一次開始時 `main` 還沒有包含第三階段，依規定停止並在本機留下一個 commit（`2501099`）。您同意合併之後，從新的 `main` 重新建立 `phase-4` | 那個 commit 從未推送，內容也不再成立 |
 | Linux 與 Windows 通過才做下一個里程碑 | **R1 在 Windows 失敗之後沒有單獨再推送，修正放在 R2 的第一個 commit** | 失敗在測試的輔助函式，不在程式。R2 的執行包含 R1 的全部內容，三個平台都通過 |
-| 每個里程碑各自推送一次 | R2 與 R5 因為測試失敗而再推送一次 | R2：Windows 上的換行與路徑分隔字元。R5：一項測試假設成員的順序，但成員依隨機的 ID 排序，所以有一半的機率失敗 |
+| 每個里程碑各自推送一次 | R2 與 R5 因為測試失敗而再推送一次，R7 因為 macOS 被取消而再推送一次 | R2：Windows 上的換行與路徑分隔字元。R5：一項測試假設成員的順序，但成員依隨機的 ID 排序，所以有一半的機率失敗 |
 | 被取消的工作要重新觸發 | R1 與 R2 第一次、T8 與 `main` 被取消的 macOS 沒有重新觸發 | 後面的推送包含同樣的程式碼，而且在 macOS 通過。您也指示先不等 macOS |
 | 里程碑依順序進行 | 等待 CI 時，先在本機寫後面的里程碑 | 節省時間。推送仍然依順序，一次一個 |
 | 不 rebase | R6 的三個 commit 以 `cherry-pick` 移到 R5 的修正之後 | 它們只在本機，沒有推送過也沒有標籤。`phase-4` 只往前增加 |
@@ -225,8 +225,7 @@ macOS 被取消的，都是 GitHub 沒有分配到機器，一個步驟都沒有
 | 部分 | 目前做到 | 驗證方法 |
 | --- | --- | --- |
 | Homebrew formula | 只檢查過 Ruby 語法 | `docs/RELEASING.md` 第 4 節 |
-| macOS 執行檔的 CI 建置 | 被取消，尚無結果。兩個都在開發機上建置並執行過，Intel 的透過 Rosetta | GitHub 上最後一次執行 |
-| 發佈流程 | 建置的部分在每次推送時執行，Linux 與 Windows 通過。檢查標籤的腳本有測試。計算校驗碼與建立 release 從未執行 | `docs/RELEASING.md` |
+| 發佈流程 | 建置的部分在每次推送時執行，四個都通過。檢查標籤的腳本有測試。計算校驗碼與建立 release 從未執行 | `docs/RELEASING.md` |
 | 預編譯檔在 macOS 上被攔截與放行 | 只依 Apple 的說明撰寫 | 第 10 部分 |
 | 三個平台登出再登入後的自動啟動 | 沒有執行 | 第 11 部分 |
 | Windows 的自動啟動 | CI 驗證了設定與移除。沒有在真實的桌面上確認沒有視窗、登入時會啟動 | 第 11 部分 |

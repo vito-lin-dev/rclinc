@@ -399,6 +399,7 @@ handled:
 - Run 51771589287 passed all tests on the three systems and built the programs for Linux and
   Windows. GitHub had no machine for the two builds on macOS and cancelled them. The same
   script built and ran both on the development machine, the one for Intel with Rosetta.
+  In run 51773877225, for the first push of R7, all four builds passed.
 - Never run: the formula, and the workflow for releases.
 - The ninth problem of the review was here: with the line ends of Windows, the script found
   no version. It was corrected before the first push.
