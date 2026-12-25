@@ -179,6 +179,24 @@ The first version accepts these risks:
 - Revoking cannot take back data and keys that are already on the revoked device.
 - The `spake2` crate, used for pairing with a code, has not been independently
   audited. Pairing by hand does not use it.
+- Any member can use up the logical clock of the whole group by sending the
+  largest possible timestamp. No device can copy, clear, add or revoke after
+  that; `rclinc status` counts the dropped copies. Nothing is leaked. The way out
+  is a new group, see below.
+
+### Starting over with a new group
+
+This is needed if the logical clock is used up, and useful if you no longer trust
+the member list. Do it on **every** device you want to keep, and leave out the one
+you suspect:
+
+1. Stop the daemon.
+2. Delete `identity.key` and `state` from the data directory. Keep `config.toml`.
+   Both have to go: with the old key, timestamps could be used twice.
+3. Start the daemon again. The device now has a new id.
+
+Then found a group on one device with `rclinc init` and pair the others with it, as
+in the quick start.
 
 Also good to know:
 
