@@ -141,3 +141,10 @@ Ten runs of `cargo test --workspace` in a row, on a copy of that commit:
 | 8 | 183 | 0 | 3 | 47 |
 | 9 | 183 | 0 | 3 | 45 |
 | 10 | 183 | 0 | 3 | 46 |
+
+## P6
+
+- Finished: 2026-12-25 08:43 +0800
+- Last commit: `80b1a17`
+- Tests: 187 passed, 4 ignored
+- Open items: none
