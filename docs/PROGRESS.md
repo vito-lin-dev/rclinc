@@ -290,3 +290,13 @@ handled:
   after the previous one had stopped could not create its pipe, `Access is denied`. The
   name of a pipe stays in use until the last connection is closed on both sides. The
   daemon now tries again for up to two seconds. macOS had no machine for this run.
+
+## T7 Self-hosted relays
+
+- `relay.mode = "custom"` existed since the first version but was of little use without
+  DNS: nothing told the devices to look for each other at the relay. Now they do, for
+  synchronising and for pairing with a code.
+- Tests run a relay in the same process on loopback, with direct connections, mDNS and
+  DNS off. Each device knows only the id of the other and the relay.
+- Addresses without `https`, malformed ones and an empty list keep the daemon from
+  starting and are named in the message.
