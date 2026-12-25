@@ -23,7 +23,7 @@ source of the locked version, which is what docs.rs renders.
 | anyhow | 1.0.105 | errors of the executable | `Context`, `bail!` | MIT OR Apache-2.0 | <https://docs.rs/anyhow/1.0.105> |
 | clap | 4.6.10 | command line | derive API | MIT OR Apache-2.0 | <https://docs.rs/clap/4.6.10> |
 | directories | 6.0.0 | default data directory | `ProjectDirs::data_local_dir` | MIT OR Apache-2.0 | <https://docs.rs/directories/6.0.0> |
-| interprocess | 2.4.11 | named pipe on Windows only | `ListenerOptions`, `SecurityDescriptor::deserialize` | MIT OR Apache-2.0 | <https://docs.rs/interprocess/2.4.11> |
+| interprocess | 2.4.11 | named pipe on Windows only | `ListenerOptions`, `SecurityDescriptor::deserialize`, `AsSecurityDescriptor` | MIT OR Apache-2.0 | <https://docs.rs/interprocess/2.4.11> |
 | widestring | 1.2 | argument type of `SecurityDescriptor::deserialize`, Windows only | `U16CString::from_str` | MIT OR Apache-2.0 | <https://docs.rs/widestring> |
 | tempfile | 3.27.0 | atomic, private file creation; temporary directories in tests | `NamedTempFile::new_in`, `persist` | MIT OR Apache-2.0 | <https://docs.rs/tempfile/3.27.0> |
 | toml | 1.2.3 | settings file | `from_str` | MIT OR Apache-2.0 | <https://docs.rs/toml/1.2.3> |
@@ -32,7 +32,7 @@ source of the locked version, which is what docs.rs renders.
 | wl-clipboard-rs | 0.9.5 | change events and formats on Wayland; already used by arboard | `watch::Watcher` | MIT OR Apache-2.0 | <https://docs.rs/wl-clipboard-rs/0.9.5> |
 | x11rb | 0.13.2 | change events and formats on X11; the version arboard uses | `xfixes_select_selection_input`, `convert_selection` | MIT OR Apache-2.0 | <https://docs.rs/x11rb/0.13.2> |
 | objc2, objc2-app-kit, objc2-foundation | 0.6, 0.3.2, 0.3.2 | `NSPasteboard` on macOS | `changeCount`, `types`, `accessBehavior`, `stringForType`, `setString_forType` | MIT (objc2), Zlib OR Apache-2.0 OR MIT | <https://docs.rs/objc2-app-kit/0.3.2> |
-| windows-sys | 0.101.0 | Win32 clipboard | functions named in `windows.rs` | MIT OR Apache-2.0 | <https://docs.rs/windows-sys/0.101.0> |
+| windows-sys | 0.101.0 | Win32 clipboard and access lists | functions named in `windows.rs` and `platform/windows/access.rs` | MIT OR Apache-2.0 | <https://docs.rs/windows-sys/0.101.0> |
 | iroh-mdns-address-lookup | 0.6.1 | finding devices on the local network; iroh 1.x moved this out of the main crate | `MdnsAddressLookup::builder`, `subscribe` | MIT OR Apache-2.0 | <https://docs.rs/iroh-mdns-address-lookup/0.6.1> |
 | spake2 | 0.4.0 | password authenticated key exchange for pairing; **not independently audited** | `Spake2::<Ed25519Group>::{start_a_with_rng, start_b_with_rng, finish}` | MIT OR Apache-2.0 | <https://docs.rs/spake2/0.4.0> |
 | hmac | 0.13.0 | key confirmation in pairing | `Hmac<Sha256>`, `verify_slice` | MIT OR Apache-2.0 | <https://docs.rs/hmac/0.13.0> |
@@ -248,6 +248,7 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`invariants.rs` in `rclinc-daemon` checks file permissions under `#[cfg(unix)]`.**
   The specification forbids platform conditions in this crate. They are only in this
   one test, because Windows has no such permissions and the API does not exist there.
+  Its counterpart `invariant_s8_key_file_is_private_on_windows` is `#[cfg(windows)]`.
 - **`cli.rs` in `rclinc-daemon` tests Ctrl-C under `#[cfg(unix)]`,** the second
   exception. The test sends `SIGINT` with the `kill` program. Windows has no such
   signal, and the `kill` that comes with Git for Windows does not know the process
@@ -263,3 +264,14 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   command and not only for the daemon, because all of them read the same settings. The
   warning goes to standard error directly and to the log, where it passes even if
   `RCLINC_LOG` hides our own warnings.
+- **On Windows, pipe and files name the user and not "the owner" (D34, D35).** The
+  earlier text `D:P(A;;GA;;;OW)` gave access to whoever owns the pipe. The owner of
+  what an elevated process creates can be the group of all administrators. Now it is
+  `O:<user>D:P(A;;FA;;;<user>)` with the identifier from the process token. `P`
+  (`SE_DACL_PROTECTED`) blocks inherited entries, a file ignores the descriptor if it
+  exists already, so it is created with `CREATE_NEW`
+  ([format](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptor-string-format),
+  [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)).
+- **All files written by the daemon are private on Windows, not only the key.** Key and
+  state go through the same function. A key that an older version created keeps its
+  inherited list; nobody has used rclinc on Windows so far.

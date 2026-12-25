@@ -1,7 +1,8 @@
 //! Operating system differences outside the clipboard.
 //!
 //! The control channel lets the command line talk to a running daemon. Only
-//! the user running the daemon can connect to it.
+//! the user running the daemon can connect to it, and only that user can read the
+//! files made by [`create_private_file`].
 
 #[cfg(unix)]
 mod unix;
@@ -9,6 +10,12 @@ mod unix;
 mod windows;
 
 #[cfg(unix)]
-pub use unix::{ControlListener, ControlStream, connect_control, sync_directory, terminated};
+pub use unix::{
+    ControlListener, ControlStream, connect_control, create_private_file, sync_directory,
+    terminated,
+};
 #[cfg(windows)]
-pub use windows::{ControlListener, ControlStream, connect_control, sync_directory, terminated};
+pub use windows::{
+    ControlListener, ControlStream, access, connect_control, create_private_file, sync_directory,
+    terminated,
+};

@@ -456,6 +456,8 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 ### 控制通道的權限
 
+第三階段開始有兩項自動化測試，每次都在 Windows CI 上執行：`invariant_s11_control_pipe_is_private` 讀回 named pipe 的存取控制清單，`invariant_s8_key_file_is_private_on_windows` 讀回 `identity.key` 的，兩者都只能有目前的使用者。下面是以第二個帳號實測的步驟，自動化測試沒有涵蓋。
+
 1. 您的 daemon 執行時，在同一台電腦以**另一個非管理員帳號**登入，用您的資料目錄執行（換成您的使用者名稱）：
 
    ```powershell

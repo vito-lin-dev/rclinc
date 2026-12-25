@@ -13,7 +13,6 @@ use rclinc_core::{
     DeviceKey, DeviceName, PersistentState,
     codec::{HEADER_BYTES, decode_payload, encode_frame},
 };
-use tempfile::NamedTempFile;
 use zeroize::Zeroizing;
 
 use crate::Config;
@@ -126,11 +125,12 @@ impl DataDir {
     }
 
     /// Writes a temporary file and renames it over the old one, and returns once
-    /// both are on disk. On Unix the temporary file has mode 0600 from the moment
-    /// it is created.
+    /// both are on disk. From the moment it is created, nobody but the current user
+    /// can access the temporary file, and renaming keeps it that way.
     fn write_atomically(&self, name: &str, content: &[u8]) -> anyhow::Result<()> {
         let write = || -> std::io::Result<()> {
-            let mut file = NamedTempFile::new_in(&self.path)?;
+            let builder = tempfile::Builder::new();
+            let mut file = builder.make_in(&self.path, platform::create_private_file)?;
             file.write_all(content)?;
             file.as_file().sync_all()?;
             file.persist(self.path.join(name))?;

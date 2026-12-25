@@ -23,7 +23,7 @@ devices can be mixed.
 | Skipping sensitive content | Real devices | Real devices | Only compiles | Only compiles |
 | Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Revoking a device | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Control channel open to the same user only | Only automated tests | Only automated tests | Only automated tests | Only compiles |
+| Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, in the same local network, on
   2026-12-25.
@@ -285,9 +285,9 @@ The first version accepts these risks:
   them off with `discovery.dns = false` and `relay.mode = "disabled"`.
 - There is no release yet. The protocol may still change, and different versions
   are not guaranteed to work together. Use the same version on all devices.
-- On Windows, nobody has verified yet that other users cannot reach the local
-  control channel. Until then, better do not run rclinc on a Windows computer that
-  several people use.
+- On Windows, tests confirm that the access lists of the control channel and of
+  `identity.key` name nobody but you. Nobody has tried yet to get in with a second
+  account, and administrators can always give themselves access.
 - Any member can revoke other members. A stolen device can throw out the others,
   which forces you to pair them again but does not leak data.
 - A member that is offline learns about a revocation only when it connects to

@@ -205,3 +205,44 @@ fn invariant_s8_key_file_is_private() {
     let metadata = fs::metadata(directory.path().join("identity.key")).unwrap();
     assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
 }
+
+// The counterpart for Windows, where the list of who may access a file counts.
+#[cfg(windows)]
+#[test]
+fn invariant_s8_key_file_is_private_on_windows() {
+    use std::{fs::File, process::Command};
+
+    use rclinc_clipboard::platform::access::AccessList;
+    use rclinc_daemon::DataDir;
+
+    /// The group of all users.
+    const USERS: &str = "S-1-5-32-545";
+
+    let directory = tempfile::tempdir().unwrap();
+    // Whatever is created in here can be read by all users, unless it says otherwise.
+    let mut grant = Command::new("icacls");
+    grant.arg(directory.path());
+    grant.args(["/grant", &format!("*{USERS}:(OI)(CI)R")]);
+    let output = grant.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let list_of = |name: &str| {
+        let file = File::open(directory.path().join(name)).unwrap();
+        let list = AccessList::of(&file).unwrap();
+        println!("{name}: {list:?}");
+        list
+    };
+    fs::write(directory.path().join("ordinary"), "").unwrap();
+    let ordinary = list_of("ordinary");
+    assert!(ordinary.entries.contains(&(true, USERS.to_owned())));
+    assert!(!ordinary.is_private().unwrap());
+
+    let data_dir = DataDir::open(directory.path()).unwrap().unwrap();
+    let key = data_dir.load_or_create_key().unwrap();
+    assert!(list_of("identity.key").is_private().unwrap());
+    // Replacing a file must not bring the inherited list back.
+    let state = data_dir.load_state(&key).unwrap();
+    for _ in 0..2 {
+        data_dir.save_state(&state).unwrap();
+        assert!(list_of("state").is_private().unwrap());
+    }
+}

@@ -1,9 +1,9 @@
 //! Unix domain socket and termination signals.
 
 use std::{
-    fs::{self, DirBuilder, Permissions},
+    fs::{self, DirBuilder, File, Permissions},
     io,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -63,6 +63,14 @@ impl Drop for ControlListener {
 /// Connects to the daemon using `data_dir`.
 pub async fn connect_control(data_dir: &Path) -> io::Result<ControlStream> {
     UnixStream::connect(socket_path(data_dir)).await
+}
+
+/// Creates a file that only the current user can access, from the moment it exists.
+/// Fails if it exists already.
+pub fn create_private_file(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true).write(true).create_new(true).mode(0o600);
+    options.open(path)
 }
 
 /// Makes sure that files renamed inside `directory` keep their new names even
