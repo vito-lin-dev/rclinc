@@ -1,8 +1,8 @@
 # The same checks as scripts/check.sh, on all three platforms.
 #
 # In addition, the clipboard backends run against the real clipboard of the machine,
-# which nobody uses (D36). Tests that need multicast stay ignored: RCLINC_MULTICAST
-# must not be set.
+# which nobody uses (D36), and `rclinc service` sets up a real service. Tests that need
+# multicast stay ignored: RCLINC_MULTICAST must not be set.
 name: CI
 
 on:
@@ -50,6 +50,12 @@ jobs:
             screen=(xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24 -noreset')
           fi
           "${screen[@]}" cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
+      # Sets up a service for the user of this machine and removes it again.
+      - name: Real service
+        if: ${{ !cancelled() }}
+        env:
+          RCLINC_REAL_SERVICE: 1
+        run: cargo test -p rclinc-daemon --test service --locked -- --ignored --nocapture
       - name: Install Node.js
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/setup-node@v7
