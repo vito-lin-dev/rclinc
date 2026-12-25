@@ -323,3 +323,19 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`copy` needs a running daemon**, since the history is only in memory. If the text has
   just moved because another device copied something, the number means another entry;
   the hash does not have this problem.
+- **The pause is part of the state, the direction is a setting (D39).** This adds an
+  optional value to the state file, which now starts with `rclinc-state-3`. Formats 1 and
+  2 are still read.
+- **The end of a pause is a time of the system clock** that `rclinc pause --for` computes
+  and the daemon passes to the engine. The daemon looks at the clock every 5 seconds, so
+  after sleep or a change of the clock the pause ends at most that much late.
+- **Before a pause ends, the backend reports everything it has noticed so far**
+  (`ClipboardBackend::catch_up`). Otherwise a text copied just before `resume` would be
+  reported just after it and pass for a new one: the macOS and X11 backends look only
+  twice a second. On Wayland and GNOME the desktop tells the backend at once; a text
+  copied in the same instant as `resume` can still count as copied after it there.
+- **The first text a daemon gets from its peers after a start goes to the clipboard**, as
+  it always did. This is also so if the pause ran out while the daemon was not running.
+- **`ignored` counts changes and does not look at them**, so it includes sensitive ones.
+- **`copy` while nothing is sent only writes the clipboard**, also for an older entry; the
+  order of the history stays.

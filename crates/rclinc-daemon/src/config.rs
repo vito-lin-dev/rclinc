@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 
 use anyhow::{Context, bail};
 use rclinc_clipboard::{BackendKind, BackendOptions};
+use rclinc_core::Direction;
 use rclinc_net::{NetConfig, RelayChoice};
 use serde::Deserialize;
 
@@ -19,6 +20,8 @@ pub struct Config {
     pub network: NetworkConfig,
     /// `[relay]`
     pub relay: RelayConfig,
+    /// `[sync]`
+    pub sync: SyncConfig,
     /// `[windows]`
     pub windows: WindowsConfig,
 }
@@ -114,6 +117,14 @@ pub enum RelayMode {
     Custom,
 }
 
+/// What to synchronise.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SyncConfig {
+    /// Which way texts travel.
+    pub direction: Direction,
+}
+
 /// Settings that only matter on Windows.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -186,6 +197,22 @@ mod tests {
             assert_eq!(options(&text).kind, Some(kind));
         }
         assert!(options("[windows]\nexclude_from_history = true").exclude_from_windows_history);
+    }
+
+    #[test]
+    fn the_direction_has_three_values() {
+        let direction = |text: &str| Config::parse(text).map(|config| config.sync.direction);
+        assert_eq!(direction("").unwrap(), Direction::Both);
+        for (name, expected) in [
+            ("both", Direction::Both),
+            ("send-only", Direction::SendOnly),
+            ("receive-only", Direction::ReceiveOnly),
+        ] {
+            let text = format!("[sync]\ndirection = \"{name}\"");
+            assert_eq!(direction(&text).unwrap(), expected);
+        }
+        assert!(direction("sync.direction = \"none\"").is_err());
+        assert!(direction("sync.paused = true").is_err());
     }
 
     #[test]

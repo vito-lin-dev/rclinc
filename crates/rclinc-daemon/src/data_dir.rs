@@ -23,10 +23,12 @@ const CONFIG_FILE: &str = "config.toml";
 const LOCK_FILE: &str = "lock";
 
 /// First bytes of the state file; the number is the format version.
-const STATE_MAGIC: &[u8] = b"rclinc-state-2\n";
+const STATE_MAGIC: &[u8] = b"rclinc-state-3\n";
 
-/// Format 1 ended before the addresses.
-const STATE_MAGIC_1: &[u8] = b"rclinc-state-1\n";
+/// Older formats and what they lack at the end: 2 had no pause, and 1 no addresses
+/// either. An empty map and an absent value are both written as a zero.
+const OLD_STATES: [(&[u8], &[u8]); 2] =
+    [(b"rclinc-state-2\n", &[0]), (b"rclinc-state-1\n", &[0, 0])];
 
 /// Far above what the largest permitted membership needs.
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
@@ -102,13 +104,14 @@ impl DataDir {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        let state = if let Some(payload) = bytes.strip_prefix(STATE_MAGIC) {
-            decode_payload(payload)
-        } else if let Some(payload) = bytes.strip_prefix(STATE_MAGIC_1) {
-            // An empty map, as it would have been written.
-            decode_payload(&[payload, &[0]].concat())
-        } else {
-            bail!("{} has an unknown format", path.display());
+        let old = OLD_STATES.iter().find_map(|(magic, missing)| {
+            let payload = bytes.strip_prefix(*magic)?;
+            Some([payload, missing].concat())
+        });
+        let state = match (bytes.strip_prefix(STATE_MAGIC), old) {
+            (Some(payload), _) => decode_payload(payload),
+            (None, Some(payload)) => decode_payload(&payload),
+            (None, None) => bail!("{} has an unknown format", path.display()),
         };
         state.with_context(|| format!("{} is damaged", path.display()))
     }
@@ -150,7 +153,7 @@ impl DataDir {
 
 #[cfg(test)]
 mod tests {
-    use rclinc_core::DeviceId;
+    use rclinc_core::{DeviceId, Pause};
 
     use super::*;
 
@@ -174,26 +177,32 @@ mod tests {
     }
 
     #[test]
-    fn a_state_of_the_first_format_is_read_and_replaced() {
+    fn states_of_older_formats_are_read_and_replaced() {
         let directory = tempfile::tempdir().unwrap();
         let data = open(&directory);
         let key = data.load_or_create_key().unwrap();
         let mut state = data.load_state(&key).unwrap();
         state.counter = 42;
         state.joining = Some(DeviceId::from_bytes([7; 32]));
-        // The first format is the same without the last field.
-        let frame = encode_frame(&state, MAX_STATE_BYTES).unwrap();
-        let (last, rest) = frame[HEADER_BYTES..].split_last().unwrap();
-        assert_eq!(*last, 0);
         let path = directory.path().join(STATE_FILE);
+        // Format 1 is the same without the last two fields.
+        let frame = encode_frame(&state, MAX_STATE_BYTES).unwrap();
+        let rest = frame[HEADER_BYTES..].strip_suffix(&[0, 0]).unwrap();
         fs::write(&path, [b"rclinc-state-1\n", rest].concat()).unwrap();
         assert_eq!(data.load_state(&key).unwrap(), state);
 
+        // Format 2 lacks only the last one.
         let device = DeviceId::from_bytes([8; 32]);
         let address = "[2001:db8::7]:7420".parse().unwrap();
         state.addresses.insert(device, address);
+        let frame = encode_frame(&state, MAX_STATE_BYTES).unwrap();
+        let rest = frame[HEADER_BYTES..].strip_suffix(&[0]).unwrap();
+        fs::write(&path, [b"rclinc-state-2\n", rest].concat()).unwrap();
+        assert_eq!(data.load_state(&key).unwrap(), state);
+
+        state.pause = Some(Pause { until: Some(7) });
         data.save_state(&state).unwrap();
-        assert!(fs::read(&path).unwrap().starts_with(b"rclinc-state-2\n"));
+        assert!(fs::read(&path).unwrap().starts_with(b"rclinc-state-3\n"));
         assert_eq!(data.load_state(&key).unwrap(), state);
     }
 
@@ -216,7 +225,8 @@ mod tests {
             b"something else",
             b"rclinc-state-1\n\xff\xff",
             b"rclinc-state-2\n\xff\xff",
-            b"rclinc-state-3\n",
+            b"rclinc-state-3\n\xff\xff",
+            b"rclinc-state-4\n",
         ];
         for content in contents {
             fs::write(directory.path().join(STATE_FILE), content).unwrap();

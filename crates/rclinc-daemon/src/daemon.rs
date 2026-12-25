@@ -1,14 +1,17 @@
 //! The running daemon: one task that feeds the engine and does what it says.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use anyhow::Context;
 use rclinc_clipboard::{
     ClipboardBackend, ClipboardChange, Health, OnChange, platform::ControlListener,
 };
 use rclinc_core::{
-    Action, Command, CommandError, DeviceId, DeviceName, Engine, Event, GroupStatus, Input,
-    PAIRING_WINDOW, PairingCode, PeerAddr, Severity,
+    Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
+    Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity,
 };
 use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers};
 use tokio::{
@@ -24,6 +27,10 @@ use crate::{
     report,
 };
 
+/// The system clock can be changed, and sleeping stands still on some systems while
+/// the computer sleeps. So a pause looks at the clock at least this often.
+const CLOCK_CHECK: Duration = Duration::from_secs(5);
+
 /// Creates the clipboard backend once the receiver of its reports is known.
 pub type ClipboardFactory = Box<dyn FnOnce(OnChange) -> Box<dyn ClipboardBackend> + Send>;
 
@@ -35,6 +42,8 @@ pub struct DaemonSetup {
     pub clipboard: ClipboardFactory,
     /// How to reach other devices.
     pub network: NetConfig,
+    /// Which way texts travel.
+    pub direction: Direction,
 }
 
 /// Handle to a running daemon. Dropping it without [`Daemon::stop`] stops the
@@ -53,18 +62,22 @@ impl Daemon {
             data_dir,
             clipboard,
             network,
+            direction,
         } = setup;
         let key = data_dir.load_or_create_key()?;
         let state = data_dir.load_state(&key)?;
-        let engine = Engine::new(key.clone(), state).context("the state file is inconsistent")?;
+        let mut engine =
+            Engine::new(key.clone(), state).context("the state file is inconsistent")?;
+        engine.set_direction(direction);
         let listener =
             ControlListener::bind(data_dir.path()).context("cannot open the control channel")?;
         let (network, net_events) = Network::start(&key, &network).await?;
         let address = network.local_addr();
 
         let (change_sender, changes) = mpsc::unbounded_channel();
+        let from_backend = change_sender.clone();
         let clipboard = clipboard(Arc::new(move |change| {
-            let _ = change_sender.send(change);
+            let _ = from_backend.send(FromClipboard::Changed(change));
         }));
         let (request_sender, requests) = mpsc::channel(16);
         let server = tokio::spawn(control::serve(listener, request_sender));
@@ -75,6 +88,9 @@ impl Daemon {
             engine,
             network,
             clipboard,
+            to_self: change_sender,
+            resuming: None,
+            resumes: 0,
             events: EventLog::default(),
             sponsoring: None,
             joins: JoinSet::new(),
@@ -123,11 +139,29 @@ impl Daemon {
     }
 }
 
+/// What comes from the clipboard backend, in the order in which it happened.
+enum FromClipboard {
+    Changed(ClipboardChange),
+    /// Everything up to the attempt to resume with this number has been reported.
+    CaughtUp(u64),
+}
+
+/// A pause that is about to end.
+struct Resuming {
+    number: u64,
+    /// Those who asked for it.
+    senders: Vec<oneshot::Sender<Response>>,
+}
+
 struct Running {
     data_dir: DataDir,
     engine: Engine,
     network: Network,
     clipboard: Box<dyn ClipboardBackend>,
+    to_self: mpsc::UnboundedSender<FromClipboard>,
+    resuming: Option<Resuming>,
+    /// How many attempts to resume there were.
+    resumes: u64,
     events: EventLog,
     /// What the network was last told.
     peers: Peers,
@@ -147,20 +181,38 @@ impl Running {
     async fn run(
         mut self,
         mut net_events: mpsc::Receiver<NetEvent>,
-        mut changes: mpsc::UnboundedReceiver<ClipboardChange>,
+        mut changes: mpsc::UnboundedReceiver<FromClipboard>,
         mut requests: mpsc::Receiver<PendingRequest>,
         mut stopped: oneshot::Receiver<()>,
     ) -> (DataDir, anyhow::Result<()>) {
         self.update_peers();
+        // The backend has just been opened and does not report what is there already.
+        let actions = self.engine.handle(Input::TimeIs(now()));
+        let mut step = self.perform(actions);
         let result = loop {
-            let step = tokio::select! {
+            if step.is_err() {
+                break step;
+            }
+            let pause = self.engine.pause();
+            step = tokio::select! {
                 _ = &mut stopped => break Ok(()),
                 Some(event) = net_events.recv() => self.on_net_event(event),
-                Some(change) = changes.recv() => self.on_clipboard_change(change),
+                Some(message) = changes.recv() => match message {
+                    FromClipboard::Changed(change) => self.on_clipboard_change(change),
+                    FromClipboard::CaughtUp(number) => self.on_caught_up(number),
+                },
+                () = pause_over(pause), if self.resuming.is_none() => {
+                    self.start_resuming(None);
+                    Ok(())
+                }
                 Some(joined) = self.joins.join_next() => self.on_joined(joined),
                 Some((request, sender)) = requests.recv() => match request {
                     Request::PairJoin { code, peer } => {
                         self.start_joining(code, peer, sender);
+                        Ok(())
+                    }
+                    Request::Command(Command::Resume) if pause.is_some() => {
+                        self.start_resuming(Some(sender));
                         Ok(())
                     }
                     request => self.answer(request).map(|response| {
@@ -168,9 +220,6 @@ impl Running {
                     }),
                 },
             };
-            if step.is_err() {
-                break step;
-            }
         };
         drop(net_events);
         self.network.shutdown().await;
@@ -320,6 +369,38 @@ impl Running {
         Ok(())
     }
 
+    /// Ends the pause as soon as every change made during it has been reported, so
+    /// that none of them passes for a later one.
+    fn start_resuming(&mut self, sender: Option<oneshot::Sender<Response>>) {
+        if let Some(resuming) = &mut self.resuming {
+            resuming.senders.extend(sender);
+            return;
+        }
+        self.resumes += 1;
+        let number = self.resumes;
+        self.resuming = Some(Resuming {
+            number,
+            senders: sender.into_iter().collect(),
+        });
+        let to_self = self.to_self.clone();
+        self.clipboard.catch_up(Box::new(move || {
+            let _ = to_self.send(FromClipboard::CaughtUp(number));
+        }));
+    }
+
+    fn on_caught_up(&mut self, number: u64) -> anyhow::Result<()> {
+        // Another pause may have begun in the meantime.
+        let current = self.resuming.take_if(|resuming| resuming.number == number);
+        let Some(resuming) = current else {
+            return Ok(());
+        };
+        let response = self.execute(Command::Resume, Response::Done)?;
+        for sender in resuming.senders {
+            let _ = sender.send(response.clone());
+        }
+        Ok(())
+    }
+
     fn on_clipboard_change(&mut self, change: ClipboardChange) -> anyhow::Result<()> {
         let actions = self.engine.handle(Input::ClipboardChanged {
             text: change.text,
@@ -366,6 +447,17 @@ impl Running {
         }
     }
 
+    /// Carries out a command and returns `done` if that works.
+    fn execute(&mut self, command: Command, done: Response) -> anyhow::Result<Response> {
+        Ok(match self.engine.execute(command) {
+            Ok(actions) => {
+                self.perform(actions)?;
+                done
+            }
+            Err(error) => Response::Failed(error.to_string()),
+        })
+    }
+
     fn answer(&mut self, request: Request) -> anyhow::Result<Response> {
         Ok(match request {
             Request::Status => {
@@ -407,16 +499,38 @@ impl Running {
                     }
                     _ => Response::Done,
                 };
-                match self.engine.execute(command) {
-                    Ok(actions) => {
-                        self.perform(actions)?;
-                        done
+                if matches!(command, Command::Pause(_))
+                    && let Some(resuming) = self.resuming.take()
+                {
+                    for sender in resuming.senders {
+                        let again = "synchronisation was paused again in the meantime";
+                        let _ = sender.send(Response::Failed(again.to_owned()));
                     }
-                    Err(error) => Response::Failed(error.to_string()),
                 }
+                self.execute(command, done)?
             }
             request => answer_from_engine(&self.engine, &request),
         })
+    }
+}
+
+/// Milliseconds since 1970 according to the system clock.
+pub(crate) fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX))
+}
+
+/// Returns when a pause with a time limit is over, and never for any other.
+async fn pause_over(pause: Option<Pause>) {
+    let Some(until) = pause.and_then(|pause| pause.until) else {
+        return std::future::pending().await;
+    };
+    loop {
+        let left = Duration::from_millis(until.saturating_sub(now()));
+        if left.is_zero() {
+            return;
+        }
+        tokio::time::sleep(left.min(CLOCK_CHECK)).await;
     }
 }
 
@@ -444,7 +558,13 @@ pub(crate) fn answer_offline(data_dir: &DataDir, request: Request) -> anyhow::Re
     let key = data_dir.load_or_create_key()?;
     let state = data_dir.load_state(&key)?;
     let mut engine = Engine::new(key, state).context("the state file is inconsistent")?;
+    // Saved by whatever saves the state next.
+    engine.handle(Input::TimeIs(now()));
     match request {
+        Request::Status => {
+            engine.set_direction(data_dir.load_config()?.sync.direction);
+            Ok(answer_from_engine(&engine, &Request::Status))
+        }
         // The history lives in the daemon's memory.
         Request::History { .. } | Request::Command(Command::Push(_) | Command::Copy(_)) => {
             Ok(answer_from_engine(&engine, &Request::Events))

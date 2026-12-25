@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rclinc_core::{ClipText, Sensitivity};
 use tokio::sync::watch;
 
-use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError};
+use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError};
 
 /// A simulated clipboard. Clones share the same content.
 ///
@@ -19,6 +19,8 @@ struct Shared {
     content: watch::Sender<Option<ClipText>>,
     writes: Mutex<Vec<ClipText>>,
     on_change: Mutex<Option<OnChange>>,
+    /// Reported when the backend catches up.
+    unnoticed: Mutex<Option<ClipboardChange>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -41,6 +43,13 @@ impl MockClipboard {
     /// The user copies a text.
     pub fn copy(&self, text: &str, sensitivity: Sensitivity) {
         self.set(ClipText::new(text), sensitivity);
+    }
+
+    /// The user copies a text, but the platform has not told the backend yet.
+    pub fn copy_unnoticed(&self, text: &str, sensitivity: Sensitivity) {
+        let text = ClipText::new(text);
+        self.0.content.send_replace(Some(text.clone()));
+        *lock(&self.0.unnoticed) = Some(ClipboardChange { text, sensitivity });
     }
 
     /// The present content.
@@ -66,8 +75,12 @@ impl MockClipboard {
 
     fn set(&self, text: ClipText, sensitivity: Sensitivity) {
         self.0.content.send_replace(Some(text.clone()));
+        self.report(ClipboardChange { text, sensitivity });
+    }
+
+    fn report(&self, change: ClipboardChange) {
         if let Some(on_change) = lock(&self.0.on_change).as_ref() {
-            on_change(ClipboardChange { text, sensitivity });
+            on_change(change);
         }
     }
 }
@@ -77,6 +90,12 @@ impl ClipboardBackend for MockClipboard {
         lock(&self.0.writes).push(text.clone());
         self.set(text.clone(), Sensitivity::NotSensitive);
         Ok(())
+    }
+
+    fn catch_up(&self, done: Done) {
+        let unnoticed = lock(&self.0.unnoticed).take();
+        unnoticed.into_iter().for_each(|change| self.report(change));
+        done();
     }
 
     fn status(&self) -> BackendStatus {

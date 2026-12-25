@@ -2,7 +2,9 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use rclinc_core::{ClipText, DeviceId, DeviceName, Engine, GroupStatus, LamportTs};
+use rclinc_core::{
+    ClipText, DeviceId, DeviceName, Direction, Engine, GroupStatus, LamportTs, Pause,
+};
 use rclinc_net::{PathKind, PeerPath};
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +35,12 @@ pub struct StatusReport {
     pub dropped_clock_exhausted: u64,
     /// Texts synchronised by a backend that cannot recognise sensitive ones.
     pub unknown_sensitivity: u64,
+    /// Clipboard changes not looked at because of a pause or the direction.
+    pub ignored: u64,
+    /// Which way texts travel while there is no pause.
+    pub direction: Direction,
+    /// The pause in progress.
+    pub pause: Option<Pause>,
 }
 
 /// Relation of the device to a group.
@@ -157,6 +165,9 @@ pub(crate) fn status(
         dropped_too_large: counters.too_large,
         dropped_clock_exhausted: counters.clock_exhausted,
         unknown_sensitivity: counters.unknown_sensitivity,
+        ignored: counters.ignored,
+        direction: engine.direction(),
+        pause: engine.pause(),
     }
 }
 

@@ -5,7 +5,7 @@
 use std::{path::Path, time::Duration};
 
 use rclinc_clipboard::MockClipboard;
-use rclinc_core::{Command, DeviceId, DeviceName, PairingCode};
+use rclinc_core::{Command, DeviceId, DeviceName, Direction, PairingCode};
 use rclinc_daemon::{
     Daemon, DaemonSetup, DataDir,
     control::{
@@ -26,6 +26,7 @@ pub const PATIENCE: Duration = Duration::from_secs(30);
 pub struct Device {
     pub directory: TempDir,
     pub clipboard: MockClipboard,
+    pub direction: Direction,
     network: NetConfig,
     daemon: Option<Daemon>,
 }
@@ -39,6 +40,7 @@ impl Device {
         let mut device = Self {
             directory: tempfile::tempdir().unwrap(),
             clipboard: MockClipboard::new(),
+            direction: Direction::default(),
             network,
             daemon: None,
         };
@@ -52,6 +54,7 @@ impl Device {
             data_dir: DataDir::open(self.path()).unwrap().unwrap(),
             clipboard: Box::new(move |on_change| clipboard.backend(on_change)),
             network: self.network.clone(),
+            direction: self.direction,
         };
         let daemon = Daemon::start(setup).await.unwrap();
         if let Some(lookup) = &self.network.known_addresses {

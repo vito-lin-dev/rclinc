@@ -2,7 +2,7 @@
 
 mod support;
 
-use rclinc_core::{ClipText, Command, ContentHash, Selection, Sensitivity};
+use rclinc_core::{ClipText, Command, ContentHash, Direction, Pause, Selection, Sensitivity};
 use rclinc_daemon::{
     DataDir,
     control::{GroupReport, Request, Response, request},
@@ -125,5 +125,104 @@ async fn an_older_text_can_be_copied_again() {
     for device in [&a, &b] {
         assert_eq!(device.texts().await, ["one", "three", "two"]);
     }
+    tokio::join!(a.stop(), b.stop());
+}
+
+const FOREVER: Command = Command::Pause(Pause { until: None });
+
+#[tokio::test]
+async fn invariant_s17_what_was_copied_during_a_pause_is_not_sent_after_it() {
+    let (mut a, mut b) = two_devices().await;
+    a.command(FOREVER).await;
+    a.clipboard.copy("noticed", Sensitivity::NotSensitive);
+    a.wait_for_status(|status| status.ignored == 1).await;
+    // The report of this one is still under way when the pause ends.
+    a.clipboard
+        .copy_unnoticed("private", Sensitivity::NotSensitive);
+    a.command(Command::Resume).await;
+    let status = a.status().await;
+    assert_eq!((status.pause, status.ignored, status.history), (None, 2, 0));
+
+    a.clipboard.copy("afterwards", Sensitivity::NotSensitive);
+    b.wait_for_text("afterwards").await;
+    for device in [&a, &b] {
+        assert_eq!(device.texts().await, ["afterwards"]);
+    }
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn a_paused_daemon_stays_paused_after_a_restart() {
+    let (mut a, mut b) = two_devices().await;
+    b.command(FOREVER).await;
+    b.stop().await;
+    b.start().await;
+    assert_eq!(b.status().await.pause, Some(Pause { until: None }));
+    a.clipboard.copy("text", Sensitivity::NotSensitive);
+    b.wait_for_status(|status| status.history == 1).await;
+    assert_eq!(b.clipboard.writes(), []);
+
+    let push = Request::Command(Command::Push(ClipText::new("pushed")));
+    let refused = b.request(push).await;
+    assert!(matches!(refused, Response::Failed(why) if why.contains("rclinc resume")));
+
+    // Resuming does not bring back what came in during the pause.
+    b.command(Command::Resume).await;
+    a.clipboard.copy("next", Sensitivity::NotSensitive);
+    b.wait_for_text("next").await;
+    assert_eq!(b.clipboard.writes(), [ClipText::new("next")]);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn a_pause_ends_at_its_time() {
+    let mut device = Device::new(&MemoryLookup::new()).await;
+    let pause = |until| Command::Pause(Pause { until: Some(until) });
+    device.command(pause(u64::MAX)).await;
+    let status = device.status().await;
+    assert_eq!(
+        status.pause,
+        Some(Pause {
+            until: Some(u64::MAX)
+        })
+    );
+    // Long ago.
+    device.command(pause(1)).await;
+    device
+        .wait_for_status(|status| status.pause.is_none())
+        .await;
+
+    // The same if nobody was there to notice.
+    device.stop().await;
+    {
+        let data_dir = DataDir::open(device.path()).unwrap().unwrap();
+        let key = data_dir.load_or_create_key().unwrap();
+        let mut state = data_dir.load_state(&key).unwrap();
+        assert_eq!(state.pause, None);
+        state.pause = Some(Pause { until: Some(1) });
+        data_dir.save_state(&state).unwrap();
+    }
+    device.start().await;
+    assert_eq!(device.status().await.pause, None);
+    device.stop().await;
+}
+
+#[tokio::test]
+async fn the_direction_reaches_the_engine() {
+    let (mut a, mut b) = two_devices().await;
+    for (device, direction) in [
+        (&mut a, Direction::SendOnly),
+        (&mut b, Direction::ReceiveOnly),
+    ] {
+        device.stop().await;
+        device.direction = direction;
+        device.start().await;
+        assert_eq!(device.status().await.direction, direction);
+    }
+    b.clipboard.copy("stays", Sensitivity::NotSensitive);
+    b.wait_for_status(|status| status.ignored == 1).await;
+    a.clipboard.copy("travels", Sensitivity::NotSensitive);
+    b.wait_for_text("travels").await;
+    assert_eq!(a.texts().await, ["travels"]);
     tokio::join!(a.stop(), b.stop());
 }

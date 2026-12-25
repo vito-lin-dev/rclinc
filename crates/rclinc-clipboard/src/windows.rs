@@ -8,7 +8,7 @@ use std::{
     slice,
     sync::{
         Arc, Mutex, PoisonError,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, SendError, Sender, channel},
     },
     thread,
     time::Duration,
@@ -34,7 +34,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-    BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError,
+    BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError,
     testing::Marking,
 };
 
@@ -50,8 +50,15 @@ const TEXT_FORMAT: u32 = CF_UNICODETEXT as u32;
 /// Marks content that clipboard monitors must not process.
 const EXCLUDE_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
 
+/// What the thread is asked to do.
+enum Job {
+    Write(ClipText),
+    /// Call this. The request comes after the messages about earlier changes.
+    CatchUp(Done),
+}
+
 struct WindowsClipboard {
-    queue: Sender<ClipText>,
+    queue: Sender<Job>,
     /// The window handle as a number, since raw pointers cannot be shared.
     window: isize,
     health: Arc<Mutex<Health>>,
@@ -99,10 +106,21 @@ impl WindowsClipboard {
 
 impl ClipboardBackend for WindowsClipboard {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
-        if self.queue.send(text.clone()).is_ok() && self.wake() {
+        if self.queue.send(Job::Write(text.clone())).is_ok() && self.wake() {
             Ok(())
         } else {
             Err(WriteError("the clipboard thread has ended".to_owned()))
+        }
+    }
+
+    fn catch_up(&self, done: Done) {
+        match self.queue.send(Job::CatchUp(done)) {
+            Ok(()) => {
+                self.wake();
+            }
+            // Without the thread there will be no more reports.
+            Err(SendError(Job::CatchUp(done))) => done(),
+            Err(SendError(Job::Write(_))) => {}
         }
     }
 
@@ -226,7 +244,7 @@ impl Listener {
     }
 
     /// Handles messages until the backend is dropped.
-    fn run(&mut self, incoming: &Receiver<ClipText>, on_change: &OnChange, health: &Mutex<Health>) {
+    fn run(&mut self, incoming: &Receiver<Job>, on_change: &OnChange, health: &Mutex<Health>) {
         let set_health = |problem: Option<String>| {
             *health.lock().unwrap_or_else(PoisonError::into_inner) = match problem {
                 None => Health::Good,
@@ -252,7 +270,8 @@ impl Listener {
                 },
                 WAKE => loop {
                     match incoming.try_recv() {
-                        Ok(text) => set_health(self.write(&text).err()),
+                        Ok(Job::Write(text)) => set_health(self.write(&text).err()),
+                        Ok(Job::CatchUp(done)) => done(),
                         Err(std::sync::mpsc::TryRecvError::Empty) => break,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
                     }

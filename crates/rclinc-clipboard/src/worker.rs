@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
-        mpsc::{RecvTimeoutError, Sender, channel},
+        mpsc::{RecvTimeoutError, SendError, Sender, channel},
     },
     thread,
     time::Duration,
@@ -11,7 +11,7 @@ use std::{
 
 use rclinc_core::ClipText;
 
-use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError};
+use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError};
 
 /// Pause between two checks.
 pub(crate) const CHECK_INTERVAL: Duration = Duration::from_millis(500);
@@ -33,9 +33,16 @@ pub(crate) trait Platform {
     fn health(&self) -> Health;
 }
 
+/// What the thread is asked to do between its checks.
+enum Job {
+    Write(ClipText),
+    /// Check right now, then call this.
+    CatchUp(Done),
+}
+
 struct WorkerBackend {
     name: &'static str,
-    writes: Sender<ClipText>,
+    jobs: Sender<Job>,
     health: Arc<Mutex<Health>>,
 }
 
@@ -47,7 +54,7 @@ pub(crate) fn start<P: Platform>(
     open: impl FnOnce() -> Result<P, String> + Send + 'static,
     on_change: OnChange,
 ) -> Result<Box<dyn ClipboardBackend>, String> {
-    let (writes, incoming) = channel::<ClipText>();
+    let (jobs, incoming) = channel();
     let (opened, result) = channel();
     let health = Arc::new(Mutex::new(Health::Good));
     let shared_health = health.clone();
@@ -72,8 +79,10 @@ pub(crate) fn start<P: Platform>(
         publish(&platform, &write_problem);
         let _ = opened.send(Ok(()));
         loop {
+            let mut done = None;
             match incoming.recv_timeout(interval) {
-                Ok(text) => write_problem = platform.write(&text).err(),
+                Ok(Job::Write(text)) => write_problem = platform.write(&text).err(),
+                Ok(Job::CatchUp(call)) => done = Some(call),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -88,6 +97,9 @@ pub(crate) fn start<P: Platform>(
             if let Some(change) = change {
                 on_change(change);
             }
+            if let Some(done) = done {
+                done();
+            }
         }
     };
     thread::Builder::new()
@@ -98,18 +110,21 @@ pub(crate) fn start<P: Platform>(
         .recv()
         .unwrap_or_else(|_| Err("the clipboard thread crashed".to_owned()))
         .map_err(|problem| format!("{name}: {problem}"))?;
-    Ok(Box::new(WorkerBackend {
-        name,
-        writes,
-        health,
-    }))
+    Ok(Box::new(WorkerBackend { name, jobs, health }))
 }
 
 impl ClipboardBackend for WorkerBackend {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
-        self.writes
-            .send(text.clone())
+        self.jobs
+            .send(Job::Write(text.clone()))
             .map_err(|_| WriteError("the clipboard thread has ended".to_owned()))
+    }
+
+    fn catch_up(&self, done: Done) {
+        // Without the thread there will be no more reports.
+        if let Err(SendError(Job::CatchUp(done))) = self.jobs.send(Job::CatchUp(done)) {
+            done();
+        }
     }
 
     fn status(&self) -> BackendStatus {
@@ -173,11 +188,18 @@ mod tests {
     }
 
     fn start_fake(content: &Content) -> (Box<dyn ClipboardBackend>, Receiver<String>) {
+        start_slow_fake(content, Duration::from_millis(1))
+    }
+
+    fn start_slow_fake(
+        content: &Content,
+        interval: Duration,
+    ) -> (Box<dyn ClipboardBackend>, Receiver<String>) {
         let (sender, reports) = channel();
         let content = content.clone();
         let backend = start(
             "fake",
-            Duration::from_millis(1),
+            interval,
             move || Ok(Fake { content, seen: 0 }),
             Arc::new(move |change: ClipboardChange| {
                 let _ = sender.send(change.text.as_str().to_owned());
@@ -200,6 +222,20 @@ mod tests {
         // The thread ends with the backend.
         drop(backend);
         assert!(reports.recv_timeout(PATIENCE).is_err());
+    }
+
+    #[test]
+    fn catching_up_reports_first_and_does_not_wait_for_the_next_check() {
+        let content = Content::default();
+        let (backend, reports) = start_slow_fake(&content, Duration::from_secs(3600));
+        let (sender, done) = channel();
+        set(&content, "just copied");
+        for _ in 0..2 {
+            let sender = sender.clone();
+            backend.catch_up(Box::new(move || sender.send(()).unwrap()));
+            done.recv_timeout(PATIENCE).unwrap();
+        }
+        assert_eq!(reports.try_iter().collect::<Vec<_>>(), ["just copied"]);
     }
 
     #[test]

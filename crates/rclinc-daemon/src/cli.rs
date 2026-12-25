@@ -11,8 +11,8 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
 use rclinc_core::{
-    ClipText, Command, DeviceId, DeviceName, HashPrefix, MAX_TEXT_BYTES, PAIRING_WINDOW,
-    PairingCode, PeerAddr, Selection, parse_address,
+    ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIRING_WINDOW,
+    PairingCode, Pause, PeerAddr, Selection, parse_address,
 };
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -22,7 +22,7 @@ use crate::{
         self, GroupReport, HistoryReport, LoggedEvent, PairingReport, PeerReport, Request,
         Response, StatusReport,
     },
-    daemon::answer_offline,
+    daemon::{answer_offline, now},
     logging::LogSettings,
 };
 
@@ -100,6 +100,17 @@ enum Subcommands {
         #[arg(long)]
         cascade: bool,
     },
+    /// Stop sending and receiving texts until `resume`, also after a restart.
+    ///
+    /// The history still follows the other devices, and revocations and `clear` still
+    /// take effect.
+    Pause {
+        /// Resume after this time: a number followed by s, m or h.
+        #[arg(long = "for", value_name = "TIME", value_parser = parse_time)]
+        time: Option<Duration>,
+    },
+    /// End a pause.
+    Resume,
     /// Show recent events.
     Events,
     /// Send a text from standard input, as if it had been copied here.
@@ -236,12 +247,36 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         Subcommands::Revoke { device, cascade } => {
             Request::Command(Command::Revoke { device, cascade })
         }
+        Subcommands::Pause { time } => Request::Command(Command::Pause(Pause {
+            until: time.map(|time| {
+                let time = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+                now().saturating_add(time)
+            }),
+        })),
+        Subcommands::Resume => Request::Command(Command::Resume),
         Subcommands::Events => Request::Events,
         Subcommands::Push { text } => Request::Command(Command::Push(match text {
             Some(text) => ClipText::new(text),
             None => read_text(io::stdin().lock())?,
         })),
     })
+}
+
+/// Reads a time such as `90s`, `30m` or `2h`.
+fn parse_time(text: &str) -> Result<Duration, String> {
+    let time = || {
+        let (number, unit) = text.split_at_checked(text.len().checked_sub(1)?)?;
+        let seconds = match unit {
+            "s" => 1,
+            "m" => 60,
+            "h" => 3600,
+            _ => return None,
+        };
+        let digits = number.chars().all(|c| c.is_ascii_digit());
+        let number: u64 = number.parse().ok().filter(|number| digits && *number > 0)?;
+        Some(Duration::from_secs(number.checked_mul(seconds)?))
+    };
+    time().ok_or_else(|| "a time is a whole number followed by s, m or h, like 30m".to_owned())
 }
 
 /// Reads a text, but never much more than may be sent.
@@ -323,6 +358,7 @@ async fn run_daemon(path: &Path) -> anyhow::Result<()> {
         data_dir,
         clipboard: Box::new(move |on_change| rclinc_clipboard::open(&options, &on_change)),
         network: config.network()?,
+        direction: config.sync.direction,
     };
     Daemon::start(setup)
         .await?
@@ -354,7 +390,7 @@ fn print(response: Response) -> anyhow::Result<()> {
         }
         Response::Pairing(PairingReport::Expired) => bail!("the code is no longer valid"),
         Response::Paired(sponsor) => format!("paired, joining the group through {sponsor}\n"),
-        Response::Status(status) => format_status(&status),
+        Response::Status(status) => format_status(&status, now()),
         Response::Peers(peers) => peers.iter().map(format_peer).collect(),
         Response::History(entries) => (1..).zip(&entries).map(format_entry).collect(),
         Response::Copied { length, hash } => format!("copied {length} bytes  {hash}\n"),
@@ -378,7 +414,7 @@ fn write_out(text: &str) -> anyhow::Result<()> {
     }
 }
 
-fn format_status(status: &StatusReport) -> String {
+fn format_status(status: &StatusReport, now: u64) -> String {
     let group = match status.group {
         GroupReport::None => "not in a group".to_owned(),
         GroupReport::Joining(peer) => format!("joining through {peer}"),
@@ -403,6 +439,28 @@ fn format_status(status: &StatusReport) -> String {
         0 => String::new(),
         count => format!(", {count} because the logical clock is used up (see the README)"),
     };
+    let ignored = match status.ignored {
+        0 => String::new(),
+        count => format!(", {count} while paused or receive-only"),
+    };
+    let direction = match status.direction {
+        Direction::Both => "both directions",
+        Direction::SendOnly => "send-only",
+        Direction::ReceiveOnly => "receive-only",
+    };
+    let pause = match status.pause {
+        None => String::new(),
+        Some(Pause { until: None }) => ", PAUSED until `rclinc resume`".to_owned(),
+        Some(Pause { until: Some(until) }) => {
+            let left = until.saturating_sub(now).div_ceil(1000);
+            let left = if left < 60 {
+                format!("{left}s")
+            } else {
+                format!("{}h {:02}m", left / 3600, left % 3600 / 60)
+            };
+            format!(", PAUSED for another {left}")
+        }
+    };
     let peers = status.peers.iter();
     let peers: String = peers
         .map(|peer| format!("member     {}  {}\n", peer.name, format_connection(peer)))
@@ -413,8 +471,9 @@ fn format_status(status: &StatusReport) -> String {
          group      {group}\n\
          {peers}\
          clipboard  {clipboard}\n\
+         sync       {direction}{pause}\n\
          history    {} entries\n\
-         dropped    {} sensitive, {} too large{clock}\n\
+         dropped    {} sensitive, {} too large{clock}{ignored}\n\
          unchecked  {} texts whose sensitivity the backend could not determine\n",
         status.id,
         status.name,
@@ -572,7 +631,7 @@ mod tests {
         assert!(format_peer(&peers[1]).ends_with("  set address 192.0.2.7:7420\n"));
         assert!(!format_peer(&peers[0]).contains("address"));
         assert!(format_peer(&peers[1]).contains("  far  online (relay, 85.0 ms)  "));
-        let status = format_status(&StatusReport {
+        let mut status = StatusReport {
             id: DeviceId::from_bytes([2; 32]),
             name: name("here"),
             group: GroupReport::Member,
@@ -585,16 +644,58 @@ mod tests {
             dropped_too_large: 0,
             dropped_clock_exhausted: 0,
             unknown_sensitivity: 0,
-        });
+            ignored: 0,
+            direction: Direction::Both,
+            pause: None,
+        };
+        let text = format_status(&status, 0);
         let expected = "\
             group      5 members, 3 of them connected\n\
             member     near  online (direct, 1.2 ms)\n\
             member     far  online (relay, 85.0 ms)\n\
             member     switching  online\n\
             member     away  offline\n\
-            clipboard  -\n";
-        assert!(status.contains(expected), "{status}");
-        assert!(!status.contains("clock"));
+            clipboard  -\n\
+            sync       both directions\n";
+        assert!(text.contains(expected), "{text}");
+        assert!(!text.contains("clock") && !text.contains("paused"));
+
+        status.direction = Direction::ReceiveOnly;
+        status.ignored = 3;
+        let mut line = |until, now| {
+            status.pause = Some(Pause { until });
+            let text = format_status(&status, now);
+            assert!(text.contains(", 3 while paused or receive-only\n"));
+            let line = text
+                .lines()
+                .find_map(|line| line.strip_prefix("sync       "));
+            line.unwrap().to_owned()
+        };
+        let forever = "receive-only, PAUSED until `rclinc resume`";
+        assert_eq!(line(None, 0), forever);
+        for (left, expected) in [
+            (0, "0s"),
+            (1, "1s"),
+            (59_000, "59s"),
+            (60_000, "0h 01m"),
+            (7_260_000, "2h 01m"),
+        ] {
+            let expected = format!("receive-only, PAUSED for another {expected}");
+            assert_eq!(line(Some(5_000 + left), 5_000), expected);
+        }
+    }
+
+    #[test]
+    fn times_are_whole_numbers_with_a_unit() {
+        for (text, seconds) in [("90s", 90), ("30m", 1_800), ("2h", 7_200)] {
+            assert_eq!(parse_time(text), Ok(Duration::from_secs(seconds)));
+        }
+        let too_much = format!("{}h", u64::MAX);
+        for text in [
+            "", "m", "30", "0s", "-1m", "+1m", "1.5h", "1 h", "1d", "1分", &too_much,
+        ] {
+            assert!(parse_time(text).is_err(), "{text}");
+        }
     }
 
     #[test]

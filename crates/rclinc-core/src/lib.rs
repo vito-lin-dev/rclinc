@@ -10,6 +10,7 @@ mod clock;
 pub mod codec;
 mod connection;
 mod device;
+mod direction;
 mod engine;
 mod event;
 mod hex;
@@ -24,6 +25,7 @@ pub use address::{ParseAddressError, ParsePeerAddrError, PeerAddr, parse_address
 pub use clock::{ClockExhausted, LamportClock, LamportTs};
 pub use connection::{CONNECT_TIMEOUT, Keep, MAX_RETRY_DELAY, choose_connection, retry_delay};
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
+pub use direction::{Direction, Pause};
 pub use engine::{
     Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState, Selection,
 };

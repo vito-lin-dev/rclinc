@@ -59,6 +59,9 @@ pub struct BackendStatus {
     pub health: Health,
 }
 
+/// Called once, from any thread.
+pub type Done = Box<dyn FnOnce() + Send>;
+
 /// Writing to the clipboard failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("cannot write to the clipboard: {0}")]
@@ -73,6 +76,13 @@ pub struct WriteError(pub String);
 pub trait ClipboardBackend: Send {
     /// Puts a text into the clipboard. May return before it is visible.
     fn write(&self, text: &ClipText) -> Result<(), WriteError>;
+
+    /// Reports whatever has changed up to now, then calls `done`.
+    ///
+    /// Backends that hear about changes at once have nothing left to report.
+    fn catch_up(&self, done: Done) {
+        done();
+    }
 
     /// Name and health.
     fn status(&self) -> BackendStatus;

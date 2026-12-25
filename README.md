@@ -123,6 +123,8 @@ device who joined and who let it in.
 | `rclinc history [--show]` | List the history; the texts only with `--show` |
 | `rclinc copy <number>` | Put a text from the history into the clipboard again; 1 is the newest |
 | `rclinc copy --hash <prefix>` | The same, by the beginning of the hash that `history` shows |
+| `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
+| `rclinc resume` | End the pause |
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
@@ -144,6 +146,13 @@ on the computer can see it in the list of processes.
 `copy` treats an older text as if you had copied it once more: it becomes the newest
 entry on all devices. The newest entry itself only goes to the clipboard of this
 device. The command prints length and hash, not the text.
+
+A pause goes on after a restart of the daemon. During it, the history still follows the
+other devices, but nothing goes to the clipboard, and what you copy stays here: it is
+not sent later either. When the pause ends, the clipboard stays as it is.
+[`sync.direction`](#settings) does the same for one direction permanently. Revocations
+and `clear` always take effect at once, whatever is set. `push` does not work while
+nothing is sent, and `copy` then only writes to the clipboard here.
 
 All commands accept `--data-dir <dir>`.
 
@@ -171,6 +180,9 @@ in it; these are the defaults:
 ```toml
 [clipboard]
 backend = "auto"   # auto, none, x11, data-control, gnome, windows, macos
+
+[sync]
+direction = "both"   # both, send-only, receive-only
 
 [windows]
 exclude_from_history = false   # keep received texts out of Win+V

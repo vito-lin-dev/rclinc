@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::{
-    ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Event, HashPrefix, Hello,
-    History, Item, ItemError, LamportClock, LamportTs, Membership, MembershipChange,
-    MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, PeerAddr, Record, Refusal,
-    Sensitivity, check_local_text,
+    ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Direction, Event,
+    HashPrefix, Hello, History, Item, ItemError, LamportClock, LamportTs, Membership,
+    MembershipChange, MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, Pause,
+    PeerAddr, Record, Refusal, Sensitivity, check_local_text,
 };
 
 /// How many of our own clipboard writes may await their change report.
@@ -38,6 +38,9 @@ pub struct PersistentState {
     pub joining: Option<DeviceId>,
     /// Where the user says other members are. Never sent to anyone.
     pub addresses: BTreeMap<DeviceId, SocketAddr>,
+    /// Set while the user has paused synchronisation, so that a restart does not
+    /// quietly resume it.
+    pub pause: Option<Pause>,
 }
 
 impl PersistentState {
@@ -50,6 +53,7 @@ impl PersistentState {
             records: Vec::new(),
             joining: None,
             addresses: BTreeMap::new(),
+            pause: None,
         }
     }
 }
@@ -75,6 +79,8 @@ pub enum Input {
         /// The message.
         message: Message,
     },
+    /// The present time in milliseconds since 1970. Only a pause depends on it.
+    TimeIs(u64),
 }
 
 /// Something the user asked for.
@@ -114,6 +120,11 @@ pub enum Command {
     Push(ClipText),
     /// Put a text from the history into the clipboard again.
     Copy(Selection),
+    /// Let no texts through, in neither direction.
+    Pause(Pause),
+    /// End the pause. The caller must have passed on all earlier changes of the
+    /// clipboard before.
+    Resume,
 }
 
 /// Names an entry of the history.
@@ -161,6 +172,12 @@ pub enum CommandError {
     /// Several hashes start like that.
     #[error("several entries have a hash that starts like this; give more digits")]
     AmbiguousHash,
+    /// Texts from this device stay here for now.
+    #[error("synchronisation is paused; continue with `rclinc resume`")]
+    Paused,
+    /// Texts from this device stay here.
+    #[error("this device only receives, because of sync.direction in config.toml")]
+    ReceiveOnly,
     /// The records could not be extended.
     #[error(transparent)]
     Membership(#[from] MembershipError),
@@ -219,6 +236,8 @@ pub struct Counters {
     pub clock_exhausted: u64,
     /// Synchronised although the backend cannot recognise sensitive content.
     pub unknown_sensitivity: u64,
+    /// Not looked at because of a pause or the direction.
+    pub ignored: u64,
 }
 
 /// Progress of the conversation with one connected device.
@@ -269,6 +288,8 @@ pub struct Engine {
     /// reach the top because something newer went away are not written to the
     /// clipboard: that would surprise the user with an older text.
     newest_top: Option<LamportTs>,
+    direction: Direction,
+    pause: Option<Pause>,
     state_changed: bool,
 }
 
@@ -299,6 +320,8 @@ impl Engine {
             pending_writes: VecDeque::new(),
             counters: Counters::default(),
             newest_top: None,
+            direction: Direction::default(),
+            pause: state.pause,
             state_changed: false,
         };
         engine.observe_records();
@@ -314,7 +337,23 @@ impl Engine {
             records: self.membership.records().cloned().collect(),
             joining: self.joining,
             addresses: self.addresses.clone(),
+            pause: self.pause,
         }
+    }
+
+    /// Changes which way texts travel. This is a setting and not part of the state.
+    pub fn set_direction(&mut self, direction: Direction) {
+        self.direction = direction;
+    }
+
+    /// Which way texts travel while there is no pause.
+    pub fn direction(&self) -> Direction {
+        self.direction
+    }
+
+    /// The pause in progress.
+    pub fn pause(&self) -> Option<Pause> {
+        self.pause
     }
 
     /// Id of this device.
@@ -405,6 +444,12 @@ impl Engine {
             Input::MessageReceived { from, message } => {
                 self.on_message(from, message, &mut out);
             }
+            Input::TimeIs(now) => {
+                let until = self.pause.and_then(|pause| pause.until);
+                if until.is_some_and(|until| until <= now) {
+                    self.set_pause(None);
+                }
+            }
         }
         self.finish(out)
     }
@@ -483,6 +528,7 @@ impl Engine {
             }
             Command::Push(text) => {
                 self.require_member()?;
+                self.require_sending()?;
                 check_local_text(&text, Sensitivity::NotSensitive)
                     .map_err(|_| CommandError::UnsuitableText)?;
                 self.add_local_text(text, &mut out)?;
@@ -490,10 +536,14 @@ impl Engine {
             Command::Copy(selection) => {
                 self.require_member()?;
                 let text = self.find(&selection)?.text.clone();
-                // Does nothing if it is at the top already.
-                self.add_local_text(text.clone(), &mut out)?;
+                if self.require_sending().is_ok() {
+                    // Does nothing if it is at the top already.
+                    self.add_local_text(text.clone(), &mut out)?;
+                }
                 self.write_clipboard(text, &mut out);
             }
+            Command::Pause(pause) => self.set_pause(Some(pause)),
+            Command::Resume => self.set_pause(None),
         }
         Ok(self.finish(out))
     }
@@ -544,6 +594,25 @@ impl Engine {
         }
     }
 
+    fn set_pause(&mut self, pause: Option<Pause>) {
+        self.state_changed |= self.pause != pause;
+        self.pause = pause;
+    }
+
+    /// Whether texts from here may go to the group.
+    fn require_sending(&self) -> Result<(), CommandError> {
+        match (self.pause, self.direction) {
+            (Some(_), _) => Err(CommandError::Paused),
+            (None, Direction::ReceiveOnly) => Err(CommandError::ReceiveOnly),
+            (None, Direction::Both | Direction::SendOnly) => Ok(()),
+        }
+    }
+
+    /// Whether texts from the group may go to the clipboard here.
+    fn is_receiving(&self) -> bool {
+        self.pause.is_none() && self.direction != Direction::SendOnly
+    }
+
     // --- local clipboard -------------------------------------------------
 
     fn on_clipboard_changed(
@@ -553,6 +622,10 @@ impl Engine {
         out: &mut Vec<Action>,
     ) {
         if self.is_own_write(&text) || self.status() != GroupStatus::Member {
+            return;
+        }
+        if self.require_sending().is_err() {
+            self.counters.ignored += 1;
             return;
         }
         match check_local_text(&text, sensitivity) {
@@ -858,7 +931,7 @@ impl Engine {
             return;
         };
         self.newest_top = Some(top.ts);
-        if top.origin != self.id {
+        if top.origin != self.id && self.is_receiving() {
             let text = top.text.clone();
             self.write_clipboard(text, out);
         }
