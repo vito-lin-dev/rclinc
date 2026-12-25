@@ -130,7 +130,9 @@ private: the text stays in the history of your shell, and other programs and use
 on the computer can see it in the list of processes.
 
 All commands accept `--data-dir <dir>`. The environment variable `RCLINC_LOG`
-controls the log, for example `RCLINC_LOG=debug`. Texts are never logged.
+controls the log, for example `RCLINC_LOG=debug`. Texts are never
+logged. Messages of other libraries at the level `trace` could contain them and are
+therefore left out, whatever the setting.
 
 ## Settings
 

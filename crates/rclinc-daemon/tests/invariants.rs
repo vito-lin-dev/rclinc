@@ -1,7 +1,7 @@
 //! Safety invariants that concern the whole daemon.
 //!
-//! This test binary installs a global log subscriber at the most detailed
-//! level, so it also sees what the network library writes.
+//! This test binary installs the log of the program with the most detailed
+//! setting a user can choose, so it also sees what the network library writes.
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
 mod support;
@@ -14,8 +14,9 @@ use std::{
 };
 
 use rclinc_core::{Command, MAX_TEXT_BYTES, Sensitivity};
+use rclinc_daemon::logging;
 use support::{MARKER, two_devices};
-use tracing::level_filters::LevelFilter;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// Collects everything that is logged in this process.
 #[derive(Clone, Default)]
@@ -38,11 +39,7 @@ fn capture_logs() -> Capture {
         .get_or_init(|| {
             let capture = Capture::default();
             let writer = capture.clone();
-            tracing_subscriber::fmt()
-                .with_max_level(LevelFilter::TRACE)
-                .with_ansi(false)
-                .with_writer(move || writer.clone())
-                .init();
+            logging::subscriber(Some("trace"), move || writer.clone(), false).init();
             capture
         })
         .clone()

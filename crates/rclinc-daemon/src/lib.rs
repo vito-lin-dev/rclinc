@@ -10,6 +10,7 @@ pub mod control;
 mod daemon;
 mod data_dir;
 mod events;
+pub mod logging;
 mod report;
 
 pub use config::Config;

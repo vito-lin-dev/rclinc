@@ -252,3 +252,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   exception. The test sends `SIGINT` with the `kill` program. Windows has no such
   signal, and the `kill` that comes with Git for Windows does not know the process
   ids of ordinary programs. Ctrl-C in `pair start` is therefore untested on Windows.
+- **Other libraries cannot log at the level `TRACE`, whatever `RCLINC_LOG` says.**
+  `noq_proto` 1.7.0 writes frames that arrive while a connection closes with all their
+  data ("processing frame in closed state"), and that data can be clipboard text. The
+  rule covers all libraries and not only this one, because their messages can change
+  with every update. Their `DEBUG` messages stay available.
