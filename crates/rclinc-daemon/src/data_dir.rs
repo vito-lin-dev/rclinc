@@ -5,6 +5,7 @@ use std::{
     fs::{self, File, TryLockError},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use anyhow::{Context, bail};
@@ -80,6 +81,23 @@ impl DataDir {
             Err(TryLockError::WouldBlock) => Ok(Err(InUse)),
             Err(TryLockError::Error(error)) => Err(error).context("cannot lock the data directory"),
         }
+    }
+
+    /// The same, but waits a moment if the directory is in use. A command that works
+    /// without a daemon locks it only briefly, and so does a daemon that is ending.
+    pub(crate) async fn open_patiently(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
+        for _ in 0..20 {
+            if let Ok(data_dir) = Self::open(path)? {
+                return Ok(Ok(data_dir));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Self::open(path)
+    }
+
+    /// Fails if a newer version has written the state in `directory`.
+    pub(crate) fn check_version(directory: &Path) -> anyhow::Result<()> {
+        refuse_newer_state(directory)
     }
 
     /// Where the directory is.

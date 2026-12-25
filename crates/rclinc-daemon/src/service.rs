@@ -61,6 +61,7 @@ pub(crate) async fn install(data_dir: &Path, options: Install) -> anyhow::Result
     let service = describe(data_dir, program)?;
     let steps = service.install()?;
     let exists = is_installed(&service)?;
+    refuse_other_data_dir(&service)?;
     let mut warnings = String::new();
     // A link may lead to the build directory.
     let real = service.program.canonicalize();
@@ -109,27 +110,16 @@ pub(crate) async fn install(data_dir: &Path, options: Install) -> anyhow::Result
             service.location()
         );
     }
+    // Whatever can be found out before has to be, because the old one cannot come back.
+    DataDir::check_version(&service.data_dir)?;
     if exists {
         remove(&service).await?;
     }
-    if is_running(&service.data_dir).await {
-        let removed = if exists {
-            "the old service has been removed, but "
-        } else {
-            ""
-        };
-        bail!(
-            "{removed}a daemon that was started in another way is running; stop it and try again"
-        );
-    }
-    // Creates the directory, which has to exist for the log.
-    if DataDir::open(&service.data_dir)?.is_err() {
-        bail!("the data directory is in use; try again in a moment");
-    }
-    if let Err(error) = perform(&steps, &service.data_dir).await {
-        // Half a service would be in the way of the next attempt.
-        let _ = perform(&service.uninstall(), &service.data_dir).await;
-        return Err(error.context("the service could not be set up and has been removed again"));
+    if let Err(error) = set_up(&service, &steps).await {
+        return Err(match exists {
+            true => error.context("the old service has been removed, but there is no new one"),
+            false => error,
+        });
     }
     if !wait_until(async || is_running(&service.data_dir).await).await {
         bail!(
@@ -143,9 +133,32 @@ pub(crate) async fn install(data_dir: &Path, options: Install) -> anyhow::Result
     ))
 }
 
+async fn set_up(service: &Service, steps: &[Step]) -> anyhow::Result<()> {
+    if is_running(&service.data_dir).await {
+        bail!("a daemon that was started in another way is running; stop it and try again");
+    }
+    // Creates the directory, which has to exist for the log.
+    if DataDir::open_patiently(&service.data_dir).await?.is_err() {
+        bail!("the data directory is in use; try again in a moment");
+    }
+    if let Err(error) = perform(steps, &service.data_dir).await {
+        // Half a service would be in the way of the next attempt.
+        let undone = perform(&service.uninstall(), &service.data_dir).await;
+        return Err(match undone {
+            Ok(()) => error.context("the service could not be set up; nothing is left of it"),
+            Err(_) => error.context(format!(
+                "the service could not be set up; remove what is left of it: {}",
+                service.location()
+            )),
+        });
+    }
+    Ok(())
+}
+
 /// Stops the daemon and removes the service. Returns what to tell the user.
 pub(crate) async fn uninstall(data_dir: &Path, dry_run: bool) -> anyhow::Result<String> {
     let service = describe(data_dir, own_program()?)?;
+    refuse_other_data_dir(&service)?;
     if dry_run {
         return Ok(show(&service.uninstall()));
     }
@@ -153,10 +166,14 @@ pub(crate) async fn uninstall(data_dir: &Path, dry_run: bool) -> anyhow::Result<
         return Ok("There is no service.\n".to_owned());
     }
     remove(&service).await?;
-    Ok(format!(
+    let mut text = format!(
         "The service has been removed. Key, settings and log are still in {}.\n",
         service.data_dir.display()
-    ))
+    );
+    if is_running(&service.data_dir).await {
+        text.push_str("A daemon that was started in another way is still running.\n");
+    }
+    Ok(text)
 }
 
 /// Says whether there is a service and whether the daemon is running.
@@ -172,9 +189,12 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
             service.data_dir.display()
         ));
     }
-    let installed = match is_installed(&service)? {
-        true => "installed",
-        false => "not installed",
+    let installed = match definition(&service)? {
+        Some(text) if service.is_ours(&text) == Some(false) => {
+            "installed, but for another data directory"
+        }
+        Some(_) => "installed",
+        None => "not installed",
     };
     let running = match is_running(&service.data_dir).await {
         true => "running",
@@ -186,10 +206,11 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
     ))
 }
 
-/// Whether there is a service, for reports. Nothing if that cannot be found out.
+/// Whether there is a service for `data_dir`. Nothing if that cannot be found out.
 pub(crate) fn exists(data_dir: &Path) -> Option<bool> {
     let service = describe(data_dir, own_program().ok()?).ok()?;
-    is_installed(&service).ok()
+    let definition = definition(&service).ok()?;
+    Some(definition.is_some_and(|text| service.is_ours(&text) != Some(false)))
 }
 
 fn places(service: &Service) -> String {
@@ -205,15 +226,42 @@ fn show(steps: &[Step]) -> String {
     steps.iter().map(Step::to_string).collect()
 }
 
-pub(crate) fn is_installed(service: &Service) -> anyhow::Result<bool> {
-    match service.installed() {
-        // Also a link that leads nowhere is in the way.
-        Check::File(path) => Ok(path.symlink_metadata().is_ok()),
-        Check::Succeeds(command) => succeeds(&command),
-    }
+fn is_installed(service: &Service) -> anyhow::Result<bool> {
+    Ok(definition(service)?.is_some())
 }
 
-async fn is_running(data_dir: &Path) -> bool {
+/// How the service that is installed starts the daemon, as far as that can be read.
+fn definition(service: &Service) -> anyhow::Result<Option<String>> {
+    let bytes = match service.installed() {
+        // Also a link that leads nowhere is in the way.
+        Check::File(path) if path.symlink_metadata().is_err() => return Ok(None),
+        Check::File(path) => fs::read(path).unwrap_or_default(),
+        Check::Succeeds(command) => {
+            let output = output(&command)?;
+            if !output.status.success() {
+                return Ok(None);
+            }
+            output.stdout
+        }
+    };
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// There is only one service for each user. Changing that of another data directory by
+/// mistake would stop a daemon nobody asked about, or leave it running.
+fn refuse_other_data_dir(service: &Service) -> anyhow::Result<()> {
+    let definition = definition(service)?;
+    if definition.is_some_and(|text| service.is_ours(&text) == Some(false)) {
+        bail!(
+            "the service that exists is for another data directory: {}. Nothing has been \
+             changed; remove it with `service uninstall` and the --data-dir it was set up with",
+            service.location()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) async fn is_running(data_dir: &Path) -> bool {
     // Any answer will do, and a daemon that is just ending may fail to give one.
     let answer = control::request(data_dir, &Request::Id).await;
     matches!(answer, Ok(Some(_)))

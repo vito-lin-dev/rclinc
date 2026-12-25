@@ -159,10 +159,13 @@ impl Service {
                     Step::Remove(self.agent()),
                 ]
             }
+            // Without a session, for example after `su`, systemctl fails, but then there is
+            // nothing to stop either. The files have to go in any case.
             Manager::Systemd => vec![
-                Step::Run(command("systemctl", &["--user", "disable", "--now", UNIT])),
+                Step::Try(command("systemctl", &["--user", "disable", "--now", UNIT])),
                 Step::Remove(self.unit()),
-                Step::Run(command("systemctl", &["--user", "daemon-reload"])),
+                Step::Remove(self.link()),
+                Step::Try(command("systemctl", &["--user", "daemon-reload"])),
             ],
             Manager::RunKey => vec![
                 Step::Run(command("reg", &["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])),
@@ -180,6 +183,32 @@ impl Service {
             Manager::RunKey => {
                 Check::Succeeds(command("reg", &["query", RUN_KEY, "/v", RUN_VALUE]))
             }
+        }
+    }
+
+    /// Whether the definition that is installed starts the daemon for our data directory.
+    /// `definition` is the content of the file, or what the command printed. Nothing if
+    /// that cannot be told, as for many that were written by hand.
+    pub fn is_ours(&self, definition: &str) -> Option<bool> {
+        let named = |ours: Result<String, ServiceError>| {
+            Some(ours.is_ok_and(|ours| definition.contains(&ours)))
+        };
+        let data_dir = &self.data_dir;
+        match self.manager {
+            Manager::Launchd { .. } if definition.contains("<string>--data-dir</string>") => {
+                named(in_xml(data_dir).map(|path| format!("<string>{path}</string>")))
+            }
+            // Those by hand may use abbreviations such as `%h`.
+            Manager::Systemd if definition.contains("--data-dir \"/") => {
+                named(in_unit_quotes(data_dir).map(|path| format!("--data-dir \"{path}\"")))
+            }
+            // `reg` prints other letters in an encoding that depends on the computer.
+            Manager::RunKey if definition.is_ascii() && definition.matches('"').count() == 4 => {
+                let path = data_dir.to_str()?.trim_end_matches('\\');
+                let ours = format!("\" \"{path}\"").to_ascii_lowercase();
+                Some(definition.to_ascii_lowercase().contains(&ours))
+            }
+            _ => None,
         }
     }
 
@@ -239,6 +268,12 @@ impl Service {
 
     fn unit(&self) -> PathBuf {
         self.below(&self.config_dir, &["systemd", "user", UNIT])
+    }
+
+    /// What `systemctl enable` creates.
+    fn link(&self) -> PathBuf {
+        let wants = "graphical-session.target.wants";
+        self.below(&self.config_dir, &["systemd", "user", wants, UNIT])
     }
 
     fn launcher(&self) -> PathBuf {
@@ -445,12 +480,18 @@ mod tests {
             run("systemctl --user enable --now rclinc.service"),
         ];
         assert_eq!(service.install().unwrap(), expected);
+        // Nothing before the last step may keep the files from being removed.
+        let link = path.with_file_name("graphical-session.target.wants");
+        let attempt = |arguments: &[&str]| Step::Try(command("systemctl", arguments));
         let expected = [
-            run("systemctl --user disable --now rclinc.service"),
+            attempt(&["--user", "disable", "--now", "rclinc.service"]),
             Step::Remove(path.clone()),
-            run("systemctl --user daemon-reload"),
+            Step::Remove(PathBuf::from(format!("{}/rclinc.service", link.display()))),
+            attempt(&["--user", "daemon-reload"]),
         ];
         assert_eq!(service.uninstall(), expected);
+        let content = written(&service);
+        assert!(content.contains("\nWantedBy=graphical-session.target\n"));
         assert_eq!(service.installed(), Check::File(path));
     }
 
@@ -471,6 +512,33 @@ mod tests {
         let expected = [Step::Run(command("reg", &delete)), Step::StopDaemon];
         assert_eq!(service.uninstall(), expected);
         assert!(service.companion().is_some());
+    }
+
+    #[test]
+    fn a_service_for_another_data_directory_is_recognised() {
+        for manager in [launchd(), Manager::Systemd, Manager::RunKey] {
+            let service = |data_dir| service(manager.clone(), "/bin/rclinc", data_dir);
+            let (ours, other) = (service("/data/a & b"), service("/data"));
+            for (service, installed, expected) in [
+                (&ours, &ours, true),
+                (&other, &other, true),
+                (&ours, &other, false),
+                (&other, &ours, false),
+            ] {
+                let definition = installed.definition().unwrap();
+                assert_eq!(service.is_ours(&definition), Some(expected), "{definition}");
+            }
+            assert_eq!(ours.is_ours("made by hand"), None);
+        }
+        let windows = service(Manager::RunKey, "C:/rclinc.exe", r"D:\Clip");
+        let printed = "\r\nHKEY_CURRENT_USER\\Software\r\n    rclinc    REG_SZ    \
+                       \"C:\\rclinc-background.exe\" \"d:\\clip\"\r\n\r\n";
+        assert_eq!(windows.is_ours(printed), Some(true));
+        let by_hand = service(Manager::Systemd, "/bin/rclinc", "/home/someone/clip");
+        assert_eq!(
+            by_hand.is_ours("ExecStart=rclinc --data-dir \"%h/clip\""),
+            None
+        );
     }
 
     #[test]

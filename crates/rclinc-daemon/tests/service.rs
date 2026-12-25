@@ -121,6 +121,41 @@ fn a_dry_run_says_that_there_is_a_service_already() {
     assert_eq!(fs::read_to_string(&file).unwrap(), "made by hand");
 }
 
+#[test]
+fn a_service_for_another_data_directory_is_left_alone() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let home = tempfile::tempdir().unwrap();
+    let (file, content) = if cfg!(target_os = "macos") {
+        let content = "<string>--data-dir</string><string>/other</string>";
+        ("Library/LaunchAgents/local.rclinc.daemon.plist", content)
+    } else if cfg!(windows) {
+        return;
+    } else {
+        let content = "ExecStart=\"/bin/rclinc\" --data-dir \"/other\" daemon";
+        (".config/systemd/user/rclinc.service", content)
+    };
+    let file = home.path().join(file);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, content).unwrap();
+    let run = |arguments: &[&str]| {
+        let mut command = service(&data_dir, arguments);
+        command.env("HOME", home.path());
+        command.env_remove("XDG_CONFIG_HOME");
+        command.output().unwrap()
+    };
+    for arguments in [
+        &["install", "--dry-run", "--replace"][..],
+        &["uninstall", "--dry-run"],
+    ] {
+        let output = run(arguments);
+        assert!(!output.status.success());
+        assert!(text(&output).contains("another data directory"));
+    }
+    let status = text(&run(&["status"]));
+    assert!(status.contains("for another data directory"), "{status}");
+}
+
 /// The daemon runs without anybody waiting for it, and ends when it is asked to.
 #[tokio::test]
 async fn the_background_program_runs_the_daemon_until_it_is_stopped() {
