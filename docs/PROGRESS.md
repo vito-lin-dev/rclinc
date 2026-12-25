@@ -265,3 +265,18 @@ handled:
   of a new member on a device that had not heard of that member yet. The program was
   right to refuse. The test now waits for the news. On the development machine the old
   test failed in 1 of 72 runs under load, the new one in 0 of 144.
+
+## T6 Pause and direction
+
+- `sync.direction` in `config.toml`, `rclinc pause [--for <time>]` and `rclinc resume`.
+  A pause survives restarts.
+- `direction.rs` in `rclinc-core` goes through every combination of direction and pause,
+  for local changes, received items, `push` and `copy`.
+- S16: a story of additions, revocations and clearing must lead to exactly the same
+  messages of all devices, whatever the mode of the one in the middle is.
+- S17: texts copied while nothing is sent appear in no history and no message, not even
+  after the pause, a reconnection or a change of the direction. A test with whole daemons
+  covers a text whose report is still under way when the pause ends.
+- T2 was pushed too early: the macOS job of T1's run (51740975532) had been cancelled
+  after 15 minutes without getting a machine, and I took that run for a success. No step
+  of it had run. The run of T2 contains T1; T3 waited for it to pass everywhere.
