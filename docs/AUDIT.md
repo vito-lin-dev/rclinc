@@ -1,6 +1,6 @@
 # 第一版查核紀錄
 
-查核對象：`main` 的 `8a9523d26f8861cc7803b814bc61f1c1a30be164`（標籤 `m11-report`）。
+查核對象：`main` 的 `35b8df2b43803913f8626bba8ca8a79350fc1a75`（標籤 `m11-report`）。
 
 結論只有四種：已做到、部分做到、未做到、無法判定。
 
@@ -32,17 +32,17 @@
 
 | 編號 | 疑點 | 結論 | 證據 | 處理方式 |
 | --- | --- | --- | --- | --- |
-| Q1 | Lamport counter 的溢位處理 | 部分做到 | `crates/rclinc-core/src/clock.rs` 的 `LamportClock::tick`、`observe`，`engine.rs` 的 `on_message`、`on_hello`，見下 | `ab0a7ab`、`a0ab0c7` |
-| Q2 | 收到遠端訊息時是否儲存 counter，儲存與送出的先後 | 部分做到 | `engine.rs` 的 `observe`、`finish`、`on_records`，`crates/rclinc-daemon/src/daemon.rs` 的 `Running::perform`，見下 | `ab0a7ab`、`31184be` |
-| Q3 | 轉送的終止條件 | 已做到，測試不足 | `engine.rs` 的 `on_items`、`raise_clear_mark`、`after_membership_change`；測試 `a_chain_of_devices_converges`，見下 | `05b2485`（只補測試） |
-| Q4 | 被撤銷裝置的項目經轉送繼續散播 | 未做到 | `engine.rs` 的 `on_items` 以 `Membership::has_joined` 判斷來源，見下 | `2e56451` |
-| Q5 | 「預設設定連不上」與是否曾連到外部服務 | 部分做到 | `docs/REPORT.md` 第 1、9 節，`crates/rclinc-daemon/src/config.rs`，見下 | `f86ec20`、`f3ca3ec`；第一版報告的敘述在 `docs/REPORT-phase2.md` 更正 |
-| Q6 | `push` 把內容留在 shell 歷史與行程清單 | 未做到 | `crates/rclinc-daemon/src/cli.rs` 的 `Subcommands::Push` 只接受命令列參數；說明文字只提到 shell 歷史，沒有提到行程清單 | `05c8698` |
-| Q7 | S1 與 S2 共用一個測試 | 未做到 | `crates/rclinc-daemon/tests/invariants.rs` 的 `invariant_s1_s2_no_clipboard_text_on_disk_or_in_logs` | `df42e9b` |
-| Q8 | S6 如何證明沒有配置緩衝區 | 已做到 | `invariant_s6_oversized_lengths_are_refused_from_the_header_alone` 只把 4 位元組的標頭交給 `payload_length`；`invariant_s6_an_oversized_length_ends_the_connection` 只送出宣稱 4 GiB 的標頭、不送內容，仍收到錯誤碼 3 的關閉。`connection.rs` 的 `read_message` 先檢查長度才配置 | `1f1b7aa`（只補測試） |
-| Q9 | 測試中的 sleep | 部分做到 | 見下方清單 | `be1c0b0` |
+| Q1 | Lamport counter 的溢位處理 | 部分做到 | `crates/rclinc-core/src/clock.rs` 的 `LamportClock::tick`、`observe`，`engine.rs` 的 `on_message`、`on_hello`，見下 | `f1680db`、`5008870` |
+| Q2 | 收到遠端訊息時是否儲存 counter，儲存與送出的先後 | 部分做到 | `engine.rs` 的 `observe`、`finish`、`on_records`，`crates/rclinc-daemon/src/daemon.rs` 的 `Running::perform`，見下 | `f1680db`、`af354ac` |
+| Q3 | 轉送的終止條件 | 已做到，測試不足 | `engine.rs` 的 `on_items`、`raise_clear_mark`、`after_membership_change`；測試 `a_chain_of_devices_converges`，見下 | `5f42a07`（只補測試） |
+| Q4 | 被撤銷裝置的項目經轉送繼續散播 | 未做到 | `engine.rs` 的 `on_items` 以 `Membership::has_joined` 判斷來源，見下 | `a544206` |
+| Q5 | 「預設設定連不上」與是否曾連到外部服務 | 部分做到 | `docs/REPORT.md` 第 1、9 節，`crates/rclinc-daemon/src/config.rs`，見下 | `6447c64`、`974b4ac`；第一版報告的敘述在 `docs/REPORT-phase2.md` 更正 |
+| Q6 | `push` 把內容留在 shell 歷史與行程清單 | 未做到 | `crates/rclinc-daemon/src/cli.rs` 的 `Subcommands::Push` 只接受命令列參數；說明文字只提到 shell 歷史，沒有提到行程清單 | `096bcf9` |
+| Q7 | S1 與 S2 共用一個測試 | 未做到 | `crates/rclinc-daemon/tests/invariants.rs` 的 `invariant_s1_s2_no_clipboard_text_on_disk_or_in_logs` | `f6ee21d` |
+| Q8 | S6 如何證明沒有配置緩衝區 | 已做到 | `invariant_s6_oversized_lengths_are_refused_from_the_header_alone` 只把 4 位元組的標頭交給 `payload_length`；`invariant_s6_an_oversized_length_ends_the_connection` 只送出宣稱 4 GiB 的標頭、不送內容，仍收到錯誤碼 3 的關閉。`connection.rs` 的 `read_message` 先檢查長度才配置 | `1dd7eee`（只補測試） |
+| Q9 | 測試中的 sleep | 部分做到 | 見下方清單 | `aaa778b` |
 | Q10 | 函式庫 crate 不使用 `unwrap` 與 `expect` | 已做到 | `Cargo.toml` 的 `[workspace.lints.clippy]` 將 `unwrap_used`、`expect_used` 設為 `deny`；四個 crate 都有 `[lints] workspace = true`；`clippy.toml` 只對測試放行；`src` 下沒有對這兩個 lint 的 `allow` | 無需處理。在副本中對四個 crate 各放入一個 `unwrap` 與一個 `expect`，clippy 全部擋下，測試模組中的則放行 |
-| Q11 | 整組測試是否穩定 | 未做到 | `docs/PROGRESS.md` 與 `docs/REPORT.md` 沒有整組重複執行的紀錄，只有個別測試的 | `80b1a17` 記錄了連續 10 次的結果 |
+| Q11 | 整組測試是否穩定 | 未做到 | `docs/PROGRESS.md` 與 `docs/REPORT.md` 沒有整組重複執行的紀錄，只有個別測試的 | `03c0c81` 記錄了連續 10 次的結果 |
 | Q12 | git 作者與署名行 | 已做到（只記錄） | 見下 | 無需處理 |
 | Q13 | 相依套件是否為正式版，密碼學套件是否重複 | 已做到（只記錄） | `cargo metadata`、`cargo tree -d`，見下 | 無需處理 |
 | Q14 | 工作目錄是否乾淨 | 已做到 | 見上方「開始前的狀態檢查」 | 無需處理 |
@@ -99,8 +99,8 @@
 
 **當時的設定。** 第一版報告寫「用預設設定啟動的兩個 daemon 找得到對方，但連不上」，這句話不正確。
 
-- 儲存庫的內容不足以還原當時的設定：commit `cf6bf66` 與 `0395701`、`docs/PROGRESS.md`、`docs/DECISIONS.md` 都沒有記載。
-- 開發機上未納入版控的 `target/demo.sh` 是當時使用的腳本。目前內容是 `backend = "none"`、`dns = false`、relay `disabled`、`bind = "127.0.0.1:0"`；其中 `bind` 是問題發生之後才加入的，因為這個設定在 `cf6bf66` 才存在。執行當時操作的 agent 也確認，最初的設定就是少了 `bind` 的這一份。
+- 儲存庫的內容不足以還原當時的設定：commit `dbcb642` 與 `8a9a883`、`docs/PROGRESS.md`、`docs/DECISIONS.md` 都沒有記載。
+- 開發機上未納入版控的 `target/demo.sh` 是當時使用的腳本。目前內容是 `backend = "none"`、`dns = false`、relay `disabled`、`bind = "127.0.0.1:0"`；其中 `bind` 是問題發生之後才加入的，因為這個設定在 `dbcb642` 才存在。執行當時操作的 agent 也確認，最初的設定就是少了 `bind` 的這一份。
 - 因此當時只有監聽位址是預設值，**relay 與 DNS 都是關閉的**。relay 備援沒有機會發揮作用，這次觀察不能說明預設設定會不會連上。
 - 連不上的原因也只是推論：同一台 Mac 上，送往自己區網位址的 UDP 沒有到達未簽章的程式，送往 loopback 的則有到達，而當時防火牆是開啟的。
 
@@ -134,7 +134,7 @@
 
 - `main` 的 36 個 commit 只有一組作者，提交者與作者相同，取自開發機既有的 git 設定。
 - 依規則，文件不得放入真實的個人資料，所以這裡不列姓名與信箱。可用 `git log main --format='%an <%ae>' | sort -u` 查看。**推送到公開的遠端之前，請確認願意公開這個信箱。**
-- 36 個 commit 全部帶有 `Co-Authored-By` 行，內容是開發用的 AI 模型。沒有其他自動加上的署名行。
+- 查核時，36 個 commit 全部帶有 `Co-Authored-By` 行，沒有其他自動加上的署名行。這些行後來依專案擁有者的要求從歷史中移除，所以 commit hash 全部改變；文件中引用的 hash 已經更新。
 
 ### Q13：相依套件
 
