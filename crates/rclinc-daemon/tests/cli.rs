@@ -6,12 +6,12 @@ mod support;
 
 use std::process::Stdio;
 
-use rclinc_core::Command as EngineCommand;
+use rclinc_core::{Command as EngineCommand, MAX_TEXT_BYTES};
 use rclinc_daemon::control::PairingReport;
 use rclinc_net::MemoryLookup;
 use support::{Device, MARKER, PATIENCE, two_devices};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
     time::timeout,
 };
@@ -39,6 +39,21 @@ async fn run(device: &Device, arguments: &str) -> (bool, String, String) {
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(output.stderr).unwrap(),
     )
+}
+
+/// Like [`run`], with `input` as standard input.
+async fn run_with_input(device: &Device, arguments: &str, input: &[u8]) -> (bool, String) {
+    let mut command = rclinc(device, arguments);
+    let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let work = async {
+        stdin.write_all(input).await.unwrap();
+        drop(stdin);
+        child.wait_with_output().await.unwrap()
+    };
+    let output = timeout(PATIENCE, work).await.unwrap();
+    let errors = String::from_utf8(output.stderr).unwrap();
+    (output.status.success(), errors)
 }
 
 /// Starts `pair start` and reads the code it shows.
@@ -144,6 +159,32 @@ async fn texts_are_printed_only_on_request() {
         "{status}"
     );
     tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn push_reads_standard_input() {
+    let (mut a, mut b) = two_devices().await;
+    let text = format!("{MARKER}stdin\n\n");
+    let (ok, errors) = run_with_input(&a, "push", text.as_bytes()).await;
+    assert!(ok, "{errors}");
+    b.wait_for_text(&text).await;
+
+    let too_large = vec![b'x'; MAX_TEXT_BYTES + 1];
+    let (ok, errors) = run_with_input(&a, "push", &too_large).await;
+    assert!(!ok && errors.contains("larger than"), "{errors}");
+    let (ok, errors) = run_with_input(&a, "push", &too_large[1..]).await;
+    assert!(ok, "{errors}");
+    b.wait_for_status(|status| status.history == 2).await;
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn the_help_of_push_warns_about_arguments() {
+    let device = Device::new(&MemoryLookup::new()).await;
+    let (ok, help, _) = run(&device, "push --help").await;
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(ok && help.contains("stays in your shell history"), "{help}");
+    assert!(help.contains("list of processes"), "{help}");
 }
 
 #[tokio::test]

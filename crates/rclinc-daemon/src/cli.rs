@@ -1,15 +1,17 @@
 //! The command line.
 
 use std::{
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
-use rclinc_core::{ClipText, Command, DeviceId, DeviceName, PAIRING_WINDOW, PairingCode};
+use rclinc_core::{
+    ClipText, Command, DeviceId, DeviceName, MAX_TEXT_BYTES, PAIRING_WINDOW, PairingCode,
+};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
@@ -84,10 +86,15 @@ enum Subcommands {
     },
     /// Show recent events.
     Events,
-    /// Treat a text as copied on this device.
+    /// Send a text from standard input, as if it had been copied here.
+    ///
+    /// Everything up to the end of the input is sent unchanged, including a
+    /// line break at the end.
     Push {
-        /// The text. It ends up in your shell history.
-        text: String,
+        /// The text, instead of standard input. Warning: it stays in your shell
+        /// history, and other programs and users on this computer can see it in
+        /// the list of processes.
+        text: Option<String>,
     },
 }
 
@@ -153,7 +160,7 @@ pub fn main() -> anyhow::Result<()> {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
             command => {
-                let response = ask(&data_dir, into_request(command)).await?;
+                let response = ask(&data_dir, into_request(command)?).await?;
                 print(response)
             }
         }
@@ -162,8 +169,8 @@ pub fn main() -> anyhow::Result<()> {
 
 /// Translates everything that is a single request, which `daemon` and
 /// `pair start` are not.
-fn into_request(command: Subcommands) -> Request {
-    match command {
+fn into_request(command: Subcommands) -> anyhow::Result<Request> {
+    Ok(match command {
         Subcommands::Init { name } => Request::Command(Command::Init {
             name: name.map(|name| name.0),
         }),
@@ -189,8 +196,27 @@ fn into_request(command: Subcommands) -> Request {
             Request::Command(Command::Revoke { device, cascade })
         }
         Subcommands::Events => Request::Events,
-        Subcommands::Push { text } => Request::Command(Command::Push(ClipText::new(text))),
+        Subcommands::Push { text } => Request::Command(Command::Push(match text {
+            Some(text) => ClipText::new(text),
+            None => read_text(io::stdin().lock())?,
+        })),
+    })
+}
+
+/// Reads a text, but never much more than may be sent.
+fn read_text(input: impl Read) -> anyhow::Result<ClipText> {
+    let limit = u64::try_from(MAX_TEXT_BYTES)?.saturating_add(1);
+    let mut bytes = Vec::new();
+    input
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .context("cannot read the text")?;
+    if bytes.len() > MAX_TEXT_BYTES {
+        bail!("the text is larger than 1 MiB");
     }
+    // The original error would carry the text along.
+    let text = String::from_utf8(bytes).map_err(|_| anyhow!("the text is not valid UTF-8"))?;
+    Ok(ClipText::new(text))
 }
 
 /// Asks the running daemon, or works on the files if there is none.
@@ -425,6 +451,19 @@ mod tests {
             let cli = Cli::try_parse_from(line.split(' ')).unwrap();
             assert_eq!(cli.data_dir, Some(PathBuf::from("/somewhere")), "{line}");
         }
+    }
+
+    #[test]
+    fn a_text_is_read_unchanged_up_to_the_limit() {
+        let text = read_text(&b" two\r\nlines\n"[..]).unwrap();
+        assert_eq!(text.as_str(), " two\r\nlines\n");
+        let largest = vec![b'x'; MAX_TEXT_BYTES];
+        assert_eq!(read_text(&largest[..]).unwrap().len(), MAX_TEXT_BYTES);
+        // Endless input: reading everything first would never return.
+        let error = read_text(io::repeat(b'x')).unwrap_err();
+        assert!(error.to_string().contains("larger than"));
+        let error = read_text(&b"private \xff"[..]).unwrap_err();
+        assert_eq!(format!("{error:#}"), "the text is not valid UTF-8");
     }
 
     #[test]

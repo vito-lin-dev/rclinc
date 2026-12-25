@@ -91,14 +91,17 @@ device who joined and who let it in.
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
-| `rclinc push <text>` | Send a text without using the clipboard |
+| `rclinc push` | Send the text on standard input, as if it had been copied here |
 
 `status` and `peers` show for each connected member whether data travels straight
 to it (`direct`) or through a relay (`relay`), and how long the way there and back
 takes. Most connections between networks start on a relay and turn direct after a
 moment.
 
-`push` is meant for testing: the text ends up in the history of your shell.
+`push` sends everything up to the end of the input unchanged, for example
+`rclinc push < notes.txt`. `rclinc push <text>` works too, but not for anything
+private: the text stays in the history of your shell, and other programs and users
+on the computer can see it in the list of processes.
 
 All commands accept `--data-dir <dir>`. The environment variable `RCLINC_LOG`
 controls the log, for example `RCLINC_LOG=debug`. Texts are never logged.
