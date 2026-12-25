@@ -355,8 +355,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   uses.
 - **A relay address must start with `https://`.** iroh would accept `http` too, but then
   everybody on the way sees which devices use the relay.
-- **`serde_json` 1.0.154 is a direct dependency now (D41).** iroh needed it already, so
-  nothing new gets compiled.
+- **`serde_json` 1.0.154 is a direct dependency now (D41).** It was in `Cargo.lock`
+  already, but only for the tests, which start a relay. Now the program contains it.
 - **The JSON fields are written out in `json.rs`** instead of deriving them from the types
   of the control channel. Those change with the program, and the format must not. A test
   compares the names of all fields with the tables in `docs/JSON.md`.
