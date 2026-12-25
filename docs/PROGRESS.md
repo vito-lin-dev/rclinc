@@ -148,3 +148,10 @@ Ten runs of `cargo test --workspace` in a row, on a copy of that commit:
 - Last commit: `80b1a17`
 - Tests: 187 passed, 4 ignored
 - Open items: none
+
+## P7
+
+- Finished: 2026-12-25 08:48 +0800
+- Last commit: `a34d623`
+- Tests: 187 passed, 4 ignored
+- Open items: launchd agent, systemd unit, CI workflow and firewall notes have not been tried
