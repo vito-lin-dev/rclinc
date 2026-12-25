@@ -369,24 +369,24 @@ mod tests {
     #[tokio::test]
     async fn the_search_skips_devices_without_a_window() {
         let lookup = MemoryLookup::new();
-        let (closed, _closed_network, _closed_events) = sponsor(&lookup).await;
-        let (open, network, mut events) = sponsor(&lookup).await;
+        let mut sponsors = [sponsor(&lookup).await, sponsor(&lookup).await];
+        // The search goes by id, so it asks the device without a window first.
+        sponsors.sort_by_key(|(id, ..)| *id);
+        let [(closed, ..), (open, network, events)] = &mut sponsors;
         let joiner = joiner(&lookup, network.open_pairing()).await;
 
-        // The right device shows up only after the other one has refused.
-        let (sender, nearby) = watch::channel(BTreeSet::from([closed]));
+        // Both show up only while the search is running.
+        let (sender, nearby) = watch::channel(BTreeSet::new());
         let appear = async {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            sender.send_modify(|nearby| {
-                nearby.insert(open);
-            });
+            sender.send_modify(|nearby| nearby.extend([*closed, *open]));
             match events.recv().await {
                 Some(NetEvent::Paired { device, .. }) => network.admit(device, true),
                 other => panic!("{other:?}"),
             }
         };
-        let (found, ()) = tokio::join!(joiner.search(nearby), appear);
-        assert_eq!(found, Ok(open));
+        let both = async { tokio::join!(joiner.search(nearby), appear) };
+        let (found, ()) = timeout(Duration::from_secs(20), both).await.unwrap();
+        assert_eq!(found, Ok(*open));
     }
 
     #[tokio::test]
