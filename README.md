@@ -23,6 +23,8 @@ devices can be mixed.
 | Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
 | Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Revoking a device | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Addresses set by hand, `copy`, `pause`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Own relay | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, in the same local network, on
@@ -372,6 +374,12 @@ The first version accepts these risks:
   them off with `discovery.dns = false` and `relay.mode = "disabled"`.
 - There is no release yet. The protocol may still change, and different versions
   are not guaranteed to work together. Use the same version on all devices.
+- An older version cannot read the `state` file of this one. Back up the data directory
+  before you update if you may want to go back.
+- A member whose address was wrong stays unreachable for about a minute after you
+  corrected it.
+- A pause ends by the clock of the computer. If that clock is changed, the pause ends
+  earlier or later.
 - On Windows, tests confirm that the access lists of the control channel and of
   `identity.key` name nobody but you. Nobody has tried yet to get in with a second
   account, and administrators can always give themselves access.
@@ -434,6 +442,8 @@ Also good to know:
   through mDNS.
 - `scripts/cross-check.sh` type-checks the Linux and Windows backends.
 - `scripts/check-extension.sh` tests the GNOME Shell extension; needs Node.js.
+- `docs/PROTOCOL.md` describes what the devices say to each other.
+- `docs/JSON.md` describes the output of `--json`.
 - `docs/DECISIONS.md` explains choices and lists the dependencies.
 
 ## License
