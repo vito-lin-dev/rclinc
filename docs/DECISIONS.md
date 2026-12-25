@@ -401,3 +401,16 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   of a line (U+202A to U+202E, U+2066 to U+2069): they are no control characters, but can
   make a name look like another one. Output to files and pipes stays as it is.
 - **Cancelling `pick` ends with exit code 1**, so a script notices.
+- **Notifications on macOS go through `osascript` (D47).** A program without an app bundle
+  has no other documented way. The script never changes; the texts are its arguments (D48).
+  macOS shows them as coming from the Script Editor.
+- **On Linux, markup is escaped only if the desktop says that it understands markup.**
+  Otherwise the user would see the escapes.
+- **The title of a notification is always one of a few fixed texts.** Names, which other
+  devices choose, only appear in the body, together with the beginning of the id.
+- **No notification about joining oneself**, because whoever is told has just done it.
+- **The limit counts any 60 seconds**, not calendar minutes, and the summary counts, too.
+- **A thread delivers the notifications**, so a slow desktop does not hold up anything. If
+  the last one failed, `rclinc status` says why.
+- **`doctor --notify` does not ask the daemon**, so it works without one. It does not show
+  whether a daemon that was started in another way can reach the desktop; `status` does.

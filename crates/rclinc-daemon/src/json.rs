@@ -5,7 +5,9 @@ use std::time::Duration;
 use rclinc_core::{Direction, Pause};
 use serde_json::{Value, json};
 
-use crate::control::{GroupReport, HistoryReport, LoggedEvent, PeerReport, Response, StatusReport};
+use crate::control::{
+    GroupReport, HistoryReport, LoggedEvent, NotifyReport, PeerReport, Response, StatusReport,
+};
 
 /// Goes up when a field disappears or changes its name or meaning.
 const SCHEMA: u32 = 1;
@@ -44,6 +46,15 @@ fn status(report: &StatusReport) -> Value {
     let clipboard = report.clipboard.as_ref();
     let clipboard = clipboard
         .map(|clipboard| json!({ "backend": clipboard.backend, "problem": clipboard.degraded }));
+    let notifications = report.notifications.as_ref().map(|report| {
+        let (state, problem) = match report {
+            NotifyReport::On => ("on", None),
+            NotifyReport::Off => ("off", None),
+            NotifyReport::Unsupported => ("unsupported", None),
+            NotifyReport::Degraded(reason) => ("degraded", Some(reason)),
+        };
+        json!({ "state": state, "problem": problem })
+    });
     json!({
         "id": report.id.to_string(),
         "name": report.name.as_str(),
@@ -54,6 +65,7 @@ fn status(report: &StatusReport) -> Value {
         "online": report.online,
         "peers": list(&report.peers, peer),
         "clipboard": clipboard,
+        "notifications": notifications,
         "direction": match report.direction {
             Direction::Both => "both",
             Direction::SendOnly => "send-only",
@@ -160,6 +172,7 @@ mod tests {
                 backend: "x11".to_owned(),
                 degraded: Some("no display".to_owned()),
             }),
+            notifications: Some(NotifyReport::Degraded("no bus".to_owned())),
             members: 4,
             online: 2,
             peers: peers().split_off(1),
@@ -198,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_status_can_be_read_back() {
-        let status = read_back(&Response::Status(report()));
+        let status = read_back(&Response::Status(Box::new(report())));
         let expected = json!({
             "schema": 1,
             "id": id(1).to_string(),
@@ -210,6 +223,7 @@ mod tests {
             "online": 2,
             "peers": read_back(&Response::Peers(report().peers))["peers"],
             "clipboard": { "backend": "x11", "problem": "no display" },
+            "notifications": { "state": "degraded", "problem": "no bus" },
             "direction": "send-only",
             "paused": true,
             "paused_until_ms": 16,
@@ -238,7 +252,7 @@ mod tests {
             (GroupReport::Revoked, "revoked", Value::Null),
         ] {
             report.group = group;
-            let status = read_back(&Response::Status(report.clone()));
+            let status = read_back(&Response::Status(Box::new(report.clone())));
             assert_eq!(status["group"], word);
             assert_eq!(status["joining_through"], through);
             assert_eq!(status["daemon_running"], false);
@@ -246,13 +260,23 @@ mod tests {
             assert_eq!(status["paused"], false);
             assert_eq!(status["paused_until_ms"], Value::Null);
         }
+        for (notifications, word) in [
+            (NotifyReport::On, "on"),
+            (NotifyReport::Off, "off"),
+            (NotifyReport::Unsupported, "unsupported"),
+        ] {
+            report.notifications = Some(notifications);
+            let status = read_back(&Response::Status(Box::new(report.clone())));
+            let expected = json!({ "state": word, "problem": null });
+            assert_eq!(status["notifications"], expected);
+        }
         report.pause = Some(Pause { until: None });
         for (direction, word) in [
             (Direction::Both, "both"),
             (Direction::ReceiveOnly, "receive-only"),
         ] {
             report.direction = direction;
-            let status = read_back(&Response::Status(report.clone()));
+            let status = read_back(&Response::Status(Box::new(report.clone())));
             assert_eq!(status["direction"], word);
             assert_eq!(status["paused"], true);
             assert_eq!(status["paused_until_ms"], Value::Null);
@@ -332,7 +356,7 @@ mod tests {
     fn the_document_describes_exactly_these_fields() {
         let mut found = BTreeSet::new();
         for response in [
-            Response::Status(report()),
+            Response::Status(Box::new(report())),
             Response::Peers(peers()),
             Response::History(history(true)),
             Response::Events(events()),

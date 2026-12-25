@@ -26,6 +26,7 @@ fn data_dir(parent: &TempDir) -> PathBuf {
     let path = parent.path().join("own data 資料 ü");
     fs::create_dir(&path).unwrap();
     let config = "clipboard.backend = \"none\"\n\
+                  notify.enabled = false\n\
                   discovery.dns = false\n\
                   discovery.mdns = false\n\
                   relay.mode = \"disabled\"\n\

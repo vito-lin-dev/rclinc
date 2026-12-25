@@ -362,3 +362,12 @@ handled:
   is restored every time.
 - `history --show` and all other output now replaces control characters on a terminal (S19).
 - `docs/LAUNCHERS.md` describes launchers. Only the filter for `jq` in it has been run.
+
+## R4 Notifications
+
+- Notifications for new and removed devices, for being removed, and for failed pairing;
+  `notify.enabled`, `rclinc doctor --notify`, and a line in `rclinc status`.
+- All tests that run a real daemon turn them off, and all others use a stand-in. Nothing
+  was shown on the development machine. There, `osacompile` accepted the script without
+  running it, and a test lets AppleScript return its arguments instead of showing them.
+- The CI has a step in which a test takes the place of the desktop on a message bus.

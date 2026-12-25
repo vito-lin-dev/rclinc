@@ -13,7 +13,10 @@ use std::{
 
 use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
-use rclinc_clipboard::platform;
+use rclinc_clipboard::{
+    notify::{self, Notice},
+    platform,
+};
 use rclinc_core::{
     ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
     PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, parse_address,
@@ -23,8 +26,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 use crate::{
     Daemon, DaemonSetup, DataDir,
     control::{
-        self, GroupReport, HistoryReport, LoggedEvent, PairingReport, PeerReport, Request,
-        Response, StatusReport,
+        self, GroupReport, HistoryReport, LoggedEvent, NotifyReport, PairingReport, PeerReport,
+        Request, Response, StatusReport,
     },
     daemon::{answer_offline, now},
     json,
@@ -141,6 +144,12 @@ enum Subcommands {
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
+    },
+    /// Help to find out why something does not work.
+    Doctor {
+        /// Show a notification, to see whether they reach you.
+        #[arg(long, required = true)]
+        notify: bool,
     },
     /// Show recent events.
     Events {
@@ -275,6 +284,7 @@ pub fn main() -> anyhow::Result<()> {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
             Subcommands::Pick => choose(&data_dir).await,
+            Subcommands::Doctor { .. } => show_test_notice().await,
             Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
             command => {
                 let json = matches!(
@@ -322,6 +332,21 @@ async fn choose(data_dir: &Path) -> anyhow::Result<()> {
     print(ask(data_dir, Request::Command(Command::Copy(selection))).await?)
 }
 
+async fn show_test_notice() -> anyhow::Result<()> {
+    let notice = Notice {
+        title: "This is a test",
+        body: "rclinc can show notifications on this computer.".to_owned(),
+        urgent: false,
+    };
+    tokio::task::spawn_blocking(move || notify::send_now(&notice))
+        .await?
+        .map_err(|reason| anyhow!("cannot show a notification: {reason}"))?;
+    write_out(
+        "The system has accepted a notification. If you do not see it, look at the settings \
+         for notifications of your system.\n",
+    )
+}
+
 async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<String> {
     match command {
         ServiceCommand::Install {
@@ -351,6 +376,7 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         Subcommands::Id { addr: true } => Request::Addresses,
         Subcommands::Daemon
         | Subcommands::Pick
+        | Subcommands::Doctor { .. }
         | Subcommands::Service { .. }
         | Subcommands::Id { addr: false } => Request::Id,
         Subcommands::Status { .. } => Request::Status,
@@ -497,6 +523,7 @@ async fn run_daemon(path: &Path) -> anyhow::Result<()> {
         clipboard: Box::new(move |on_change| rclinc_clipboard::open(&options, &on_change)),
         network: config.network()?,
         direction: config.sync.direction,
+        notifier: config.notifier(),
     };
     Daemon::start(setup)
         .await?
@@ -588,6 +615,13 @@ fn format_status(status: &StatusReport, now: u64) -> String {
         0 => String::new(),
         count => format!(", {count} while paused or receive-only"),
     };
+    let notify = match &status.notifications {
+        None => "-".to_owned(),
+        Some(NotifyReport::On) => "on".to_owned(),
+        Some(NotifyReport::Off) => "off".to_owned(),
+        Some(NotifyReport::Unsupported) => "not supported on this system".to_owned(),
+        Some(NotifyReport::Degraded(reason)) => format!("degraded: {reason}"),
+    };
     let direction = match status.direction {
         Direction::Both => "both directions",
         Direction::SendOnly => "send-only",
@@ -616,6 +650,7 @@ fn format_status(status: &StatusReport, now: u64) -> String {
          group      {group}\n\
          {peers}\
          clipboard  {clipboard}\n\
+         notify     {notify}\n\
          sync       {direction}{pause}\n\
          history    {} entries\n\
          dropped    {} sensitive, {} too large{clock}{ignored}\n\
@@ -792,6 +827,7 @@ mod tests {
             name: name("here"),
             group: GroupReport::Member,
             clipboard: None,
+            notifications: None,
             members: 5,
             online: 3,
             peers,
@@ -812,6 +848,7 @@ mod tests {
             member     switching  online\n\
             member     away  offline\n\
             clipboard  -\n\
+            notify     -\n\
             sync       both directions\n";
         assert!(text.contains(expected), "{text}");
         assert!(!text.contains("clock") && !text.contains("paused"));

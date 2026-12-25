@@ -4,7 +4,7 @@
 
 use std::{path::Path, time::Duration};
 
-use rclinc_clipboard::MockClipboard;
+use rclinc_clipboard::{MockClipboard, notify::MockNotifier};
 use rclinc_core::{Command, DeviceId, DeviceName, Direction, PairingCode};
 use rclinc_daemon::{
     Daemon, DaemonSetup, DataDir,
@@ -27,6 +27,7 @@ pub struct Device {
     pub directory: TempDir,
     pub clipboard: MockClipboard,
     pub direction: Direction,
+    pub notifier: MockNotifier,
     network: NetConfig,
     daemon: Option<Daemon>,
 }
@@ -41,6 +42,7 @@ impl Device {
             directory: tempfile::tempdir().unwrap(),
             clipboard: MockClipboard::new(),
             direction: Direction::default(),
+            notifier: MockNotifier::default(),
             network,
             daemon: None,
         };
@@ -55,6 +57,7 @@ impl Device {
             clipboard: Box::new(move |on_change| clipboard.backend(on_change)),
             network: self.network.clone(),
             direction: self.direction,
+            notifier: Box::new(self.notifier.clone()),
         };
         let daemon = Daemon::start(setup).await.unwrap();
         if let Some(lookup) = &self.network.known_addresses {
@@ -113,7 +116,7 @@ impl Device {
 
     pub async fn status(&self) -> StatusReport {
         match self.request(Request::Status).await {
-            Response::Status(status) => status,
+            Response::Status(status) => *status,
             other => panic!("{other:?}"),
         }
     }

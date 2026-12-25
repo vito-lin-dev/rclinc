@@ -1,7 +1,7 @@
 //! Whole devices made of nothing but the compiled program: one process per
 //! daemon and one per command.
 //!
-//! Every daemon gets a `config.toml` without clipboard, DNS and relays, bound
+//! Every daemon gets a `config.toml` without clipboard, notifications, DNS and relays, bound
 //! to loopback. That leaves two ways to find each other: addresses given by hand, and
 //! mDNS. The test with mDNS needs multicast and is ignored by default:
 //!
@@ -53,6 +53,7 @@ impl Device {
         let directory = tempfile::tempdir().unwrap();
         let config = format!(
             "clipboard.backend = \"none\"\n\
+             notify.enabled = false\n\
              discovery.dns = false\n\
              discovery.mdns = {mdns}\n\
              relay.mode = \"disabled\"\n\

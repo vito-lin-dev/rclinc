@@ -32,6 +32,7 @@ rclinc status --json
 | `online` | number | Other members this device is synchronised with now |
 | `peers` | array | The other members, see below |
 | `clipboard` | object or null | The clipboard backend; `null` without a daemon |
+| `notifications` | object or null | Notifications on the desktop; `null` without a daemon |
 | `direction` | string | `both`, `send-only` or `receive-only`, from `config.toml` |
 | `paused` | boolean | Whether synchronisation is paused, whatever `direction` says |
 | `paused_until_ms` | number or null | When the pause ends; `null` if there is none or it has no end |
@@ -50,6 +51,13 @@ The object `clipboard`:
 | --- | --- | --- |
 | `backend` | string | Name of the backend |
 | `problem` | string or null | Why it works only partially, for people |
+
+The object `notifications`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `state` | string | `on`, `off`, `unsupported` on this system, or `degraded` if the last one failed |
+| `problem` | string or null | Why the last one failed, for people |
 
 ## `rclinc peers --json`
 

@@ -130,6 +130,7 @@ device who joined and who let it in.
 | `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
 | `rclinc resume` | End the pause |
 | `rclinc service install` | Start the daemon now and at every login; also `status` and `uninstall` |
+| `rclinc doctor --notify` | Show a notification, to see whether they reach you |
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
@@ -197,6 +198,9 @@ backend = "auto"   # auto, none, x11, data-control, gnome, windows, macos
 
 [sync]
 direction = "both"   # both, send-only, receive-only
+
+[notify]
+enabled = true     # tell you about changes to the group, on Linux and macOS
 
 [windows]
 exclude_from_history = false   # keep received texts out of Win+V
@@ -384,6 +388,13 @@ which is UDP port 5353.
   `relay.mode = "disabled"`.
 - With mDNS on, everybody on the local network can see that rclinc is running,
   together with the id of the device.
+
+- When a device joins or is removed, when this device is removed, and when pairing fails,
+  a notification tells you, on Linux and macOS. **Look at them:** every member can add
+  devices, and all others trust those at once. Notifications contain names and the first
+  digits of ids, never texts. There are at most five a minute; one more sums up the rest.
+  Refused connections are only listed by `rclinc events`, because any stranger on the same
+  network could cause them.
 
 ### Known limitations
 

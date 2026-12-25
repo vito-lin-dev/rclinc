@@ -6,7 +6,8 @@ mod support;
 
 use std::process::Stdio;
 
-use rclinc_core::{ClipText, Command as EngineCommand, MAX_TEXT_BYTES};
+use rclinc_core::{ClipText, Command as EngineCommand, MAX_TEXT_BYTES, Sensitivity};
+use rclinc_daemon::control::GroupReport;
 #[cfg(unix)]
 use rclinc_daemon::control::PairingReport;
 use rclinc_net::MemoryLookup;
@@ -17,6 +18,15 @@ use tokio::{
     process::{Child, Command},
     time::timeout,
 };
+
+/// Commands whose output people pass on to others.
+const REPORTS: [&str; 5] = [
+    "service status",
+    "service status --dry-run",
+    "service install --dry-run --replace",
+    "service uninstall --dry-run",
+    "status",
+];
 
 fn rclinc(device: &Device, arguments: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
@@ -212,6 +222,69 @@ async fn control_characters_are_only_replaced_for_terminals() {
     tokio::join!(a.stop(), b.stop());
 }
 
+/// Texts travel while everything happens that the user is told about.
+#[tokio::test]
+async fn invariant_s18_notices_and_reports_contain_no_clipboard_text() {
+    let (mut a, mut b) = two_devices().await;
+    let text = |label: &str| format!("{MARKER}{label}");
+    a.clipboard.copy(&text("one"), Sensitivity::NotSensitive);
+    b.wait_for_text(&text("one")).await;
+    a.clipboard.copy(&text("secret"), Sensitivity::Sensitive);
+    b.clipboard.copy(&text("two"), Sensitivity::NotSensitive);
+    a.wait_for_text(&text("two")).await;
+
+    let mut stranger = Device::new(&MemoryLookup::new()).await;
+    let id = stranger.id().await;
+    let name = support::name("\"; $(id) \\ 'x'");
+    let device = id.into();
+    a.command(EngineCommand::AddMember { device, name }).await;
+    b.wait_for_status(|status| status.members == 3).await;
+    b.command(EngineCommand::Revoke {
+        device: id,
+        cascade: false,
+    })
+    .await;
+    a.wait_for_status(|status| status.members == 2).await;
+    b.command(EngineCommand::Revoke {
+        device: a.id().await,
+        cascade: false,
+    })
+    .await;
+    a.wait_for_status(|status| status.group == GroupReport::Revoked)
+        .await;
+
+    let mut output = String::new();
+    for command in REPORTS {
+        let mut command = rclinc(&a, command);
+        // The settings of whoever runs this are not our business.
+        command.env("HOME", a.path()).env_remove("XDG_CONFIG_HOME");
+        let result = timeout(PATIENCE, command.output()).await.unwrap().unwrap();
+        for stream in [result.stdout, result.stderr] {
+            output.push_str(&String::from_utf8(stream).unwrap());
+        }
+    }
+    let titles = |device: &Device| {
+        let notices = device.notifier.notices();
+        notices
+            .iter()
+            .map(|notice| notice.title)
+            .collect::<Vec<_>>()
+    };
+    let (added, removed) = ("New device in your group", "Device removed from your group");
+    assert_eq!(
+        titles(&a)[1..],
+        [added, removed, "This device has been removed"]
+    );
+    assert_eq!(titles(&b), [added, removed, removed]);
+    for notice in [a.notifier.notices(), b.notifier.notices()].concat() {
+        output.push_str(&format!("{notice:?}\n"));
+    }
+    assert!(output.contains("daemon     running"), "{output}");
+    assert!(output.contains("$(id)"), "the name is there: {output}");
+    assert!(!output.contains(MARKER), "{output}");
+    tokio::join!(a.stop(), b.stop(), stranger.stop());
+}
+
 #[tokio::test]
 async fn push_reads_standard_input() {
     let (mut a, mut b) = two_devices().await;
@@ -288,9 +361,9 @@ async fn a_daemon_with_unusable_relays_does_not_start() {
         ("", "relay.urls is empty"),
         ("\"http://a.example\"", "https://"),
     ] {
-        // No clipboard, in case the daemon starts after all.
+        // No clipboard and no notifications, in case the daemon starts after all.
         let config = format!(
-            "clipboard.backend = \"none\"\nrelay.mode = \"custom\"\nrelay.urls = [{urls}]\n"
+            "clipboard.backend = \"none\"\nnotify.enabled = false\nrelay.mode = \"custom\"\nrelay.urls = [{urls}]\n"
         );
         std::fs::write(device.path().join("config.toml"), config).unwrap();
         let (ok, _, errors) = run(&device, "daemon").await;

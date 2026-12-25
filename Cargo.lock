@@ -3143,6 +3143,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-stream",
+ "tracing",
  "widestring",
  "windows-sys 0.101.0",
  "wl-clipboard-rs",

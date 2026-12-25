@@ -22,8 +22,8 @@ use zeroize::Zeroizing;
 pub use crate::{
     events::LoggedEvent,
     report::{
-        ClipboardReport, GroupReport, HistoryReport, PairingReport, PathReport, PeerReport,
-        StatusReport,
+        ClipboardReport, GroupReport, HistoryReport, NotifyReport, PairingReport, PathReport,
+        PeerReport, StatusReport,
     },
 };
 
@@ -97,7 +97,7 @@ pub enum Response {
         addresses: Vec<SocketAddr>,
     },
     /// Answer to [`Request::Status`].
-    Status(StatusReport),
+    Status(Box<StatusReport>),
     /// Answer to [`Request::Peers`].
     Peers(Vec<PeerReport>),
     /// Answer to [`Request::History`].

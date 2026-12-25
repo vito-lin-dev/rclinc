@@ -7,7 +7,8 @@ use std::{
 
 use anyhow::Context;
 use rclinc_clipboard::{
-    ClipboardBackend, ClipboardChange, Health, OnChange, platform::ControlListener,
+    ClipboardBackend, ClipboardChange, Health, OnChange, notify::Notifier,
+    platform::ControlListener,
 };
 use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
@@ -24,6 +25,7 @@ use crate::{
     DataDir,
     control::{self, ClipboardReport, PairingReport, PendingRequest, Request, Response},
     events::EventLog,
+    notices::{self, Limiter},
     report,
 };
 
@@ -44,6 +46,8 @@ pub struct DaemonSetup {
     pub network: NetConfig,
     /// Which way texts travel.
     pub direction: Direction,
+    /// Tells the user about changes to the group.
+    pub notifier: Box<dyn Notifier>,
 }
 
 /// Handle to a running daemon. Dropping it without [`Daemon::stop`] stops the
@@ -63,6 +67,7 @@ impl Daemon {
             clipboard,
             network,
             direction,
+            notifier,
         } = setup;
         let key = data_dir.load_or_create_key()?;
         let state = data_dir.load_state(&key)?;
@@ -93,6 +98,8 @@ impl Daemon {
             resuming: None,
             resumes: 0,
             events: EventLog::default(),
+            notifier,
+            limiter: Limiter::default(),
             sponsoring: None,
             joins: JoinSet::new(),
             peers: Peers::default(),
@@ -164,6 +171,8 @@ struct Running {
     /// How many attempts to resume there were.
     resumes: u64,
     events: EventLog,
+    notifier: Box<dyn Notifier>,
+    limiter: Limiter,
     /// What the network was last told.
     peers: Peers,
     /// The pairing code handed out last.
@@ -205,6 +214,11 @@ impl Running {
                     self.start_resuming(None);
                     Ok(())
                 }
+                () = reached(self.limiter.summary_at()) => {
+                    let summary = self.limiter.summary(Instant::now().into_std());
+                    summary.into_iter().for_each(|notice| self.notifier.send(notice));
+                    Ok(())
+                }
                 Some(joined) = self.joins.join_next() => self.on_joined(joined),
                 Some((request, sender)) = requests.recv() => match request {
                     Request::PairJoin { code, peer } => {
@@ -231,28 +245,37 @@ impl Running {
         (self.data_dir, result)
     }
 
+    /// Remembers what happened and tells the user if it matters.
+    fn on_event(&mut self, event: &Event) {
+        self.events.record(event);
+        let notice = notices::describe(event, self.engine.id(), self.engine.membership());
+        let now = Instant::now().into_std();
+        if let Some(notice) = notice.and_then(|notice| self.limiter.offer(notice, now)) {
+            self.notifier.send(notice);
+        }
+    }
+
     fn on_net_event(&mut self, event: NetEvent) -> anyhow::Result<()> {
         let input = match event {
             NetEvent::Connected(peer) => Input::PeerConnected(peer),
             NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
             NetEvent::Message(from, message) => Input::MessageReceived { from, message },
             NetEvent::NonMemberRejected(device) => {
-                self.events.record(&Event::NonMemberRejected { device });
+                self.on_event(&Event::NonMemberRejected { device });
                 return Ok(());
             }
             NetEvent::ProtocolViolation(peer, problem) => {
-                self.events
-                    .record(&Event::ProtocolViolation { peer, problem });
+                self.on_event(&Event::ProtocolViolation { peer, problem });
                 return Ok(());
             }
             NetEvent::WrongDevice { device, address } => {
                 let event = Event::WrongDevice { device, address };
-                self.events.record(&event);
+                self.on_event(&event);
                 return Ok(());
             }
             NetEvent::Paired { device, name } => return self.on_paired(device, name),
             NetEvent::PairingFailed(device, error) => {
-                self.events.record(&Event::PairingFailed { device, error });
+                self.on_event(&Event::PairingFailed { device, error });
                 self.finish_sponsoring(PairingReport::Failed(error.to_string()));
                 return Ok(());
             }
@@ -434,7 +457,7 @@ impl Running {
                     }
                 }
                 Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
-                Action::Event(event) => self.events.record(&event),
+                Action::Event(event) => self.on_event(&event),
             }
         }
         Ok(())
@@ -474,7 +497,9 @@ impl Running {
                     },
                 };
                 let path_to = |peer| self.network.path(peer);
-                Response::Status(report::status(&self.engine, Some(clipboard), path_to))
+                let mut status = report::status(&self.engine, Some(clipboard), path_to);
+                status.notifications = Some(self.notifier.status().into());
+                Response::Status(Box::new(status))
             }
             Request::Peers => {
                 Response::Peers(report::peers(&self.engine, |peer| self.network.path(peer)))
@@ -539,11 +564,19 @@ async fn pause_over(pause: Option<Pause>) {
     }
 }
 
+/// Returns at the given time, or never if there is none.
+async fn reached(time: Option<std::time::Instant>) {
+    match time {
+        Some(time) => tokio::time::sleep_until(time.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Answers requests that need nothing but the engine.
 fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
     match request {
         Request::Id => Response::Id(engine.id()),
-        Request::Status => Response::Status(report::status(engine, None, |_| None)),
+        Request::Status => Response::Status(Box::new(report::status(engine, None, |_| None))),
         Request::Peers => Response::Peers(report::peers(engine, |_| None)),
         Request::History { show } => Response::History(report::history(engine, *show)),
         Request::Addresses

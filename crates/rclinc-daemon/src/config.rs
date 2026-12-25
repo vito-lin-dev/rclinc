@@ -3,7 +3,10 @@
 use std::net::SocketAddr;
 
 use anyhow::{Context, bail};
-use rclinc_clipboard::{BackendKind, BackendOptions};
+use rclinc_clipboard::{
+    BackendKind, BackendOptions,
+    notify::{self, Notifier},
+};
 use rclinc_core::Direction;
 use rclinc_net::{NetConfig, RelayChoice, RelayUrl};
 use serde::Deserialize;
@@ -18,6 +21,8 @@ pub struct Config {
     pub discovery: DiscoveryConfig,
     /// `[network]`
     pub network: NetworkConfig,
+    /// `[notify]`
+    pub notify: NotifyConfig,
     /// `[relay]`
     pub relay: RelayConfig,
     /// `[sync]`
@@ -92,6 +97,20 @@ pub struct NetworkConfig {
     /// Listen only on this address, for example with a fixed port that a
     /// firewall lets through. By default all interfaces and a random port.
     pub bind: Option<SocketAddr>,
+}
+
+/// Notifications on the desktop.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NotifyConfig {
+    /// Whether to tell the user about changes to the group.
+    pub enabled: bool,
+}
+
+impl Default for NotifyConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// What to use when no direct connection is possible.
@@ -173,6 +192,15 @@ impl Config {
         })
     }
 
+    /// How to notify the user.
+    pub fn notifier(&self) -> Box<dyn Notifier> {
+        if self.notify.enabled {
+            notify::open()
+        } else {
+            notify::disabled()
+        }
+    }
+
     /// The part that concerns the clipboard backend.
     pub fn backend_options(&self) -> BackendOptions {
         BackendOptions {
@@ -209,6 +237,14 @@ mod tests {
             assert_eq!(options(&text).kind, Some(kind));
         }
         assert!(options("[windows]\nexclude_from_history = true").exclude_from_windows_history);
+    }
+
+    #[test]
+    fn notifications_are_on_unless_turned_off() {
+        assert!(Config::parse("").unwrap().notify.enabled);
+        let config = Config::parse("notify.enabled = false").unwrap();
+        assert_eq!(config.notifier().status(), notify::NotifyStatus::Off);
+        assert!(Config::parse("notify.enabled = 1").is_err());
     }
 
     #[test]

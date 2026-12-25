@@ -72,6 +72,11 @@ async fn invariant_s9_a_wrong_code_is_reported_and_voids_the_code() {
         .iter()
         .any(|e| e.warning && e.text.contains(&failure));
     assert!(reported, "{events:?}");
+    let notices = a.notifier.notices();
+    let told = notices
+        .iter()
+        .any(|notice| notice.title == "Pairing failed");
+    assert!(told, "{notices:?}");
 
     let response = b.enter_code(code, a_id).await;
     assert_failed(response, "no open pairing window");

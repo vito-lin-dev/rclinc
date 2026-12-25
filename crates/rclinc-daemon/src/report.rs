@@ -2,6 +2,7 @@
 
 use std::{net::SocketAddr, time::Duration};
 
+use rclinc_clipboard::notify::NotifyStatus;
 use rclinc_core::{
     ClipText, DeviceId, DeviceName, Direction, Engine, GroupStatus, LamportTs, Pause,
 };
@@ -19,6 +20,8 @@ pub struct StatusReport {
     pub group: GroupReport,
     /// Running daemon only.
     pub clipboard: Option<ClipboardReport>,
+    /// Running daemon only.
+    pub notifications: Option<NotifyReport>,
     /// Number of members including this device.
     pub members: usize,
     /// Number of members this device is synchronised with right now.
@@ -81,6 +84,30 @@ pub struct ClipboardReport {
     pub backend: String,
     /// Why it works only partially, if it does.
     pub degraded: Option<String>,
+}
+
+/// Whether notifications reach the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NotifyReport {
+    /// As far as the daemon knows.
+    On,
+    /// Turned off in the settings.
+    Off,
+    /// Not on this system.
+    Unsupported,
+    /// The last one failed for this reason.
+    Degraded(String),
+}
+
+impl From<NotifyStatus> for NotifyReport {
+    fn from(status: NotifyStatus) -> Self {
+        match status {
+            NotifyStatus::On => Self::On,
+            NotifyStatus::Off => Self::Off,
+            NotifyStatus::Unsupported => Self::Unsupported,
+            NotifyStatus::Degraded(reason) => Self::Degraded(reason),
+        }
+    }
 }
 
 /// One line of `rclinc peers`.
@@ -146,6 +173,7 @@ pub(crate) fn status(
     peers.retain(|peer| peer.online.is_some());
     let counters = engine.counters();
     StatusReport {
+        notifications: None,
         id: engine.id(),
         name: engine.name().clone(),
         group: match engine.status() {

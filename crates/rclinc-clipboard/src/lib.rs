@@ -13,6 +13,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod mock;
+pub mod notify;
 pub mod platform;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod reports;

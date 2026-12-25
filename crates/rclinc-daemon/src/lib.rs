@@ -14,6 +14,7 @@ mod events;
 mod json;
 pub mod logging;
 mod menu;
+mod notices;
 mod pick;
 mod report;
 mod service;
