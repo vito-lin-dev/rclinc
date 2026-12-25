@@ -119,3 +119,25 @@ One entry per finished milestone.
 - Last commit: `f3ca3ec`
 - Tests: 178 passed, 3 ignored
 - Open items: none
+
+## P5
+
+- Finished: 2026-12-25 08:42 +0800
+- Last commit: `05c8698`
+- Tests: 183 passed, 3 ignored
+- Open items: none
+
+Ten runs of `cargo test --workspace` in a row, on a copy of that commit:
+
+| Run | Passed | Failed | Ignored | Seconds |
+| --- | --- | --- | --- | --- |
+| 1 | 183 | 0 | 3 | 61 |
+| 2 | 183 | 0 | 3 | 45 |
+| 3 | 183 | 0 | 3 | 46 |
+| 4 | 183 | 0 | 3 | 46 |
+| 5 | 183 | 0 | 3 | 45 |
+| 6 | 183 | 0 | 3 | 52 |
+| 7 | 183 | 0 | 3 | 47 |
+| 8 | 183 | 0 | 3 | 47 |
+| 9 | 183 | 0 | 3 | 45 |
+| 10 | 183 | 0 | 3 | 46 |

@@ -234,6 +234,8 @@ Also good to know:
 
 - `scripts/check.sh` checks format and lints and runs all tests. It neither
   touches your clipboard nor contacts anything outside the local network.
+- `scripts/check-multicast.sh` runs the tests in which devices find each other
+  through mDNS.
 - `scripts/cross-check.sh` type-checks the Linux and Windows backends.
 - `scripts/check-extension.sh` tests the GNOME Shell extension; needs Node.js.
 - `docs/DECISIONS.md` explains choices and lists the dependencies.
