@@ -105,3 +105,10 @@ One entry per finished milestone.
 - Last commit: `a0ab0c7`
 - Tests: 162 passed, 3 ignored
 - Open items: none
+
+## P3
+
+- Finished: 2026-12-25 08:19 +0800
+- Last commit: `2e56451`
+- Tests: 176 passed, 3 ignored
+- Open items: none
