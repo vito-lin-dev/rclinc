@@ -19,7 +19,8 @@ pub const PROTOCOL_VERSION: u16 = 1;
 /// Digest over a set of membership records.
 pub type MembershipDigest = [u8; 32];
 
-/// First message in each direction.
+/// First message in each direction. Sent again after a revocation, which may
+/// leave a device with fewer items than others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
     /// Always [`PROTOCOL_VERSION`].
@@ -54,7 +55,7 @@ pub enum ByeReason {
 /// Everything that travels over a sync connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Message {
-    /// Opens the conversation.
+    /// Opens the conversation, or says what is left after a revocation.
     Hello(Hello),
     /// All join and revoke records the sender knows.
     MembershipRecords(Vec<Record>),

@@ -1,7 +1,23 @@
 //! The four properties that make replicas converge on one history.
 
+use std::collections::BTreeSet;
+
 use proptest::prelude::*;
 use rclinc_core::{ClipText, DeviceId, Item, LamportTs, merge_items};
+
+/// Which of the devices are members.
+fn members() -> impl Strategy<Value = Members> {
+    prop::collection::btree_set(0u8..3, 1..=3)
+}
+
+type Members = BTreeSet<u8>;
+
+/// Merges for a fixed set of members and a fixed clear mark.
+fn merge(items: Vec<Item>, mark: Option<LamportTs>, members: &Members) -> Vec<Item> {
+    merge_items(items, mark, |device| {
+        members.contains(&device.as_bytes()[0])
+    })
+}
 
 /// Few devices, counters and texts, so that ties and duplicates are common.
 fn timestamp() -> impl Strategy<Value = LamportTs> {
@@ -24,41 +40,60 @@ fn union(a: &[Item], b: &[Item]) -> Vec<Item> {
 
 proptest! {
     #[test]
-    fn merge_is_commutative(a in items(), b in items(), mark in prop::option::of(timestamp())) {
-        prop_assert_eq!(merge_items(union(&a, &b), mark), merge_items(union(&b, &a), mark));
+    fn merge_is_commutative(
+        a in items(), b in items(), mark in prop::option::of(timestamp()), members in members(),
+    ) {
+        prop_assert_eq!(merge(union(&a, &b), mark, &members), merge(union(&b, &a), mark, &members));
     }
 
     #[test]
     fn merge_is_associative(
         a in items(), b in items(), c in items(), mark in prop::option::of(timestamp()),
+        members in members(),
     ) {
-        let left = merge_items(union(&merge_items(union(&a, &b), mark), &c), mark);
-        let right = merge_items(union(&a, &merge_items(union(&b, &c), mark)), mark);
+        let left = merge(union(&merge(union(&a, &b), mark, &members), &c), mark, &members);
+        let right = merge(union(&a, &merge(union(&b, &c), mark, &members)), mark, &members);
         prop_assert_eq!(left, right);
     }
 
     #[test]
-    fn merge_is_idempotent(a in items(), mark in prop::option::of(timestamp())) {
-        let once = merge_items(a, mark);
-        prop_assert_eq!(merge_items(once.clone(), mark), once.clone());
-        prop_assert_eq!(merge_items(union(&once, &once), mark), once);
+    fn merge_is_idempotent(
+        a in items(), mark in prop::option::of(timestamp()), members in members(),
+    ) {
+        let once = merge(a, mark, &members);
+        prop_assert_eq!(merge(once.clone(), mark, &members), once.clone());
+        prop_assert_eq!(merge(union(&once, &once), mark, &members), once);
     }
 
     #[test]
     fn merging_truncated_results_equals_merging_everything(
         parts in prop::collection::vec(items(), 1..5), mark in prop::option::of(timestamp()),
+        members in members(),
     ) {
         let stepwise = parts.iter().fold(Vec::new(), |history, part| {
-            merge_items(union(&history, part), mark)
+            merge(union(&history, part), mark, &members)
         });
-        prop_assert_eq!(stepwise, merge_items(parts.concat(), mark));
+        prop_assert_eq!(stepwise, merge(parts.concat(), mark, &members));
     }
 
     /// Replicas may learn about a clear before or after the items it covers.
     #[test]
-    fn a_late_clear_equals_an_early_clear(a in items(), b in items(), mark in timestamp()) {
-        let late = merge_items(union(&merge_items(union(&a, &b), None), &[]), Some(mark));
-        let early = merge_items(union(&merge_items(a, Some(mark)), &b), Some(mark));
+    fn a_late_clear_equals_an_early_clear(
+        a in items(), b in items(), mark in timestamp(), members in members(),
+    ) {
+        let late = merge(union(&merge(union(&a, &b), None, &members), &[]), Some(mark), &members);
+        let early = merge(union(&merge(a, Some(mark), &members), &b), Some(mark), &members);
         prop_assert_eq!(late, early);
+    }
+
+    #[test]
+    fn only_members_leave_a_trace(
+        a in items(), mark in prop::option::of(timestamp()), members in members(),
+    ) {
+        let merged = merge(a.clone(), mark, &members);
+        prop_assert!(merged.iter().all(|item| members.contains(&item.origin.as_bytes()[0])));
+        let mut allowed = a;
+        allowed.retain(|item| members.contains(&item.origin.as_bytes()[0]));
+        prop_assert_eq!(merged, merge(allowed, mark, &members));
     }
 }

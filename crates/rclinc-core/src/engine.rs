@@ -210,6 +210,8 @@ struct Peer {
     announced_membership: MembershipDigest,
     /// The clear mark the peer has learnt from us.
     announced_clear: Option<LamportTs>,
+    /// Items went missing here after we told the peer what we have.
+    announced_too_much: bool,
 }
 
 /// The state machine.
@@ -227,6 +229,10 @@ pub struct Engine {
     /// to come, oldest first.
     pending_writes: VecDeque<ContentHash>,
     counters: Counters,
+    /// The newest timestamp that was ever at the top of the history. Items that
+    /// reach the top because something newer went away are not written to the
+    /// clipboard: that would surprise the user with an older text.
+    newest_top: Option<LamportTs>,
     state_changed: bool,
 }
 
@@ -255,6 +261,7 @@ impl Engine {
             peers: BTreeMap::new(),
             pending_writes: VecDeque::new(),
             counters: Counters::default(),
+            newest_top: None,
             state_changed: false,
         };
         engine.observe_records();
@@ -510,7 +517,10 @@ impl Engine {
             return Ok(());
         }
         let item = Item::new(self.tick()?, text);
-        self.history.merge(vec![item.clone()]);
+        let membership = &self.membership;
+        self.history
+            .merge(vec![item.clone()], |origin| membership.is_member(origin));
+        self.newest_top = Some(item.ts);
         self.send_to_active(None, Message::ItemPush(item), out);
         Ok(())
     }
@@ -525,23 +535,28 @@ impl Engine {
             });
             return;
         }
-        let hello = Hello {
-            version: PROTOCOL_VERSION,
-            name: self.name.clone(),
-            counter: self.clock.counter(),
-            cleared_up_to: self.history.cleared_up_to(),
-            history: self.history.items().iter().map(|item| item.ts).collect(),
-            membership: self.membership.digest(),
-        };
+        let hello = self.hello();
         self.peers.insert(
             peer,
             Peer {
                 phase: Phase::AwaitHello,
                 announced_membership: hello.membership,
                 announced_clear: hello.cleared_up_to,
+                announced_too_much: false,
             },
         );
         send(peer, Message::Hello(hello), out);
+    }
+
+    fn hello(&self) -> Hello {
+        Hello {
+            version: PROTOCOL_VERSION,
+            name: self.name.clone(),
+            counter: self.clock.counter(),
+            cleared_up_to: self.history.cleared_up_to(),
+            history: self.history.items().iter().map(|item| item.ts).collect(),
+            membership: self.membership.digest(),
+        }
     }
 
     fn on_message(&mut self, from: DeviceId, message: Message, out: &mut Vec<Action>) {
@@ -554,6 +569,7 @@ impl Engine {
                 self.peers.remove(&from);
             }
             (Phase::AwaitHello, Message::Hello(hello)) => self.on_hello(from, hello, out),
+            (Phase::Active, Message::Hello(hello)) => self.on_repeated_hello(from, &hello, out),
             (
                 Phase::AwaitRecords {
                     known,
@@ -580,13 +596,31 @@ impl Engine {
         }
     }
 
-    fn on_hello(&mut self, from: DeviceId, hello: Hello, out: &mut Vec<Action>) {
+    /// Checks what applies to every `Hello`. Returns whether to go on.
+    fn accept_hello(&mut self, from: DeviceId, hello: &Hello, out: &mut Vec<Action>) -> bool {
         if hello.version != PROTOCOL_VERSION {
             self.violation(from, "unsupported protocol version", out);
-            return;
+            return false;
         }
         let clear_counter = hello.cleared_up_to.map_or(0, |ts| ts.counter);
         self.observe(hello.counter.max(clear_counter));
+        true
+    }
+
+    /// The peer lost items to a revocation and says what it still has.
+    fn on_repeated_hello(&mut self, from: DeviceId, hello: &Hello, out: &mut Vec<Action>) {
+        if self.accept_hello(from, hello, out) {
+            if let Some(up_to) = hello.cleared_up_to {
+                self.raise_clear_mark(up_to, Some(from), out);
+            }
+            self.send_missing_items(from, &hello.history, out);
+        }
+    }
+
+    fn on_hello(&mut self, from: DeviceId, hello: Hello, out: &mut Vec<Action>) {
+        if !self.accept_hello(from, &hello, out) {
+            return;
+        }
 
         // Compare with what our own Hello said, not with the current digest:
         // both ends must reach the same verdict on whether records follow.
@@ -619,6 +653,7 @@ impl Engine {
             return;
         };
         state.phase = Phase::Active;
+        let announced_too_much = std::mem::take(&mut state.announced_too_much);
 
         // Catch up on changes made since our Hello went out.
         let clear_mark = self.history.cleared_up_to();
@@ -630,6 +665,14 @@ impl Engine {
         if let (true, Some(up_to)) = (stale_clear, clear_mark) {
             send(peer, Message::ClearHistory { up_to }, out);
         }
+        self.send_missing_items(peer, known, out);
+        if announced_too_much {
+            send(peer, Message::Hello(self.hello()), out);
+        }
+    }
+
+    /// Sends what is not in `known`, the list from the peer's `Hello`.
+    fn send_missing_items(&self, peer: DeviceId, known: &[LamportTs], out: &mut Vec<Action>) {
         let missing = self.history.items().iter();
         let missing = missing.filter(|item| !known.contains(&item.ts)).cloned();
         for batch in Message::history_batches(missing.collect()) {
@@ -670,11 +713,11 @@ impl Engine {
     fn on_items(&mut self, from: DeviceId, items: Vec<Item>, out: &mut Vec<Action>) {
         let mut accepted = Vec::new();
         for item in items {
-            let origin_known = self.membership.has_joined(&item.origin);
-            let verdict = item.validate().and(if origin_known {
+            let is_member = self.membership.is_member(&item.origin);
+            let verdict = item.validate().and(if is_member {
                 Ok(())
             } else {
-                Err(ItemError::UnknownOrigin)
+                Err(ItemError::OriginNotMember)
             });
             match verdict {
                 Ok(()) => {
@@ -687,15 +730,22 @@ impl Engine {
             }
         }
 
-        let old_top = self.history.top().map(|item| item.ts);
-        let added = self.history.merge(accepted);
+        let membership = &self.membership;
+        let added = self
+            .history
+            .merge(accepted, |origin| membership.is_member(origin));
         for item in added {
             self.send_to_active(Some(from), Message::ItemPush(item), out);
         }
-        if let Some(top) = self.history.top()
-            && Some(top.ts) != old_top
-            && top.origin != self.id
-        {
+        let Some(top) = self
+            .history
+            .top()
+            .filter(|top| Some(top.ts) > self.newest_top)
+        else {
+            return;
+        };
+        self.newest_top = Some(top.ts);
+        if top.origin != self.id {
             if self.pending_writes.len() == MAX_PENDING_WRITES {
                 self.pending_writes.pop_front();
             }
@@ -864,6 +914,28 @@ impl Engine {
             if !allowed.contains(&peer) {
                 self.disconnect(peer, reason, out);
             }
+        }
+        if !change.revoked.is_empty() {
+            self.drop_revoked_items(out);
+        }
+    }
+
+    /// Applies a revocation to the history.
+    ///
+    /// Dropping items is not enough for members to agree again: the items of the
+    /// revoked device may have pushed older ones out of the history here, but not
+    /// elsewhere. A repeated `Hello` tells the other members what is left, and
+    /// they send what is missing. They know of the revocation by then, because
+    /// the records were sent first. Peers still in the opening exchange hear
+    /// about it at its end.
+    fn drop_revoked_items(&mut self, out: &mut Vec<Action>) {
+        let membership = &self.membership;
+        self.history
+            .retain_members(|origin| membership.is_member(origin));
+        let hello = self.hello();
+        self.send_to_active(None, Message::Hello(hello), out);
+        for peer in self.peers.values_mut() {
+            peer.announced_too_much = peer.phase != Phase::Active;
         }
     }
 

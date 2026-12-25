@@ -177,6 +177,8 @@ The first version accepts these risks:
   another member. Until then, the revoked device can still connect to it, and may
   introduce new devices through it. Use `--cascade` once you notice.
 - Revoking cannot take back data and keys that are already on the revoked device.
+  What it copied disappears from the history of all members, but a text that is
+  already in a clipboard stays there.
 - The `spake2` crate, used for pairing with a code, has not been independently
   audited. Pairing by hand does not use it.
 - Any member can use up the logical clock of the whole group by sending the

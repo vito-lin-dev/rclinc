@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e78ed85a123e91c88c591ffcda37e30379b1c564e636fe297dbab83d9022443d # shrinks to story = Story { devices: 3, links: {(0, 2), (1, 2)}, revoked: 1, issuer: 2, before: [Copy { device: 1, text: 1 }, Progress([0, 0]), Restart { device: 0 }], after: [] }
+cc 27c7ac4a2a8689e8f8e7a6bb1d81ec8af9f3b6f9eed0d912958f346b83da774d # shrinks to story = Story { devices: 3, links: {(0, 1), (1, 2)}, revoked: 2, issuer: 0, before: [Copy { device: 0, text: 4 }, Reconnect { link: Index(0) }, Copy { device: 1, text: 0 }, Copy { device: 2, text: 4 }, Copy { device: 1, text: 0 }, Progress([140]), Progress([170, 4, 1, 4, 199])], after: [] }

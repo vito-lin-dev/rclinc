@@ -108,9 +108,9 @@ pub enum ItemError {
     /// `origin` and `ts.device` differ.
     #[error("origin does not match the timestamp")]
     OriginMismatch,
-    /// No valid join record exists for the origin.
-    #[error("origin is not in the membership records")]
-    UnknownOrigin,
+    /// The origin never was a member or has been revoked.
+    #[error("the device it was copied on is not a member")]
+    OriginNotMember,
 }
 
 impl Item {

@@ -434,7 +434,10 @@ fn bad_items_are_dropped_one_by_one() {
             _ => None,
         })
         .collect();
-    assert_eq!(dropped, [ItemError::HashMismatch, ItemError::UnknownOrigin]);
+    assert_eq!(
+        dropped,
+        [ItemError::HashMismatch, ItemError::OriginNotMember]
+    );
 }
 
 #[test]

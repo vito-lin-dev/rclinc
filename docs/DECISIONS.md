@@ -101,9 +101,34 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   Otherwise revoking the founder with `--cascade` would always revoke the whole
   group, including the device giving the order.
 - **New items, clears and records are passed on to other connected members.**
-  The specification only broadcasts items created locally, which leaves two
-  devices apart until a reconnect if they are connected only through a third.
-  Only news is passed on, so forwarding ends by itself.
+  The specification of the first version only broadcasts items created locally,
+  which leaves two devices apart until a reconnect if they are connected only
+  through a third. The rules:
+  1. A message is passed on only if merging it changed the local state: an item if
+     it is now in the history and was not before, a clear if the clear mark rose,
+     records if the set grew.
+  2. It never goes back over the connection it came from.
+  3. The rules are the same for `ItemPush` and `HistoryItems`.
+  4. Records go out before anything that depends on them, so nobody receives an
+     item from a member it has not heard of.
+
+  Forwarding ends by itself, because the same message changes nothing the second
+  time. With N members all connected to each other, one copy causes at most
+  (N - 1)^2 `ItemPush` messages: N - 1 from the source, and at most N - 2 from each
+  of the N - 1 others.
+- **After a revocation, members compare their histories again** (D27). Dropping the
+  items of the revoked device is not enough to agree: they may have pushed older
+  items out of the history of some members and not of others. A property test
+  found such cases as soon as only the dropping was in place. A device that
+  applied a revocation therefore repeats its `Hello` on all open connections, and
+  the others send what it does not list. No new message type is needed. The first
+  version answers a repeated `Hello` by closing the connection, and catches up when
+  it reconnects.
+- **Items that nobody has any more stay gone.** If the items of a revoked device
+  pushed an older one out of every history, no member can bring it back.
+- **Only a text newer than everything that was ever on top is written to the
+  clipboard** (D28). This covers the revocation itself and older items that return
+  because of it.
 - **Echo detection remembers pending writes** in addition to comparing with the
   newest entry. When two remote items arrive in quick succession, the change
   report for the first comes in while the second is already the newest, and

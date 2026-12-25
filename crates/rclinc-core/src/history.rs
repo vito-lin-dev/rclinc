@@ -2,27 +2,30 @@
 
 use std::collections::HashSet;
 
-use crate::{ContentHash, Item, LamportTs};
+use crate::{ContentHash, DeviceId, Item, LamportTs};
 
 /// Number of entries every device keeps.
 pub const HISTORY_LEN: usize = 10;
 
 /// Reduces any collection of items to the history it represents, newest first:
 ///
-/// 1. drop items at or below `cleared_up_to`,
-/// 2. keep only the newest item per content hash,
-/// 3. keep the [`HISTORY_LEN`] newest.
+/// 1. drop items whose origin is not a member,
+/// 2. drop items at or below `cleared_up_to`,
+/// 3. keep only the newest item per content hash,
+/// 4. keep the [`HISTORY_LEN`] newest.
 ///
 /// Because the result depends only on the set of items, replicas that saw the
-/// same items agree on the history no matter how those items arrived. The
-/// hash takes part in the sort so that this also holds if a faulty device
-/// uses one timestamp for two texts.
+/// same items and know the same members agree on the history no matter how those
+/// items arrived. The hash takes part in the sort so that this also holds if a
+/// faulty device uses one timestamp for two texts.
 pub fn merge_items(
     items: impl IntoIterator<Item = Item>,
     cleared_up_to: Option<LamportTs>,
+    is_member: impl Fn(&DeviceId) -> bool,
 ) -> Vec<Item> {
     let mut items: Vec<Item> = items
         .into_iter()
+        .filter(|item| is_member(&item.origin))
         .filter(|item| Some(item.ts) > cleared_up_to)
         .collect();
     items.sort_by_key(|item| std::cmp::Reverse((item.ts, item.hash)));
@@ -70,15 +73,25 @@ impl History {
     }
 
     /// Merges `incoming` and returns the items that are new in the history.
-    pub fn merge(&mut self, incoming: Vec<Item>) -> Vec<Item> {
+    pub fn merge(
+        &mut self,
+        incoming: Vec<Item>,
+        is_member: impl Fn(&DeviceId) -> bool,
+    ) -> Vec<Item> {
         let known: HashSet<_> = self.items.iter().map(|i| (i.ts, i.hash)).collect();
         let current = std::mem::take(&mut self.items);
-        self.items = merge_items(current.into_iter().chain(incoming), self.cleared_up_to);
+        let all = current.into_iter().chain(incoming);
+        self.items = merge_items(all, self.cleared_up_to, is_member);
         self.items
             .iter()
             .filter(|item| !known.contains(&(item.ts, item.hash)))
             .cloned()
             .collect()
+    }
+
+    /// Drops the items of devices that are no longer members.
+    pub fn retain_members(&mut self, is_member: impl Fn(&DeviceId) -> bool) {
+        self.items.retain(|item| is_member(&item.origin));
     }
 
     /// Raises the clear mark to `up_to`. Returns whether the mark moved.
@@ -108,13 +121,20 @@ mod tests {
         Item::new(ts(counter, device), ClipText::new(text))
     }
 
+    fn everyone(_: &DeviceId) -> bool {
+        true
+    }
+
     fn texts(history: &History) -> Vec<&str> {
         history.items().iter().map(|i| i.text.as_str()).collect()
     }
 
     fn numbered(count: u64) -> History {
         let mut history = History::default();
-        history.merge((1..=count).map(|n| item(n, 1, &n.to_string())).collect());
+        history.merge(
+            (1..=count).map(|n| item(n, 1, &n.to_string())).collect(),
+            everyone,
+        );
         history
     }
 
@@ -129,7 +149,7 @@ mod tests {
     #[test]
     fn repeated_content_moves_to_the_top() {
         let mut history = numbered(3);
-        let added = history.merge(vec![item(4, 2, "1")]);
+        let added = history.merge(vec![item(4, 2, "1")], everyone);
         assert_eq!(texts(&history), ["1", "3", "2"]);
         assert_eq!(added.len(), 1);
     }
@@ -137,14 +157,14 @@ mod tests {
     #[test]
     fn older_copy_of_known_content_changes_nothing() {
         let mut history = numbered(3);
-        assert!(history.merge(vec![item(1, 2, "3")]).is_empty());
+        assert!(history.merge(vec![item(1, 2, "3")], everyone).is_empty());
         assert_eq!(texts(&history), ["3", "2", "1"]);
     }
 
     #[test]
     fn equal_counters_are_ordered_by_device() {
         let mut history = History::default();
-        history.merge(vec![item(1, 1, "low"), item(1, 2, "high")]);
+        history.merge(vec![item(1, 1, "low"), item(1, 2, "high")], everyone);
         assert_eq!(texts(&history), ["high", "low"]);
     }
 
@@ -154,7 +174,21 @@ mod tests {
         assert!(history.clear(ts(3, 1)));
         assert_eq!(texts(&history), ["5", "4"]);
         assert!(!history.clear(ts(2, 1)), "the mark never moves back");
-        assert!(history.merge(vec![item(3, 1, "3")]).is_empty());
+        assert!(history.merge(vec![item(3, 1, "3")], everyone).is_empty());
         assert_eq!(texts(&history), ["5", "4"]);
+    }
+
+    #[test]
+    fn only_items_of_members_are_kept() {
+        let first = |id: &DeviceId| *id == ts(0, 1).device;
+        let mut history = History::default();
+        let added = history.merge(vec![item(1, 1, "a"), item(2, 2, "b")], first);
+        assert_eq!(added.len(), 1);
+        assert_eq!(texts(&history), ["a"]);
+
+        history.merge(vec![item(2, 2, "b")], everyone);
+        assert_eq!(texts(&history), ["b", "a"]);
+        history.retain_members(first);
+        assert_eq!(texts(&history), ["a"]);
     }
 }
