@@ -28,21 +28,21 @@
 
 ## 查核結果
 
-「證據」欄的檔案與函式指第一版 `m11-report` 的內容。「處理方式」欄先寫預定的里程碑，完成後改為 commit 雜湊。
+「證據」欄的檔案與函式指第一版 `m11-report` 的內容。「處理方式」欄是第二階段處理該項的 commit，都在 `phase-2` 分支上。下方的說明維持查核當時的內容，不反映之後的修正。
 
 | 編號 | 疑點 | 結論 | 證據 | 處理方式 |
 | --- | --- | --- | --- | --- |
-| Q1 | Lamport counter 的溢位處理 | 部分做到 | `crates/rclinc-core/src/clock.rs` 的 `LamportClock::tick`、`observe`，`engine.rs` 的 `on_message`、`on_hello`，見下 | P2 |
-| Q2 | 收到遠端訊息時是否儲存 counter，儲存與送出的先後 | 部分做到 | `engine.rs` 的 `observe`、`finish`、`on_records`，`crates/rclinc-daemon/src/daemon.rs` 的 `Running::perform`，見下 | P2 |
-| Q3 | 轉送的終止條件 | 已做到，測試不足 | `engine.rs` 的 `on_items`、`raise_clear_mark`、`after_membership_change`；測試 `a_chain_of_devices_converges`，見下 | P3 |
-| Q4 | 被撤銷裝置的項目經轉送繼續散播 | 未做到 | `engine.rs` 的 `on_items` 以 `Membership::has_joined` 判斷來源，見下 | P3 |
-| Q5 | 「預設設定連不上」與是否曾連到外部服務 | 部分做到 | `docs/REPORT.md` 第 1、9 節，`crates/rclinc-daemon/src/config.rs`，見下 | P4，另在第二階段報告更正 |
-| Q6 | `push` 把內容留在 shell 歷史與行程清單 | 未做到 | `crates/rclinc-daemon/src/cli.rs` 的 `Subcommands::Push` 只接受命令列參數；說明文字只提到 shell 歷史，沒有提到行程清單 | P5 |
-| Q7 | S1 與 S2 共用一個測試 | 未做到 | `crates/rclinc-daemon/tests/invariants.rs` 的 `invariant_s1_s2_no_clipboard_text_on_disk_or_in_logs` | P5 |
-| Q8 | S6 如何證明沒有配置緩衝區 | 已做到 | `invariant_s6_oversized_lengths_are_refused_from_the_header_alone` 只把 4 位元組的標頭交給 `payload_length`；`invariant_s6_an_oversized_length_ends_the_connection` 只送出宣稱 4 GiB 的標頭、不送內容，仍收到錯誤碼 3 的關閉。`connection.rs` 的 `read_message` 先檢查長度才配置 | P5 補一個直接觀察讀取端的測試 |
-| Q9 | 測試中的 sleep | 部分做到 | 見下方清單 | P5 |
-| Q10 | 函式庫 crate 不使用 `unwrap` 與 `expect` | 已做到 | `Cargo.toml` 的 `[workspace.lints.clippy]` 將 `unwrap_used`、`expect_used` 設為 `deny`；四個 crate 都有 `[lints] workspace = true`；`clippy.toml` 只對測試放行；`src` 下沒有對這兩個 lint 的 `allow` | P5 確認 lint 確實會擋下違規 |
-| Q11 | 整組測試是否穩定 | 未做到 | `docs/PROGRESS.md` 與 `docs/REPORT.md` 沒有整組重複執行的紀錄，只有個別測試的 | P5 |
+| Q1 | Lamport counter 的溢位處理 | 部分做到 | `crates/rclinc-core/src/clock.rs` 的 `LamportClock::tick`、`observe`，`engine.rs` 的 `on_message`、`on_hello`，見下 | `ab0a7ab`、`a0ab0c7` |
+| Q2 | 收到遠端訊息時是否儲存 counter，儲存與送出的先後 | 部分做到 | `engine.rs` 的 `observe`、`finish`、`on_records`，`crates/rclinc-daemon/src/daemon.rs` 的 `Running::perform`，見下 | `ab0a7ab`、`31184be` |
+| Q3 | 轉送的終止條件 | 已做到，測試不足 | `engine.rs` 的 `on_items`、`raise_clear_mark`、`after_membership_change`；測試 `a_chain_of_devices_converges`，見下 | `05b2485`（只補測試） |
+| Q4 | 被撤銷裝置的項目經轉送繼續散播 | 未做到 | `engine.rs` 的 `on_items` 以 `Membership::has_joined` 判斷來源，見下 | `2e56451` |
+| Q5 | 「預設設定連不上」與是否曾連到外部服務 | 部分做到 | `docs/REPORT.md` 第 1、9 節，`crates/rclinc-daemon/src/config.rs`，見下 | `f86ec20`、`f3ca3ec`；第一版報告的敘述在 `docs/REPORT-phase2.md` 更正 |
+| Q6 | `push` 把內容留在 shell 歷史與行程清單 | 未做到 | `crates/rclinc-daemon/src/cli.rs` 的 `Subcommands::Push` 只接受命令列參數；說明文字只提到 shell 歷史，沒有提到行程清單 | `05c8698` |
+| Q7 | S1 與 S2 共用一個測試 | 未做到 | `crates/rclinc-daemon/tests/invariants.rs` 的 `invariant_s1_s2_no_clipboard_text_on_disk_or_in_logs` | `df42e9b` |
+| Q8 | S6 如何證明沒有配置緩衝區 | 已做到 | `invariant_s6_oversized_lengths_are_refused_from_the_header_alone` 只把 4 位元組的標頭交給 `payload_length`；`invariant_s6_an_oversized_length_ends_the_connection` 只送出宣稱 4 GiB 的標頭、不送內容，仍收到錯誤碼 3 的關閉。`connection.rs` 的 `read_message` 先檢查長度才配置 | `1f1b7aa`（只補測試） |
+| Q9 | 測試中的 sleep | 部分做到 | 見下方清單 | `be1c0b0` |
+| Q10 | 函式庫 crate 不使用 `unwrap` 與 `expect` | 已做到 | `Cargo.toml` 的 `[workspace.lints.clippy]` 將 `unwrap_used`、`expect_used` 設為 `deny`；四個 crate 都有 `[lints] workspace = true`；`clippy.toml` 只對測試放行；`src` 下沒有對這兩個 lint 的 `allow` | 無需處理。在副本中對四個 crate 各放入一個 `unwrap` 與一個 `expect`，clippy 全部擋下，測試模組中的則放行 |
+| Q11 | 整組測試是否穩定 | 未做到 | `docs/PROGRESS.md` 與 `docs/REPORT.md` 沒有整組重複執行的紀錄，只有個別測試的 | `80b1a17` 記錄了連續 10 次的結果 |
 | Q12 | git 作者與署名行 | 已做到（只記錄） | 見下 | 無需處理 |
 | Q13 | 相依套件是否為正式版，密碼學套件是否重複 | 已做到（只記錄） | `cargo metadata`、`cargo tree -d`，見下 | 無需處理 |
 | Q14 | 工作目錄是否乾淨 | 已做到 | 見上方「開始前的狀態檢查」 | 無需處理 |
