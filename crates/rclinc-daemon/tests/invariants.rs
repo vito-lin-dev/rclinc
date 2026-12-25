@@ -54,26 +54,36 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// Names and contents of all files below `directory`. Windows does not let
-/// anybody read a file that the running daemon has locked. Such a file has to be
-/// empty, so that nothing escapes the checks.
+/// Names and contents of all files below `directory`. A file that cannot be read
+/// is a failure, because nobody could tell what is in it.
 fn files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut found = Vec::new();
+    let mut unreadable = Vec::new();
+    collect_files(directory, &mut found, &mut unreadable);
+    assert!(unreadable.is_empty(), "cannot read {unreadable:#?}");
+    found
+}
+
+fn collect_files(
+    directory: &Path,
+    found: &mut Vec<(String, Vec<u8>)>,
+    unreadable: &mut Vec<String>,
+) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            found.extend(files(&path));
+            collect_files(&path, found, unreadable);
         } else if path.is_file() {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            let content = fs::read(&path).unwrap_or_else(|error| {
-                let length = fs::metadata(&path).unwrap().len();
-                assert_eq!(length, 0, "cannot read {name}: {error}");
-                Vec::new()
-            });
-            found.push((name, content));
+            match fs::read(&path) {
+                Ok(content) => found.push((name, content)),
+                Err(error) => {
+                    let length = fs::metadata(&path).map(|metadata| metadata.len());
+                    unreadable.push(format!("{name} ({length:?} bytes): {error:?}"));
+                }
+            }
         }
     }
-    found
 }
 
 /// Sends clipboard text along every path it can take. Returns all files the
