@@ -7,7 +7,10 @@ use rclinc_core::{
     ByeReason, DeviceId, Message,
     codec::{HEADER_BYTES, MAX_FRAME_BYTES, payload_length},
 };
-use tokio::time::timeout;
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    time::timeout,
+};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -92,7 +95,7 @@ async fn read_messages(
 
 /// Reads one message. `Ok(None)` means the connection is gone. The length is
 /// checked before a buffer is allocated.
-async fn read_message(stream: &mut RecvStream) -> Result<Option<Message>, String> {
+async fn read_message(stream: &mut (impl AsyncRead + Unpin)) -> Result<Option<Message>, String> {
     let mut header = [0; HEADER_BYTES];
     if stream.read_exact(&mut header).await.is_err() {
         return Ok(None);
@@ -142,4 +145,59 @@ async fn write_messages(
         }
     }
     close_code::DUPLICATE
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        io,
+        pin::Pin,
+        task::{Context, Poll},
+    };
+
+    use tokio::io::ReadBuf;
+
+    use super::*;
+
+    /// Hands out `data` and notes how much room each read offered.
+    struct Observed {
+        data: Vec<u8>,
+        rooms: Vec<usize>,
+    }
+
+    impl AsyncRead for Observed {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            self.rooms.push(buffer.remaining());
+            let count = buffer.remaining().min(self.data.len());
+            buffer.put_slice(&self.data[..count]);
+            self.data.drain(..count);
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Reads a message of which only the header arrives.
+    async fn read_header(length: usize) -> (Result<Option<Message>, String>, Vec<usize>) {
+        let mut stream = Observed {
+            data: u32::try_from(length).unwrap().to_be_bytes().to_vec(),
+            rooms: Vec::new(),
+        };
+        let result = read_message(&mut stream).await;
+        (result, stream.rooms)
+    }
+
+    #[tokio::test]
+    async fn invariant_s6_no_buffer_is_made_for_an_oversized_length() {
+        // The largest valid length shows that a buffer would be noticed.
+        let (result, rooms) = read_header(MAX_FRAME_BYTES).await;
+        assert_eq!(result, Ok(None), "the connection ended");
+        assert_eq!(rooms, [HEADER_BYTES, MAX_FRAME_BYTES]);
+
+        let (result, rooms) = read_header(MAX_FRAME_BYTES + 1).await;
+        assert!(result.is_err());
+        assert_eq!(rooms, [HEADER_BYTES], "nothing was read after the header");
+    }
 }

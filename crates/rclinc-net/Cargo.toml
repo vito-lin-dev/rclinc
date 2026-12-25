@@ -15,7 +15,7 @@ iroh-mdns-address-lookup.workspace = true
 rand_core = { workspace = true, features = ["getrandom"] }
 rclinc-core.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 tokio-stream.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
