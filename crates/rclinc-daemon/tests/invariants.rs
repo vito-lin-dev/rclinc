@@ -54,7 +54,9 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-/// Names and contents of all files below `directory`.
+/// Names and contents of all files below `directory`. Windows does not let
+/// anybody read a file that the running daemon has locked. Such a file has to be
+/// empty, so that nothing escapes the checks.
 fn files(directory: &Path) -> Vec<(String, Vec<u8>)> {
     let mut found = Vec::new();
     for entry in fs::read_dir(directory).unwrap() {
@@ -63,7 +65,12 @@ fn files(directory: &Path) -> Vec<(String, Vec<u8>)> {
             found.extend(files(&path));
         } else if path.is_file() {
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            found.push((name, fs::read(&path).unwrap()));
+            let content = fs::read(&path).unwrap_or_else(|error| {
+                let length = fs::metadata(&path).unwrap().len();
+                assert_eq!(length, 0, "cannot read {name}: {error}");
+                Vec::new()
+            });
+            found.push((name, content));
         }
     }
     found
