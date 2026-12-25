@@ -149,6 +149,16 @@ test('sensitive content is reported without reading it', () => {
     assert.deepEqual(reports(), [['', true]]);
 });
 
+test('the daemon hears of a change before its text is there', () => {
+    startDaemon();
+    const methods = () => shell.calls.map(call => call[3]);
+    const finish = copy('slow');
+    assert.deepEqual(methods(), ['ExtensionReady', 'ClipboardChanging']);
+    finish();
+    assert.deepEqual(methods(),
+        ['ExtensionReady', 'ClipboardChanging', 'ClipboardChanged']);
+});
+
 test('the mouse selection is ignored', () => {
     startDaemon();
     shell.ownerChanged(null, SELECTION_PRIMARY);

@@ -142,8 +142,8 @@ impl Daemon {
 /// What comes from the clipboard backend, in the order in which it happened.
 enum FromClipboard {
     Changed(ClipboardChange),
-    /// Everything up to the attempt to resume with this number has been reported.
-    CaughtUp(u64),
+    /// Nothing from before the attempt to resume with this number will come any more.
+    Settled(u64),
 }
 
 /// A pause that is about to end.
@@ -186,9 +186,8 @@ impl Running {
         mut stopped: oneshot::Receiver<()>,
     ) -> (DataDir, anyhow::Result<()>) {
         self.update_peers();
-        // The backend has just been opened and does not report what is there already.
-        let actions = self.engine.handle(Input::TimeIs(now()));
-        let mut step = self.perform(actions);
+        // A pause that is over already ends like any other below.
+        let mut step = Ok(());
         let result = loop {
             if step.is_err() {
                 break step;
@@ -199,7 +198,7 @@ impl Running {
                 Some(event) = net_events.recv() => self.on_net_event(event),
                 Some(message) = changes.recv() => match message {
                     FromClipboard::Changed(change) => self.on_clipboard_change(change),
-                    FromClipboard::CaughtUp(number) => self.on_caught_up(number),
+                    FromClipboard::Settled(number) => self.on_settled(number),
                 },
                 () = pause_over(pause), if self.resuming.is_none() => {
                     self.start_resuming(None);
@@ -369,8 +368,8 @@ impl Running {
         Ok(())
     }
 
-    /// Ends the pause as soon as every change made during it has been reported, so
-    /// that none of them passes for a later one.
+    /// Ends the pause as soon as the clipboard backend has settled every change made
+    /// during it, so that none of them passes for a later one.
     fn start_resuming(&mut self, sender: Option<oneshot::Sender<Response>>) {
         if let Some(resuming) = &mut self.resuming {
             resuming.senders.extend(sender);
@@ -383,12 +382,12 @@ impl Running {
             senders: sender.into_iter().collect(),
         });
         let to_self = self.to_self.clone();
-        self.clipboard.catch_up(Box::new(move || {
-            let _ = to_self.send(FromClipboard::CaughtUp(number));
+        self.clipboard.settle(Box::new(move || {
+            let _ = to_self.send(FromClipboard::Settled(number));
         }));
     }
 
-    fn on_caught_up(&mut self, number: u64) -> anyhow::Result<()> {
+    fn on_settled(&mut self, number: u64) -> anyhow::Result<()> {
         // Another pause may have begun in the meantime.
         let current = self.resuming.take_if(|resuming| resuming.number == number);
         let Some(resuming) = current else {
@@ -499,10 +498,11 @@ impl Running {
                     }
                     _ => Response::Done,
                 };
-                if matches!(command, Command::Pause(_))
-                    && let Some(resuming) = self.resuming.take()
-                {
-                    for sender in resuming.senders {
+                if matches!(command, Command::Pause(_)) {
+                    // Or a text that could not be written could still appear.
+                    self.clipboard.settle(Box::new(|| {}));
+                    let resuming = self.resuming.take();
+                    for sender in resuming.into_iter().flat_map(|it| it.senders) {
                         let again = "synchronisation was paused again in the meantime";
                         let _ = sender.send(Response::Failed(again.to_owned()));
                     }

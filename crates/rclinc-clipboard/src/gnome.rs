@@ -18,7 +18,10 @@ use tokio::{
 };
 use zbus::{fdo, message::Header};
 
-use crate::{ClipboardChange, Health, OnChange};
+use crate::{
+    ClipboardChange, Health,
+    reports::{Reports, Ticket},
+};
 
 /// The interface of the extension.
 #[zbus::proxy(
@@ -32,7 +35,9 @@ trait Extension {
 
 /// State shared by the D-Bus service, the writer and the backend handle.
 struct Shared {
-    on_change: OnChange,
+    reports: Reports,
+    /// The change whose text the extension is reading.
+    changing: Mutex<Option<Ticket>>,
     health: Mutex<Health>,
     /// Bus address of GNOME Shell, the only one whose calls are accepted.
     shell: Mutex<Option<String>>,
@@ -58,6 +63,14 @@ fn is_from_shell(sender: Option<&str>, shell: Option<&str>) -> bool {
 /// What the extension can call: `org.rclinc.Daemon1`.
 struct Service(Arc<Shared>);
 
+impl Shared {
+    /// See [`crate::ClipboardBackend::settle`].
+    fn settle(&self) {
+        self.reports.settle();
+        lock(&self.missed_write).take();
+    }
+}
+
 impl Service {
     fn check_caller(&self, header: &Header<'_>) -> fdo::Result<()> {
         let sender = header.sender().map(|name| name.as_str());
@@ -74,6 +87,13 @@ impl Service {
 // requires that no method waits for another D-Bus call.
 #[zbus::interface(name = "org.rclinc.Daemon1", spawn = false)]
 impl Service {
+    /// The clipboard has changed. The extension reads it now, which can take a while.
+    fn clipboard_changing(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.check_caller(&header)?;
+        *lock(&self.0.changing) = Some(self.0.reports.begin());
+        Ok(())
+    }
+
     /// The clipboard has new text. It is left empty if it is sensitive.
     fn clipboard_changed(
         &self,
@@ -85,14 +105,16 @@ impl Service {
         self.check_caller(&header)?;
         // The clipboard has moved on; an older text must not come back.
         lock(&self.0.missed_write).take();
-        (self.0.on_change)(ClipboardChange {
-            text,
-            sensitivity: if sensitive {
-                Sensitivity::Sensitive
-            } else {
-                Sensitivity::NotSensitive
-            },
-        });
+        let sensitivity = if sensitive {
+            Sensitivity::Sensitive
+        } else {
+            Sensitivity::NotSensitive
+        };
+        // Older versions of the extension do not tell when they begin.
+        let ticket = lock(&self.0.changing).take();
+        let ticket = ticket.unwrap_or_else(|| self.0.reports.begin());
+        let change = ClipboardChange { text, sensitivity };
+        self.0.reports.finish(ticket, change);
         Ok(())
     }
 
@@ -120,6 +142,7 @@ async fn write_texts(
         while let Ok(newer) = writes.try_recv() {
             text = newer;
         }
+        let before = shared.reports.current();
         let problem = match timeout(patience, extension.write_text(text.as_str())).await {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(format!("the GNOME Shell extension failed: {error}")),
@@ -128,7 +151,10 @@ async fn write_texts(
         *lock(&shared.health) = match problem {
             None => Health::Good,
             Some(problem) => {
-                *lock(&shared.missed_write) = Some(text);
+                // Not if the clipboard has moved on or a pause has begun.
+                if shared.reports.current() == before {
+                    *lock(&shared.missed_write) = Some(text);
+                }
                 Health::Degraded(problem)
             }
         };
@@ -152,7 +178,7 @@ mod session {
     use zbus::fdo::{DBusProxy, RequestNameFlags};
 
     use super::*;
-    use crate::{BackendStatus, ClipboardBackend, WriteError};
+    use crate::{BackendStatus, ClipboardBackend, Done, OnChange, WriteError};
 
     /// How long the extension may take to answer.
     const PATIENCE: Duration = Duration::from_secs(5);
@@ -173,6 +199,11 @@ mod session {
                 .map_err(|_| WriteError("the D-Bus thread has ended".to_owned()))
         }
 
+        fn settle(&self, done: Done) {
+            self.shared.settle();
+            done();
+        }
+
         fn status(&self) -> BackendStatus {
             BackendStatus {
                 name: "gnome",
@@ -185,7 +216,8 @@ mod session {
     pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, String> {
         let (writes, incoming) = unbounded_channel();
         let shared = Arc::new(Shared {
-            on_change,
+            reports: Reports::new(on_change),
+            changing: Mutex::default(),
             health: Mutex::new(Health::Good),
             shell: Mutex::default(),
             missed_write: Mutex::default(),
@@ -322,9 +354,10 @@ mod tests {
     fn shared(writes: WeakUnboundedSender<ClipText>) -> (Arc<Shared>, Receiver<ClipboardChange>) {
         let (sender, changes) = channel();
         let shared = Shared {
-            on_change: Arc::new(move |change| {
+            reports: Reports::new(Arc::new(move |change| {
                 let _ = sender.send(change);
-            }),
+            })),
+            changing: Mutex::default(),
             health: Mutex::new(Health::Good),
             shell: Mutex::new(Some(SHELL.to_owned())),
             missed_write: Mutex::default(),
@@ -402,8 +435,9 @@ mod tests {
                 error.as_deref(),
                 Some("org.freedesktop.DBus.Error.AccessDenied")
             );
-            let error = call(&client, sender, "ExtensionReady", &()).await;
-            assert!(error.is_some());
+            for method in ["ClipboardChanging", "ExtensionReady"] {
+                assert!(call(&client, sender, method, &()).await.is_some());
+            }
         }
         assert!(changes.try_recv().is_err());
         assert!(written.try_recv().is_err());
@@ -428,7 +462,8 @@ mod tests {
             .skip(1)
             .map(|method| method.split('"').next().unwrap())
             .collect();
-        assert_eq!(methods, ["ClipboardChanged", "ExtensionReady"]);
+        let expected = ["ClipboardChanging", "ClipboardChanged", "ExtensionReady"];
+        assert_eq!(methods, expected);
         for forbidden in ["direction=\"out\"", "<signal", "<property"] {
             assert!(!ours.contains(forbidden), "{ours}");
         }
@@ -548,6 +583,27 @@ mod tests {
             .unwrap();
         assert_eq!(*lock(&shared.health), Health::Good);
         assert!(lock(&shared.missed_write).is_none());
+    }
+
+    #[tokio::test]
+    async fn invariant_s17_a_text_read_before_the_end_of_a_pause_is_dropped() {
+        let (writes, mut written) = unbounded_channel();
+        let (shared, changes) = shared(writes.downgrade());
+        let (_server, client) = connected(PATH, Service(shared.clone())).await;
+        let shell = Some(SHELL);
+        *lock(&shared.missed_write) = Some(ClipText::new("from before the pause"));
+        call(&client, shell, "ClipboardChanging", &()).await;
+        shared.settle();
+        let body = ("private", false);
+        assert_eq!(call(&client, shell, "ClipboardChanged", &body).await, None);
+        assert!(changes.try_recv().is_err());
+        call(&client, shell, "ExtensionReady", &()).await;
+        assert!(written.try_recv().is_err());
+
+        call(&client, shell, "ClipboardChanging", &()).await;
+        let body = ("afterwards", false);
+        call(&client, shell, "ClipboardChanged", &body).await;
+        assert_eq!(changes.try_recv().unwrap().text.as_str(), "afterwards");
     }
 
     #[tokio::test]

@@ -54,7 +54,7 @@ const EXCLUDE_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
 enum Job {
     Write(ClipText),
     /// Call this. The request comes after the messages about earlier changes.
-    CatchUp(Done),
+    Settle(Done),
 }
 
 struct WindowsClipboard {
@@ -113,13 +113,13 @@ impl ClipboardBackend for WindowsClipboard {
         }
     }
 
-    fn catch_up(&self, done: Done) {
-        match self.queue.send(Job::CatchUp(done)) {
+    fn settle(&self, done: Done) {
+        match self.queue.send(Job::Settle(done)) {
             Ok(()) => {
                 self.wake();
             }
             // Without the thread there will be no more reports.
-            Err(SendError(Job::CatchUp(done))) => done(),
+            Err(SendError(Job::Settle(done))) => done(),
             Err(SendError(Job::Write(_))) => {}
         }
     }
@@ -271,7 +271,7 @@ impl Listener {
                 WAKE => loop {
                     match incoming.try_recv() {
                         Ok(Job::Write(text)) => set_health(self.write(&text).err()),
-                        Ok(Job::CatchUp(done)) => done(),
+                        Ok(Job::Settle(done)) => done(),
                         Err(std::sync::mpsc::TryRecvError::Empty) => break,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
                     }

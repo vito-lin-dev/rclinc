@@ -79,6 +79,9 @@ export default class RclincExtension extends Extension {
         const generation = ++this._generation;
         if (!this._daemon)
             return;
+        // Getting the text can take a while. If the user ends a pause meanwhile, the
+        // daemon has to know that this was copied before.
+        this._call('ClipboardChanging', null);
 
         // The formats are enough to recognise sensitive content; it is not
         // even read.

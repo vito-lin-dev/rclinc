@@ -18,7 +18,10 @@ use wl_clipboard_rs::{
 };
 
 use super::SENSITIVE_MIME;
-use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError};
+use crate::{
+    BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError,
+    reports::Reports,
+};
 
 /// Text formats in order of preference.
 const TEXT_MIMES: [&str; 5] = [
@@ -33,12 +36,15 @@ struct DataControl {
     /// Must stay alive: it answers paste requests for the text we wrote.
     clipboard: Mutex<Clipboard>,
     health: Arc<Mutex<Health>>,
+    reports: Arc<Reports>,
     watcher: CancelHandle,
 }
 
 pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, String> {
     let health = Arc::new(Mutex::new(Health::Good));
     let shared_health = health.clone();
+    let reports = Arc::new(Reports::new(on_change));
+    let shared_reports = reports.clone();
     let (opened, result) = channel();
     let run = move || {
         // Fails if the compositor lacks the protocol. arboard would silently
@@ -51,7 +57,7 @@ pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, Str
             }
         };
         let _ = opened.send(Ok(watcher.cancel_handle()));
-        if let Err(problem) = watch(&mut watcher, &on_change) {
+        if let Err(problem) = watch(&mut watcher, &shared_reports) {
             let problem = format!("lost the Wayland compositor: {problem}");
             *shared_health.lock().unwrap_or_else(PoisonError::into_inner) =
                 Health::Degraded(problem);
@@ -69,12 +75,13 @@ pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, Str
     Ok(Box::new(DataControl {
         clipboard: Mutex::new(clipboard),
         health,
+        reports,
         watcher,
     }))
 }
 
 /// Reports changes until cancelled.
-fn watch(watcher: &mut Watcher, on_change: &OnChange) -> Result<(), String> {
+fn watch(watcher: &mut Watcher, reports: &Arc<Reports>) -> Result<(), String> {
     // The first event describes the content present at the start.
     let mut is_baseline = true;
     while let Some(event) = watcher.next_event().map_err(|error| error.to_string())? {
@@ -86,35 +93,53 @@ fn watch(watcher: &mut Watcher, on_change: &OnChange) -> Result<(), String> {
             mut offer,
             ..
         } = event
-            && let Some(change) = read(&mime_types, &mut offer)
         {
-            on_change(change);
+            report(&mime_types, &mut offer, reports);
         }
     }
     Ok(())
 }
 
-fn read(mime_types: &[String], offer: &mut Offer<'_>) -> Option<ClipboardChange> {
+fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>) {
+    let ticket = reports.begin();
     let offers = |mime: &&str| mime_types.iter().any(|offered| offered == mime);
     if offers(&SENSITIVE_MIME) {
-        return Some(ClipboardChange {
+        let change = ClipboardChange {
             text: ClipText::new(""),
             sensitivity: Sensitivity::Sensitive,
-        });
+        };
+        reports.finish(ticket, change);
+        return;
     }
-    let mime = TEXT_MIMES.into_iter().find(offers)?;
+    let Some(mime) = TEXT_MIMES.into_iter().find(offers) else {
+        return;
+    };
+    let Ok(pipe) = offer.receive(mime) else {
+        return;
+    };
+    // The other program decides how long this takes. Meanwhile we have to hear about
+    // newer changes, hence a thread of its own.
+    let reports = reports.clone();
+    let read = move || {
+        if let Some(text) = read(pipe) {
+            let sensitivity = Sensitivity::NotSensitive;
+            reports.finish(ticket, ClipboardChange { text, sensitivity });
+        }
+    };
+    // Without a thread this change is lost, like any other that cannot be read.
+    let _ = thread::Builder::new()
+        .name("clipboard-read".to_owned())
+        .spawn(read);
+}
+
+fn read(pipe: impl Read) -> Option<ClipText> {
     let mut bytes = Vec::new();
     // One byte more than allowed is enough for the engine to refuse the text.
     let limit = u64::try_from(MAX_TEXT_BYTES).ok()? + 1;
-    let pipe = offer.receive(mime).ok()?;
     pipe.take(limit).read_to_end(&mut bytes).ok()?;
     // A cut in the middle of a character must not turn "too large" into "not
     // text", hence the lossy conversion, which never shortens the text.
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Some(ClipboardChange {
-        text: ClipText::new(text),
-        sensitivity: Sensitivity::NotSensitive,
-    })
+    Some(ClipText::new(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 impl ClipboardBackend for DataControl {
@@ -126,6 +151,11 @@ impl ClipboardBackend for DataControl {
         clipboard
             .set_text(text.as_str())
             .map_err(|error| WriteError(error.to_string()))
+    }
+
+    fn settle(&self, done: Done) {
+        self.reports.settle();
+        done();
     }
 
     fn status(&self) -> BackendStatus {

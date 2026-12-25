@@ -14,6 +14,8 @@ mod linux;
 mod macos;
 mod mock;
 pub mod platform;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+mod reports;
 mod select;
 pub mod testing;
 #[cfg(windows)]
@@ -77,12 +79,13 @@ pub trait ClipboardBackend: Send {
     /// Puts a text into the clipboard. May return before it is visible.
     fn write(&self, text: &ClipText) -> Result<(), WriteError>;
 
-    /// Reports whatever has changed up to now, then calls `done`.
+    /// Settles what is under way, then calls `done`.
     ///
-    /// Backends that hear about changes at once have nothing left to report.
-    fn catch_up(&self, done: Done) {
-        done();
-    }
+    /// Changes made before this call have been reported by then or never will be. A
+    /// text that could not be written yet is given up. The daemon needs this when a
+    /// pause begins or ends. There is no default, because forgetting it would send
+    /// texts copied during a pause.
+    fn settle(&self, done: Done);
 
     /// Name and health.
     fn status(&self) -> BackendStatus;
@@ -95,6 +98,10 @@ pub struct NoClipboard;
 impl ClipboardBackend for NoClipboard {
     fn write(&self, _text: &ClipText) -> Result<(), WriteError> {
         Ok(())
+    }
+
+    fn settle(&self, done: Done) {
+        done();
     }
 
     fn status(&self) -> BackendStatus {

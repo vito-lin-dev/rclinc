@@ -92,7 +92,7 @@ impl ClipboardBackend for MockClipboard {
         Ok(())
     }
 
-    fn catch_up(&self, done: Done) {
+    fn settle(&self, done: Done) {
         let unnoticed = lock(&self.0.unnoticed).take();
         unnoticed.into_iter().for_each(|change| self.report(change));
         done();

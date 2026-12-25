@@ -329,11 +329,19 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The end of a pause is a time of the system clock** that `rclinc pause --for` computes
   and the daemon passes to the engine. The daemon looks at the clock every 5 seconds, so
   after sleep or a change of the clock the pause ends at most that much late.
-- **Before a pause ends, the backend reports everything it has noticed so far**
-  (`ClipboardBackend::catch_up`). Otherwise a text copied just before `resume` would be
-  reported just after it and pass for a new one: the macOS and X11 backends look only
-  twice a second. On Wayland and GNOME the desktop tells the backend at once; a text
-  copied in the same instant as `resume` can still count as copied after it there.
+- **When a pause begins or ends, the backend settles what is under way**
+  (`ClipboardBackend::settle`). What was copied before has then been reported, or never
+  will be. Otherwise a text copied just before `resume` could pass for a new one: macOS and
+  X11 look only twice a second, and on Wayland and GNOME the program that owns the
+  clipboard decides how long it takes to hand out its text. The method has no default
+  implementation: at first it had one, and the backend that is only the second choice
+  did nothing because of it.
+- **On GNOME this needs a new version of the extension**, which announces a change before it
+  reads the text (`ClipboardChanging`). The daemon still works with the old one; then a
+  text the extension is reading at the moment of `resume` can count as copied after it.
+- **On Wayland, every copied text is read in a thread of its own.** A newer copy overtakes
+  one that is still being read, as on all other platforms. A program that never hands
+  out its text no longer blocks everything after it.
 - **The first text a daemon gets from its peers after a start goes to the clipboard**, as
   it always did. This is also so if the pause ran out while the daemon was not running.
 - **`ignored` counts changes and does not look at them**, so it includes sensitive ones.

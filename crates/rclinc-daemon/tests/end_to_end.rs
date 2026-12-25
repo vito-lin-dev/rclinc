@@ -203,7 +203,9 @@ async fn a_pause_ends_at_its_time() {
         data_dir.save_state(&state).unwrap();
     }
     device.start().await;
-    assert_eq!(device.status().await.pause, None);
+    device
+        .wait_for_status(|status| status.pause.is_none())
+        .await;
     device.stop().await;
 }
 

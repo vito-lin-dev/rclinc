@@ -280,3 +280,9 @@ handled:
 - T2 was pushed too early: the macOS job of T1's run (51740975532) had been cancelled
   after 15 minutes without getting a machine, and I took that run for a success. No step
   of it had run. The run of T2 contains T1; T3 waited for it to pass everywhere.
+- A review found ways around S17 at the moment a pause ends: X11 as the second choice did
+  not take part at all, a program that is slow to hand out its text could be late, and a
+  second copy while the first was being read. All are closed and have tests, except that
+  the data-control backend itself has never run; its logic is tested without Wayland.
+- A text that GNOME did not accept is given up when a pause begins. It could have
+  appeared during the pause after unlocking the screen.

@@ -37,7 +37,7 @@ pub(crate) trait Platform {
 enum Job {
     Write(ClipText),
     /// Check right now, then call this.
-    CatchUp(Done),
+    Settle(Done),
 }
 
 struct WorkerBackend {
@@ -82,7 +82,7 @@ pub(crate) fn start<P: Platform>(
             let mut done = None;
             match incoming.recv_timeout(interval) {
                 Ok(Job::Write(text)) => write_problem = platform.write(&text).err(),
-                Ok(Job::CatchUp(call)) => done = Some(call),
+                Ok(Job::Settle(call)) => done = Some(call),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -98,6 +98,9 @@ pub(crate) fn start<P: Platform>(
                 on_change(change);
             }
             if let Some(done) = done {
+                // Reading gives up if the clipboard changes meanwhile, and leaves the
+                // rest to the next check. That would be too late here.
+                platform.changed();
                 done();
             }
         }
@@ -120,9 +123,9 @@ impl ClipboardBackend for WorkerBackend {
             .map_err(|_| WriteError("the clipboard thread has ended".to_owned()))
     }
 
-    fn catch_up(&self, done: Done) {
+    fn settle(&self, done: Done) {
         // Without the thread there will be no more reports.
-        if let Err(SendError(Job::CatchUp(done))) = self.jobs.send(Job::CatchUp(done)) {
+        if let Err(SendError(Job::Settle(done))) = self.jobs.send(Job::Settle(done)) {
             done();
         }
     }
@@ -161,7 +164,13 @@ mod tests {
         }
 
         fn read(&mut self) -> Option<ClipboardChange> {
-            let text = self.content.lock().unwrap().1.clone();
+            let mut content = self.content.lock().unwrap();
+            if content.1 == "replaced while reading" {
+                content.0 += 1;
+                content.1 = "private".to_owned();
+                return None;
+            }
+            let text = content.1.clone();
             (text != "not text").then(|| ClipboardChange {
                 text: ClipText::new(text),
                 sensitivity: Sensitivity::NotSensitive,
@@ -225,17 +234,33 @@ mod tests {
     }
 
     #[test]
-    fn catching_up_reports_first_and_does_not_wait_for_the_next_check() {
+    fn settling_reports_first_and_does_not_wait_for_the_next_check() {
         let content = Content::default();
         let (backend, reports) = start_slow_fake(&content, Duration::from_secs(3600));
         let (sender, done) = channel();
         set(&content, "just copied");
         for _ in 0..2 {
             let sender = sender.clone();
-            backend.catch_up(Box::new(move || sender.send(()).unwrap()));
+            backend.settle(Box::new(move || sender.send(()).unwrap()));
             done.recv_timeout(PATIENCE).unwrap();
         }
         assert_eq!(reports.try_iter().collect::<Vec<_>>(), ["just copied"]);
+    }
+
+    #[test]
+    fn invariant_s17_a_change_during_the_last_check_is_not_reported_later() {
+        let content = Content::default();
+        let (backend, reports) = start_slow_fake(&content, Duration::from_secs(3600));
+        // Reading it finds that the clipboard has changed once more.
+        set(&content, "replaced while reading");
+        // The second time stands for the next regular check.
+        for _ in 0..2 {
+            let (sender, done) = channel();
+            backend.settle(Box::new(move || sender.send(()).unwrap()));
+            done.recv_timeout(PATIENCE).unwrap();
+        }
+        assert_eq!(content.lock().unwrap().1, "private");
+        assert_eq!(reports.try_iter().count(), 0);
     }
 
     #[test]

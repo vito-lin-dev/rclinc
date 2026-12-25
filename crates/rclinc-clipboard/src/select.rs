@@ -1,6 +1,6 @@
 //! Chooses and opens a backend.
 
-use crate::{BackendStatus, ClipboardBackend, Health, NoClipboard, OnChange, WriteError};
+use crate::{BackendStatus, ClipboardBackend, Done, Health, NoClipboard, OnChange, WriteError};
 use rclinc_core::ClipText;
 
 /// The available kinds of backends.
@@ -74,6 +74,10 @@ struct Fallback {
 impl ClipboardBackend for Fallback {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
         self.backend.write(text)
+    }
+
+    fn settle(&self, done: Done) {
+        self.backend.settle(done);
     }
 
     fn status(&self) -> BackendStatus {
@@ -158,7 +162,10 @@ fn linux_candidates(variable: impl Fn(&str) -> Option<String>) -> Vec<BackendKin
 
 #[cfg(test)]
 mod tests {
+    use rclinc_core::Sensitivity;
+
     use super::*;
+    use crate::ClipboardChange;
 
     fn candidates(variables: &[(&str, &str)]) -> Vec<BackendKind> {
         linux_candidates(|name| {
@@ -217,6 +224,26 @@ mod tests {
             }
         });
         backend.status()
+    }
+
+    /// A copy nobody was told about yet must not come to light after a pause, also if
+    /// the backend is only the second choice.
+    #[test]
+    fn invariant_s17_a_fallback_settles_the_backend_behind_it() {
+        let clipboard = crate::MockClipboard::new();
+        let (sender, reports) = std::sync::mpsc::channel();
+        let on_change: OnChange = std::sync::Arc::new(move |change: ClipboardChange| {
+            let _ = sender.send(change.text.as_str().to_owned());
+        });
+        let backend = open_first(&[BackendKind::Gnome, BackendKind::X11], |kind| match kind {
+            BackendKind::Gnome => Err("no extension".to_owned()),
+            _ => Ok(clipboard.backend(on_change.clone())),
+        });
+        clipboard.copy_unnoticed("private", Sensitivity::NotSensitive);
+        let (done, settled) = std::sync::mpsc::channel();
+        backend.settle(Box::new(move || done.send(()).unwrap()));
+        settled.try_recv().unwrap();
+        assert_eq!(reports.try_iter().collect::<Vec<_>>(), ["private"]);
     }
 
     #[test]

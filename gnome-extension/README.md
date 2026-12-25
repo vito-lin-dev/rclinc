@@ -14,7 +14,8 @@ daemon over D-Bus. It also puts texts from the daemon into the clipboard.
 **State: works in GNOME Shell 46.0 on Wayland,** copying and pasting in both
 directions, tried from a terminal. That covers the first two of the manual tests
 below and most of the third; please go through the others, above all sensitive
-content and the two about strangers. The logic is also covered by unit tests with
+content and the two about strangers. That was the version before `ClipboardChanging`
+was added, see [Updating](#install). The logic is also covered by unit tests with
 stand-ins for GNOME's libraries.
 
 ## Install
@@ -34,6 +35,10 @@ gnome-extensions info rclinc@localhost     # State: ACTIVE (or ENABLED)
 
 Start `rclinc daemon` after that. It looks for the extension only while it
 starts, for up to five seconds.
+
+**Updating:** copy both files again, then log out and in again. The daemon also works
+with an older extension, but then a text copied right before `rclinc resume` can still be
+sent.
 
 To remove it, run `gnome-extensions uninstall rclinc@localhost`.
 
@@ -74,8 +79,8 @@ journalctl --user -f -o cat /usr/bin/gnome-shell | grep -i rclinc
    ```
 
 9. **Nobody can read.** `gdbus introspect` with the two destinations and paths
-   above lists `WriteText`, `ClipboardChanged` and `ExtensionReady`, and none of
-   them returns anything.
+   above lists `WriteText`, `ClipboardChanging`, `ClipboardChanged` and
+   `ExtensionReady`, and none of them returns anything.
 10. **Locking the screen.** GNOME unloads extensions while the screen is locked.
     Run `rclinc push locked` on another device during that time, unlock, and
     paste: you get `locked`.
@@ -96,7 +101,7 @@ D-Bus interfaces:
 | Side | Name | Path | Methods |
 | --- | --- | --- | --- |
 | Extension | `org.gnome.Shell` | `/org/gnome/Shell/Extensions/Rclinc` | `org.gnome.Shell.Extensions.Rclinc.WriteText(s)` |
-| Daemon | `org.rclinc.Daemon1` | `/org/rclinc/Daemon1` | `org.rclinc.Daemon1.ClipboardChanged(sb)`, `ExtensionReady()` |
+| Daemon | `org.rclinc.Daemon1` | `/org/rclinc/Daemon1` | `org.rclinc.Daemon1.ClipboardChanging()`, `ClipboardChanged(sb)`, `ExtensionReady()` |
 
 Each side compares the sender of a call with the bus address of the other one.
 The bus fills in the sender, so it cannot be forged. Programs of the same user
