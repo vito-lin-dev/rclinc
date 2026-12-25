@@ -3135,6 +3135,7 @@ dependencies = [
  "rclinc-core",
  "rclinc-net",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "toml",

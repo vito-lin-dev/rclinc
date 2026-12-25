@@ -10,6 +10,7 @@ pub mod control;
 mod daemon;
 mod data_dir;
 mod events;
+mod json;
 pub mod logging;
 mod report;
 

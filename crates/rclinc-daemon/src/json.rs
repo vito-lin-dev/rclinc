@@ -1,0 +1,350 @@
+//! Reports in the format described in `docs/JSON.md`, for programs.
+
+use std::time::Duration;
+
+use rclinc_core::{Direction, Pause};
+use serde_json::{Value, json};
+
+use crate::control::{GroupReport, HistoryReport, LoggedEvent, PeerReport, Response, StatusReport};
+
+/// Goes up when a field disappears or changes its name or meaning.
+const SCHEMA: u32 = 1;
+
+/// Turns an answer into one JSON object. Returns `None` for answers that have none.
+pub(crate) fn from_response(response: &Response) -> Option<Value> {
+    let mut object = match response {
+        Response::Status(report) => status(report),
+        Response::Peers(peers) => json!({ "peers": list(peers, peer) }),
+        Response::History(entries) => {
+            let entries: Vec<_> = (1..).zip(entries).map(entry).collect();
+            json!({ "entries": entries })
+        }
+        Response::Events(events) => json!({ "events": list(events, event) }),
+        _ => return None,
+    };
+    object["schema"] = SCHEMA.into();
+    Some(object)
+}
+
+fn list<T>(items: &[T], convert: impl Fn(&T) -> Value) -> Vec<Value> {
+    items.iter().map(convert).collect()
+}
+
+fn milliseconds(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn status(report: &StatusReport) -> Value {
+    let (group, joining_through) = match report.group {
+        GroupReport::None => ("none", None),
+        GroupReport::Joining(sponsor) => ("joining", Some(sponsor.to_string())),
+        GroupReport::Member => ("member", None),
+        GroupReport::Revoked => ("revoked", None),
+    };
+    let clipboard = report.clipboard.as_ref();
+    let clipboard = clipboard
+        .map(|clipboard| json!({ "backend": clipboard.backend, "problem": clipboard.degraded }));
+    json!({
+        "id": report.id.to_string(),
+        "name": report.name.as_str(),
+        "daemon_running": clipboard.is_some(),
+        "group": group,
+        "joining_through": joining_through,
+        "members": report.members,
+        "online": report.online,
+        "peers": list(&report.peers, peer),
+        "clipboard": clipboard,
+        "direction": match report.direction {
+            Direction::Both => "both",
+            Direction::SendOnly => "send-only",
+            Direction::ReceiveOnly => "receive-only",
+        },
+        "paused": report.pause.is_some(),
+        "paused_until_ms": report.pause.and_then(|Pause { until }| until),
+        "history_length": report.history,
+        "dropped_sensitive": report.dropped_sensitive,
+        "dropped_too_large": report.dropped_too_large,
+        "dropped_clock_exhausted": report.dropped_clock_exhausted,
+        "ignored": report.ignored,
+        "unknown_sensitivity": report.unknown_sensitivity,
+    })
+}
+
+fn peer(peer: &PeerReport) -> Value {
+    json!({
+        "id": peer.id.to_string(),
+        "name": peer.name.as_str(),
+        "introducer": peer.introducer.to_string(),
+        "introducer_revoked": peer.introducer_revoked,
+        "this_device": peer.online.is_none(),
+        "online": peer.online,
+        "path": peer.path.map(|path| if path.relayed { "relay" } else { "direct" }),
+        "rtt_ms": peer.path.map(|path| milliseconds(path.rtt)),
+        "address": peer.address.map(|address| address.to_string()),
+    })
+}
+
+fn entry((number, entry): (usize, &HistoryReport)) -> Value {
+    let mut object = json!({
+        "number": number,
+        "counter": entry.ts.counter,
+        "device": entry.ts.device.to_string(),
+        "origin": entry.origin,
+        "length": entry.length,
+        "hash": entry.hash,
+    });
+    if let Some(text) = &entry.text {
+        object["text"] = text.as_str().into();
+    }
+    object
+}
+
+fn event(event: &LoggedEvent) -> Value {
+    json!({
+        "time_ms": event.time.saturating_mul(1000),
+        "severity": if event.warning { "warning" } else { "info" },
+        "text": event.text,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use rclinc_core::{ClipText, DeviceId, DeviceName, LamportTs};
+
+    use super::*;
+    use crate::control::{ClipboardReport, PathReport};
+
+    /// What a program reads: printed and parsed again.
+    fn read_back(response: &Response) -> Value {
+        let printed = from_response(response).unwrap().to_string();
+        assert_eq!(printed.lines().count(), 1);
+        let value: Value = serde_json::from_str(&printed).unwrap();
+        assert_eq!(value["schema"], 1);
+        value
+    }
+
+    fn id(n: u8) -> DeviceId {
+        DeviceId::from_bytes([n; 32])
+    }
+
+    fn peers() -> Vec<PeerReport> {
+        let peer = |n, online, path| PeerReport {
+            id: id(n),
+            name: DeviceName::new(format!("device \"{n}\"")).unwrap(),
+            introducer: id(1),
+            introducer_revoked: n == 3,
+            online,
+            path,
+            address: (n == 2).then(|| "192.0.2.7:7420".parse().unwrap()),
+        };
+        let path = |relayed, micros| PathReport {
+            relayed,
+            rtt: Duration::from_micros(micros),
+        };
+        vec![
+            peer(1, None, None),
+            peer(2, Some(true), Some(path(false, 1_900))),
+            peer(3, Some(true), Some(path(true, 85_000))),
+            peer(4, Some(false), None),
+        ]
+    }
+
+    fn report() -> StatusReport {
+        StatusReport {
+            id: id(1),
+            name: DeviceName::new("here").unwrap(),
+            group: GroupReport::Member,
+            clipboard: Some(ClipboardReport {
+                backend: "x11".to_owned(),
+                degraded: Some("no display".to_owned()),
+            }),
+            members: 4,
+            online: 2,
+            peers: peers().split_off(1),
+            history: 3,
+            dropped_sensitive: 11,
+            dropped_too_large: 12,
+            dropped_clock_exhausted: 13,
+            unknown_sensitivity: 14,
+            ignored: 15,
+            direction: Direction::SendOnly,
+            pause: Some(Pause { until: Some(16) }),
+        }
+    }
+
+    fn history(show: bool) -> Vec<HistoryReport> {
+        vec![HistoryReport {
+            ts: LamportTs {
+                counter: 7,
+                device: id(1),
+            },
+            origin: "here".to_owned(),
+            length: 5,
+            hash: "0123abcd".to_owned(),
+            text: show.then(|| ClipText::new("a\n\"\u{1b}")),
+        }]
+    }
+
+    fn events() -> Vec<LoggedEvent> {
+        let event = |time, warning| LoggedEvent {
+            time,
+            warning,
+            text: "x".to_owned(),
+        };
+        vec![event(5, true), event(6, false)]
+    }
+
+    #[test]
+    fn a_status_can_be_read_back() {
+        let status = read_back(&Response::Status(report()));
+        let expected = json!({
+            "schema": 1,
+            "id": id(1).to_string(),
+            "name": "here",
+            "daemon_running": true,
+            "group": "member",
+            "joining_through": null,
+            "members": 4,
+            "online": 2,
+            "peers": read_back(&Response::Peers(report().peers))["peers"],
+            "clipboard": { "backend": "x11", "problem": "no display" },
+            "direction": "send-only",
+            "paused": true,
+            "paused_until_ms": 16,
+            "history_length": 3,
+            "dropped_sensitive": 11,
+            "dropped_too_large": 12,
+            "dropped_clock_exhausted": 13,
+            "unknown_sensitivity": 14,
+            "ignored": 15,
+        });
+        assert_eq!(status, expected);
+    }
+
+    #[test]
+    fn every_state_has_its_own_word() {
+        let mut report = report();
+        report.clipboard = None;
+        report.pause = None;
+        for (group, word, through) in [
+            (GroupReport::None, "none", Value::Null),
+            (
+                GroupReport::Joining(id(9)),
+                "joining",
+                id(9).to_string().into(),
+            ),
+            (GroupReport::Revoked, "revoked", Value::Null),
+        ] {
+            report.group = group;
+            let status = read_back(&Response::Status(report.clone()));
+            assert_eq!(status["group"], word);
+            assert_eq!(status["joining_through"], through);
+            assert_eq!(status["daemon_running"], false);
+            assert_eq!(status["clipboard"], Value::Null);
+            assert_eq!(status["paused"], false);
+            assert_eq!(status["paused_until_ms"], Value::Null);
+        }
+        report.pause = Some(Pause { until: None });
+        for (direction, word) in [
+            (Direction::Both, "both"),
+            (Direction::ReceiveOnly, "receive-only"),
+        ] {
+            report.direction = direction;
+            let status = read_back(&Response::Status(report.clone()));
+            assert_eq!(status["direction"], word);
+            assert_eq!(status["paused"], true);
+            assert_eq!(status["paused_until_ms"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn members_can_be_read_back() {
+        let value = read_back(&Response::Peers(peers()));
+        let peers = value["peers"].as_array().unwrap();
+        let expected = json!({
+            "id": id(2).to_string(),
+            "name": "device \"2\"",
+            "introducer": id(1).to_string(),
+            "introducer_revoked": false,
+            "this_device": false,
+            "online": true,
+            "path": "direct",
+            "rtt_ms": 1,
+            "address": "192.0.2.7:7420",
+        });
+        assert_eq!(peers[1], expected);
+        assert_eq!(
+            (&peers[0]["this_device"], &peers[0]["online"]),
+            (&json!(true), &Value::Null)
+        );
+        assert_eq!(
+            (&peers[2]["path"], &peers[2]["rtt_ms"]),
+            (&json!("relay"), &json!(85))
+        );
+        assert_eq!(peers[2]["introducer_revoked"], true);
+        assert_eq!(
+            (&peers[3]["online"], &peers[3]["path"]),
+            (&json!(false), &Value::Null)
+        );
+    }
+
+    #[test]
+    fn history_and_events_can_be_read_back() {
+        let mut expected = json!({
+            "number": 1,
+            "counter": 7,
+            "device": id(1).to_string(),
+            "origin": "here",
+            "length": 5,
+            "hash": "0123abcd",
+        });
+        let without = read_back(&Response::History(history(false)));
+        assert_eq!(without["entries"], json!([expected]));
+        expected["text"] = "a\n\"\u{1b}".into();
+        let with = read_back(&Response::History(history(true)));
+        assert_eq!(with["entries"], json!([expected]));
+
+        let events = read_back(&Response::Events(events()));
+        let expected = json!([
+            { "time_ms": 5000, "severity": "warning", "text": "x" },
+            { "time_ms": 6000, "severity": "info", "text": "x" },
+        ]);
+        assert_eq!(events["events"], expected);
+        assert_eq!(from_response(&Response::Done), None);
+    }
+
+    fn names(value: &Value, found: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    found.insert(name.clone());
+                    names(value, found);
+                }
+            }
+            Value::Array(values) => values.iter().for_each(|value| names(value, found)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_document_describes_exactly_these_fields() {
+        let mut found = BTreeSet::new();
+        for response in [
+            Response::Status(report()),
+            Response::Peers(peers()),
+            Response::History(history(true)),
+            Response::Events(events()),
+        ] {
+            names(&read_back(&response), &mut found);
+        }
+        let document = include_str!("../../../docs/JSON.md");
+        let rows = document.lines().filter_map(|line| line.strip_prefix("| `"));
+        let described: BTreeSet<_> = rows
+            .filter_map(|row| row.split_once('`'))
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        assert_eq!(described, found);
+    }
+}

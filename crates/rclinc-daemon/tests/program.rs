@@ -18,6 +18,7 @@ use std::{
 };
 
 use rclinc_daemon::DataDir;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -158,8 +159,32 @@ impl Device {
         timeout(PATIENCE, work).await.unwrap();
     }
 
-    async fn shows(&self, arguments: &str, expected: &str) -> bool {
-        self.run(arguments).await.contains(expected)
+    /// Runs a command with `--json` and parses what it prints.
+    async fn json(&self, arguments: &str) -> Value {
+        let output = self.run(&format!("{arguments} --json")).await;
+        let value: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value["schema"], 1);
+        value
+    }
+
+    /// The texts in the history, newest first.
+    async fn texts(&self) -> Vec<String> {
+        let history = self.json("history --show").await;
+        let entries = history["entries"].as_array().unwrap().iter();
+        entries
+            .map(|entry| entry["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    async fn has_text(&self, text: &str) -> bool {
+        self.texts().await.iter().any(|known| known == text)
+    }
+
+    /// Numbers of members and of those that are connected.
+    async fn members(&self) -> (u64, u64) {
+        let status = self.json("status").await;
+        let number = |name: &str| status[name].as_u64().unwrap();
+        (number("members"), number("online"))
     }
 }
 
@@ -189,9 +214,11 @@ async fn join_by_hand(member: &Device, newcomer: &Device, name: &str) {
     member.run(&add).await;
     newcomer.run(&format!("join {}", member.id().await)).await;
     let joined = Instant::now();
-    let line = format!("{name}  online (direct, ");
     eventually("connection after join", CONNECT_LIMIT, async || {
-        member.shows("status", &line).await && newcomer.shows("status", "online (direct, ").await
+        let status = member.json("status").await;
+        let mut peers = status["peers"].as_array().unwrap().iter();
+        let known = peers.any(|peer| peer["name"] == name && peer["path"] == "direct");
+        known && newcomer.json("status").await["peers"][0]["path"] == "direct"
     })
     .await;
     eprintln!("connected {} ms after join", joined.elapsed().as_millis());
@@ -202,9 +229,14 @@ async fn one_device_works_and_leaves_no_process_behind() {
     let mut device = Device::new(false);
     device.run("init --name alone").await;
     device.start().await;
-    assert!(device.shows("status", "clipboard  none (ok)").await);
+    let status = device.json("status").await;
+    assert_eq!(status["daemon_running"], true);
+    assert_eq!(
+        status["clipboard"],
+        json!({ "backend": "none", "problem": null })
+    );
     device.run_with_input("push", "typed in\n").await;
-    assert!(device.shows("history --show", "typed in").await);
+    assert_eq!(device.texts().await, ["typed in\n"]);
     assert!(DataDir::open(device.path()).unwrap().is_err(), "in use");
     assert!(!device.log().contains('\x1b'), "colours in a log file");
 
@@ -213,7 +245,7 @@ async fn one_device_works_and_leaves_no_process_behind() {
     assert!(DataDir::open(device.path()).unwrap().is_ok());
     // What a killed daemon leaves behind does not stop the next one.
     device.start().await;
-    assert!(device.shows("status", "1 members").await);
+    assert_eq!(device.members().await, (1, 0));
 }
 
 // Ignored: needs a network interface that passes multicast.
@@ -251,17 +283,17 @@ async fn three_devices_need_nothing_but_addresses() {
     // B and C have not connected to each other, but B has to know that C is a member.
     // It learns that from A, some time after C has joined.
     eventually("news of the third device", PATIENCE, async || {
-        b.shows("status", "3 members, ").await
+        b.members().await.0 == 3
     })
     .await;
     let (id, address) = c_addr.split_once('@').unwrap();
     b.run(&format!("peers set-addr {id} {address}")).await;
-    assert!(b.shows("peers", &format!("set address {address}")).await);
+    let peers = b.json("peers").await;
+    let mut peers = peers["peers"].as_array().unwrap().iter();
+    assert!(peers.any(|peer| peer["id"] == id && peer["address"] == address));
     for device in [a, b, c] {
         eventually("everybody connected", PATIENCE, async || {
-            device
-                .shows("status", "3 members, 2 of them connected")
-                .await
+            device.members().await == (3, 2)
         })
         .await;
     }
@@ -274,7 +306,7 @@ async fn synchronise_and_revoke(mut devices: [Device; 3]) {
     a.run_with_input("push", "from a\n").await;
     for device in [&*b, &*c] {
         eventually("first text", PATIENCE, async || {
-            device.shows("history --show", "from a").await
+            device.has_text("from a\n").await
         })
         .await;
     }
@@ -283,20 +315,20 @@ async fn synchronise_and_revoke(mut devices: [Device; 3]) {
     b.kill();
     b.start().await;
     eventually("history after a restart", PATIENCE, async || {
-        b.shows("history --show", "from a").await
+        b.has_text("from a\n").await
     })
     .await;
 
     a.run(&format!("revoke {}", b.id().await)).await;
     eventually("news of the revocation", PATIENCE, async || {
-        b.shows("status", "HAS BEEN REVOKED").await
+        b.json("status").await["group"] == "revoked"
     })
     .await;
     a.run_with_input("push", "after the revocation").await;
     eventually("text after the revocation", PATIENCE, async || {
-        c.shows("history --show", "after the revocation").await
+        c.has_text("after the revocation").await
     })
     .await;
-    assert!(!b.shows("history --show", "after the revocation").await);
-    assert!(a.shows("status", "2 members, 1 of them connected").await);
+    assert!(!b.has_text("after the revocation").await);
+    assert_eq!(a.members().await, (2, 1));
 }

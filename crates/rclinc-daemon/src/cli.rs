@@ -23,6 +23,7 @@ use crate::{
         Response, StatusReport,
     },
     daemon::{answer_offline, now},
+    json,
     logging::LogSettings,
 };
 
@@ -56,11 +57,19 @@ enum Subcommands {
     /// Run the daemon in the foreground.
     Daemon,
     /// Show backend, health, members, connections and counters.
-    Status,
+    Status {
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the members, add one, or say where one is.
+    #[command(args_conflicts_with_subcommands = true)]
     Peers {
         #[command(subcommand)]
         command: Option<PeersCommand>,
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long)]
+        json: bool,
     },
     /// Add a device to the group with a one-time code.
     Pair {
@@ -78,6 +87,9 @@ enum Subcommands {
         /// Show the texts as well.
         #[arg(long)]
         show: bool,
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long)]
+        json: bool,
     },
     /// Put a text from the history into the clipboard again.
     ///
@@ -112,7 +124,11 @@ enum Subcommands {
     /// End a pause.
     Resume,
     /// Show recent events.
-    Events,
+    Events {
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long)]
+        json: bool,
+    },
     /// Send a text from standard input, as if it had been copied here.
     ///
     /// Everything up to the end of the input is sent unchanged, including a
@@ -201,8 +217,18 @@ pub fn main() -> anyhow::Result<()> {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
             command => {
+                let json = matches!(
+                    command,
+                    Subcommands::Status { json: true }
+                        | Subcommands::Peers { json: true, .. }
+                        | Subcommands::History { json: true, .. }
+                        | Subcommands::Events { json: true }
+                );
                 let response = ask(&data_dir, into_request(command)?).await?;
-                print(response)
+                match json::from_response(&response).filter(|_| json) {
+                    Some(object) => write_out(&format!("{object}\n")),
+                    None => print(response),
+                }
             }
         }
     })
@@ -217,10 +243,11 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         }),
         Subcommands::Id { addr: true } => Request::Addresses,
         Subcommands::Daemon | Subcommands::Id { addr: false } => Request::Id,
-        Subcommands::Status => Request::Status,
-        Subcommands::Peers { command: None } => Request::Peers,
+        Subcommands::Status { .. } => Request::Status,
+        Subcommands::Peers { command: None, .. } => Request::Peers,
         Subcommands::Peers {
             command: Some(PeersCommand::Add { device, name }),
+            ..
         } => Request::Command(Command::AddMember {
             device,
             name: name.0,
@@ -230,6 +257,7 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
             command: Some(PeersCommand::SetAddr {
                 device, address, ..
             }),
+            ..
         } => Request::Command(Command::SetAddress { device, address }),
         Subcommands::Pair {
             command: PairCommand::Start,
@@ -238,7 +266,7 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
             command: PairCommand::Join { code, peer },
         } => Request::PairJoin { code, peer },
         Subcommands::Join { device } => Request::Command(Command::Join(device)),
-        Subcommands::History { show } => Request::History { show },
+        Subcommands::History { show, .. } => Request::History { show },
         Subcommands::Copy { number, hash } => Request::Command(Command::Copy(match hash {
             Some(prefix) => Selection::Hash(prefix),
             None => Selection::Number(number.unwrap_or_default()),
@@ -254,7 +282,7 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
             }),
         })),
         Subcommands::Resume => Request::Command(Command::Resume),
-        Subcommands::Events => Request::Events,
+        Subcommands::Events { .. } => Request::Events,
         Subcommands::Push { text } => Request::Command(Command::Push(match text {
             Some(text) => ClipText::new(text),
             None => read_text(io::stdin().lock())?,

@@ -13,6 +13,7 @@ source of the locked version, which is what docs.rs renders.
 | ed25519-dalek | 3.0.0 | signing membership records in the core; the version iroh uses | `SigningKey::from_bytes`, `sign`, `VerifyingKey::verify_strict` | BSD-3-Clause | <https://docs.rs/ed25519-dalek/3.0.0> |
 | postcard | 1.2.0 | wire and state encoding; 2.0 is still a release candidate | `serialized_size`, `to_slice`, `take_from_bytes` | MIT OR Apache-2.0 | <https://docs.rs/postcard/1.2.0> |
 | serde | 1.0.230 | derive for the types above | `Serialize`, `Deserialize` | MIT OR Apache-2.0 | <https://docs.rs/serde/1.0.230> |
+| serde_json | 1.0.154 | `--json` | `json!`, `Value`, `from_str` in tests | MIT OR Apache-2.0 | <https://docs.rs/serde_json/1.0.154> |
 | sha2 | 0.11.3 | content hash and membership digest | `Sha256::digest` | MIT OR Apache-2.0 | <https://docs.rs/sha2/0.11.3> |
 | thiserror | 2.0.24 | named error types | `derive(Error)` | MIT OR Apache-2.0 | <https://docs.rs/thiserror/2.0.24> |
 | zeroize | 1.9.2 | wiping text and key bytes | `Zeroizing` | MIT OR Apache-2.0 | <https://docs.rs/zeroize/1.9.2> |
@@ -354,3 +355,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   uses.
 - **A relay address must start with `https://`.** iroh would accept `http` too, but then
   everybody on the way sees which devices use the relay.
+- **`serde_json` 1.0.154 is a direct dependency now (D41).** iroh needed it already, so
+  nothing new gets compiled.
+- **The JSON fields are written out in `json.rs`** instead of deriving them from the types
+  of the control channel. Those change with the program, and the format must not. A test
+  compares the names of all fields with the tables in `docs/JSON.md`.
+- **`paused` and `direction` are separate fields**, because a pause leaves the direction as
+  it is.
+- **Errors are not JSON.** They go to standard error as before, with exit code 1.

@@ -10,6 +10,7 @@ use rclinc_core::{Command as EngineCommand, MAX_TEXT_BYTES};
 #[cfg(unix)]
 use rclinc_daemon::control::PairingReport;
 use rclinc_net::MemoryLookup;
+use serde_json::Value;
 use support::{Device, MARKER, PATIENCE, two_devices};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -41,6 +42,15 @@ async fn run(device: &Device, arguments: &str) -> (bool, String, String) {
         String::from_utf8(output.stdout).unwrap(),
         String::from_utf8(output.stderr).unwrap(),
     )
+}
+
+/// Runs a command with `--json` and parses what it prints.
+async fn json(device: &Device, arguments: &str) -> Value {
+    let (ok, output, errors) = run(device, &format!("{arguments} --json")).await;
+    assert!(ok, "{errors}");
+    let value: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["schema"], 1);
+    value
 }
 
 /// Like [`run`], with `input` as standard input.
@@ -96,8 +106,10 @@ async fn two_terminals_can_pair() {
     assert!(text.contains(&b_id.to_string()), "{text}");
 
     b.wait_for_status(|status| status.online == 1).await;
-    let (_, peers, _) = run(&b, "peers").await;
-    assert_eq!(peers.lines().count(), 2, "{peers}");
+    let peers = json(&b, "peers").await;
+    let peers = peers["peers"].as_array().unwrap().iter();
+    let own: Vec<_> = peers.map(|peer| peer["this_device"].as_bool()).collect();
+    assert!(own.len() == 2 && own.contains(&Some(true)) && own.contains(&Some(false)));
     tokio::join!(a.stop(), b.stop());
 }
 
@@ -143,21 +155,39 @@ async fn texts_are_printed_only_on_request() {
     assert_eq!((output, errors), (String::new(), String::new()));
     b.wait_for_text(&text).await;
 
-    let (_, listing, _) = run(&b, "history").await;
-    assert!(listing.contains(&format!("{} bytes", text.len())));
-    assert!(!listing.contains(&text), "{listing}");
-    let (_, shown, _) = run(&b, "history --show").await;
-    assert!(shown.contains(&text), "{shown}");
+    for arguments in ["history", "history --json"] {
+        let (_, listing, _) = run(&b, arguments).await;
+        assert!(listing.contains(&text.len().to_string()), "{listing}");
+        assert!(!listing.contains(MARKER), "{listing}");
+        let (_, shown, _) = run(&b, &format!("{arguments} --show")).await;
+        assert!(shown.contains(&text), "{shown}");
+    }
+    let entry = &json(&b, "history").await["entries"][0];
+    assert_eq!(entry["length"], text.len());
+    assert_eq!(entry.get("text"), None);
+    let copied = run(
+        &b,
+        &format!("copy --hash {}", entry["hash"].as_str().unwrap()),
+    )
+    .await;
+    assert!(copied.0 && !copied.1.contains(&text), "{copied:?}");
 
     let (ok, _, _) = run(&a, "clear").await;
     assert!(ok);
     support::eventually(async || b.history().await.is_empty()).await;
-    let (_, status, _) = run(&b, "status").await;
-    assert!(status.contains("mock (ok)"), "{status}");
-    assert!(
-        status.contains("2 members, 1 of them connected"),
-        "{status}"
+    let status = json(&b, "status").await;
+    assert_eq!(status["clipboard"]["backend"], "mock");
+    assert_eq!(
+        (&status["members"], &status["online"]),
+        (&2.into(), &1.into())
     );
+    let events = json(&b, "events").await;
+    // A refused attempt to connect can come before it.
+    let mut events = events["events"].as_array().unwrap().iter();
+    let is_joined = |event: &&Value| event["text"].as_str().unwrap().contains("joined");
+    let joined = events.find(is_joined).unwrap();
+    assert_eq!(joined["severity"], "info");
+    assert!(joined["time_ms"].as_u64().unwrap() > 1_600_000_000_000);
     tokio::join!(a.stop(), b.stop());
 }
 
@@ -197,8 +227,21 @@ async fn without_a_daemon_only_the_files_are_used() {
     assert!(run(&device, "init --name box").await.0);
     let (ok, _, errors) = run(&device, "init").await;
     assert!(!ok && errors.contains("already belongs"), "{errors}");
-    for command in ["push text", "pair start", "pair join 123456", "events"] {
-        let (ok, _, errors) = run(&device, command).await;
+    let status = json(&device, "status").await;
+    assert_eq!(
+        (&status["daemon_running"], &status["group"]),
+        (&false.into(), &"member".into())
+    );
+    for command in [
+        "push text",
+        "copy 1",
+        "pair start",
+        "pair join 123456",
+        "events --json",
+        "history --json",
+    ] {
+        let (ok, output, errors) = run(&device, command).await;
+        assert_eq!(output, "");
         assert!(!ok && errors.contains("not running"), "{command}: {errors}");
     }
 }

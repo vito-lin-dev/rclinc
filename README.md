@@ -154,6 +154,10 @@ not sent later either. When the pause ends, the clipboard stays as it is.
 and `clear` always take effect at once, whatever is set. `push` does not work while
 nothing is sent, and `copy` then only writes to the clipboard here.
 
+`status`, `peers`, `history` and `events` print JSON with `--json`, for scripts. The
+fields are described in [docs/JSON.md](docs/JSON.md); they are stable, unlike the text
+for people.
+
 All commands accept `--data-dir <dir>`.
 
 ### Log
