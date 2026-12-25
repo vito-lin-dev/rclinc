@@ -229,3 +229,12 @@ handled:
   `GetSecurityInfo`. The second one works below a directory all users can read, and
   first shows that an ordinary file in it can be read by them.
 - Both can only run on Windows; the CI is the evidence. Here they were only compiled.
+
+## T3 The real clipboard on the CI
+
+- Every platform of the CI now runs its backend against the real clipboard: writing and
+  reading back, a text with the mark of password managers, one without, and on X11 one
+  whose formats stay hidden.
+- The 11 tests of the GNOME extension run on Linux.
+- Nothing of this ran on the development machine, where the tests were only compiled
+  and skipped themselves.
