@@ -84,3 +84,10 @@ One entry per finished milestone.
 - Last commit: `d59159f`
 - Tests: 152 passed, 3 ignored
 - Open items: real clipboard backends, the GNOME extension and connections between two machines were never run; see REPORT.md
+
+## P0
+
+- Finished: 2026-12-25 08:03 +0800
+- Last commit: `9b1a629`
+- Tests: 152 passed, 3 ignored
+- Open items: none
