@@ -219,3 +219,13 @@ handled:
 - A search through the `debug!` statements of the network libraries found none that
   prints decrypted contents. iroh can print a datagram it had to drop, but that one is
   encrypted.
+
+## T2 Windows: control channel and private key
+
+- The pipe and the files the daemon writes name the current user as owner and as the
+  only one with access, from the moment they are created.
+- `invariant_s11_control_pipe_is_private` and
+  `invariant_s8_key_file_is_private_on_windows` read the lists back with
+  `GetSecurityInfo`. The second one works below a directory all users can read, and
+  first shows that an ordinary file in it can be read by them.
+- Both can only run on Windows; the CI is the evidence. Here they were only compiled.
