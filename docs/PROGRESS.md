@@ -208,3 +208,14 @@ handled:
   `invariant_s2_no_setting_makes_libraries_dump_their_data` exists.
 - Baseline: 187 tests pass on Linux, 189 on macOS and 171 on Windows, with 4
   ignored on each (run 51736899542 on `c4fd478`; only documents changed since).
+
+## T1 Log limit for dependencies
+
+- `logging.rs` has a layer around the filter for `RCLINC_LOG`: messages whose target
+  does not start with `rclinc` pass up to `INFO`, or up to `DEBUG` with
+  `RCLINC_LOG_DEPENDENCIES=debug`. Every message has to pass both.
+- The test for S2 now runs with the most detailed setting a user can choose, and checks
+  that `DEBUG` messages of iroh are among what it searches. 10 runs in a row passed.
+- A search through the `debug!` statements of the network libraries found none that
+  prints decrypted contents. iroh can print a datagram it had to drop, but that one is
+  encrypted.
