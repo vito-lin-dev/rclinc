@@ -104,8 +104,8 @@ fn a_revocation_never_writes_the_clipboard() {
     world.run(1, actions);
     world.settle();
     assert_eq!(world.history(1), ["old"]);
-    for n in 0..2 {
-        assert_eq!(world.nodes[n].clipboard.as_deref(), Some("bad"));
+    for node in &world.nodes[..2] {
+        assert_eq!(node.clipboard.as_deref(), Some("bad"));
     }
 
     // A text that is really new is written again.
