@@ -29,6 +29,8 @@
 | launchd 設定 | 載入成功，daemon 正常執行 |
 | systemd 設定 | 啟用成功，`active`，後端仍是 `gnome (ok)` |
 | macOS 過濾機密內容 | 成功。以第 1 部分第 10 步的測試文字，`sensitive` 加一，兩台的歷史都沒有那段文字。沒有用真正的密碼管理工具試過 |
+| GNOME 過濾機密內容 | 專案擁有者回報通過。沒有記錄使用的密碼管理工具與輸出 |
+| GNOME 鎖定螢幕 | 出現一次 `degraded`，錯誤是找不到擴充套件的 D-Bus 物件；之後恢復為 `gnome (ok)`。與 GNOME 在鎖定時停用擴充套件的行為相符，但沒有確認當時螢幕是否鎖定 |
 
 過程中發現：
 
@@ -36,7 +38,7 @@
 - **macOS 的區域網路權限。** 由 launchd 啟動時，頭兩秒出現 4 行 `error sending mDNS: No route to host`，之後沒有再出現。「系統設定 → 隱私權與安全性 → 區域網路」中的 `rclinc` 事後確認是開啟的。依 [Apple 的說明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)，從終端機執行的程式自動獲准，launchd agent 則需要允許。警告是不是因此而來，沒有進一步確認。
 - **新舊版本不能混用控制指令。** 執行中的 daemon 是第一版、指令是第二階段時，`rclinc status` 會回報 `the daemon did not answer properly`。更新後要重新啟動 daemon。
 
-還沒有實測：Linux 上機密內容的過濾、真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試與自動化剪貼簿測試。
+還沒有實測：macOS 上真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試與自動化剪貼簿測試。
 
 ## 失敗時要收集的資訊
 
