@@ -1,6 +1,6 @@
 # 驗收清單
 
-這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的；已經在真實環境看過的，列在[目前的實測結果](#目前的實測結果)**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
+這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的；已經在真實環境看過的，列在[目前的實測結果](#目前的實測結果)**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1、7、8、9 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
 
 各部分互相獨立，建議從第 1 部分開始。
 
@@ -12,6 +12,9 @@
 | [4. Linux](#4-linux) | GNOME 46，另加一個其他桌面 | 只在本機 |
 | [5. Windows](#5-windows) | Windows 10 或 11，兩個使用者帳號 | 只在本機 |
 | [6. 自動啟動](#6-自動啟動) | macOS、Linux | 依您的設定 |
+| [7. 只用位址提示的私有網路](#7-只用位址提示的私有網路) | 兩台機器 | 只在區網內 |
+| [8. 暫停與同步方向](#8-暫停與同步方向) | 兩台已配對的機器 | 依您的設定 |
+| [9. 從歷史取回](#9-從歷史取回) | 兩台已配對的機器 | 依您的設定 |
 
 ## 目前的實測結果
 
@@ -38,7 +41,7 @@
 - **macOS 的區域網路權限。** 由 launchd 啟動時，頭兩秒出現 4 行 `error sending mDNS: No route to host`，之後沒有再出現。「系統設定 → 隱私權與安全性 → 區域網路」中的 `rclinc` 事後確認是開啟的。依 [Apple 的說明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)，從終端機執行的程式自動獲准，launchd agent 則需要允許。警告是不是因此而來，沒有進一步確認。
 - **新舊版本不能混用控制指令。** 執行中的 daemon 是第一版、指令是第二階段時，`rclinc status` 會回報 `the daemon did not answer properly`。更新後要重新啟動 daemon。
 
-還沒有實測：macOS 上真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試與自動化剪貼簿測試。
+還沒有實測：macOS 上真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試、第 7 到 9 部分。
 
 ## 失敗時要收集的資訊
 
@@ -539,3 +542,234 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 - macOS：`launchctl print gui/$(id -u)/local.rclinc.daemon`，以及資料目錄中的 `daemon.log`。
 - Linux：`journalctl --user -u rclinc.service -b`，以及 `systemctl --user show-environment` 中 `DISPLAY` 與 `WAYLAND_DISPLAY` 兩行。
+
+---
+
+第 7 到 9 部分是第三階段的新功能。所有裝置都要先更新到同一版，並重新啟動 daemon。新版會改寫 `state` 檔的格式，之後舊版就讀不了它；要能退回舊版，請先停止 daemon 並備份資料目錄。
+
+這三部分的指令在開發機上以兩個 daemon 執行過，兩者都是 `backend = "none"`，只走 loopback。**還沒有在兩台機器之間、也沒有以真實剪貼簿執行過。**
+
+## 7. 只用位址提示的私有網路
+
+確認關閉 mDNS、DNS 與 relay 之後，只靠手動給的位址也能配對與同步。
+
+### 前置條件
+
+- 兩台機器互相連得到，而且 IP 位址不會變動，例如在路由器上設為固定。
+- 兩台的防火牆都允許 UDP 7420，見 README 的「Firewall」。
+- 這一部分從尚未配對開始。已經配對的裝置請用另一個資料目錄，下面每個 `rclinc` 都加上 `--data-dir <目錄>`，並先停止原本的 daemon。
+- 剪貼簿會真的同步，先確認裡面沒有私人內容。
+- 兩台的資料目錄都有這份 `config.toml`：
+
+  ```toml
+  [discovery]
+  mdns = false
+  dns = false
+
+  [relay]
+  mode = "disabled"
+
+  [network]
+  bind = "0.0.0.0:7420"
+  ```
+
+### 步驟
+
+1. 第一台：
+
+   ```bash
+   rclinc init --name first
+   ```
+
+2. 兩台各自在一個終端機執行，會停在前景：
+
+   ```bash
+   rclinc daemon
+   ```
+
+3. 第一台，列出它的位址：
+
+   ```bash
+   rclinc id --addr
+   ```
+
+   預期：每個位址一行，格式是 `<ID>@<IP>:7420`。選第二台連得到的那一行。
+
+4. 第一台：
+
+   ```bash
+   rclinc pair start
+   ```
+
+5. 第二台，先**不給位址**，確認真的沒有其他方式找得到對方：
+
+   ```bash
+   rclinc pair join 123456 --peer <第一台的 ID>
+   ```
+
+   預期：約 10 秒內失敗，`cannot reach that device`。短碼仍然有效。若成功了，表示設定沒有生效，請停下來檢查 `config.toml`。
+
+6. 第二台，加上第 3 步選的位址：
+
+   ```bash
+   rclinc pair join 123456 --peer <第一台的 ID>@<IP>:7420
+   ```
+
+   預期：`paired, joining the group through …`。
+
+7. 第二台：
+
+   ```bash
+   rclinc peers
+   ```
+
+   預期：第一台那一行是 `online (direct, … ms)`，結尾是 `set address <IP>:7420`。
+
+8. 在每一台複製一段文字，到另一台貼上。
+
+9. 重新啟動第二台的 daemon。預期：一分鐘內重新 `online`，不需要再輸入位址。
+
+10. 輸入錯誤的位址，換成區網中沒有使用的 IP，再重新啟動第二台的 daemon：
+
+    ```bash
+    rclinc peers set-addr <第一台的 ID> <沒有使用的 IP>:7420
+    ```
+
+    預期：第一台變成 `offline`。
+
+11. 改回正確的位址。預期：一到兩分鐘內重新 `online`，不需要重新啟動。
+
+### 失敗時另外收集
+
+- 兩台各自的 `rclinc id --addr` 與 `rclinc peers`。
+- `rclinc events` 中有沒有 `another device answered instead of …` 的警告。
+
+---
+
+## 8. 暫停與同步方向
+
+確認暫停與單向同步只影響文字，而且恢復之後不會補送或突然改寫剪貼簿。
+
+### 前置條件
+
+- 兩台已配對，`rclinc status` 都顯示對方 `online`，剪貼簿後端都是 `(ok)`。
+- 剪貼簿會真的同步，先確認裡面沒有私人內容。
+
+### 步驟
+
+1. 第二台：
+
+   ```bash
+   rclinc pause --for 30m
+   ```
+
+   ```bash
+   rclinc status
+   ```
+
+   預期：`sync       both directions, PAUSED for another 0h 30m`。
+
+2. 第一台複製 `verify: from first`。第二台貼上。
+
+   預期：第二台貼出來的**不是**這段文字，但 `rclinc history --show` 的第一筆是它。
+
+3. 第二台複製 `verify: from second`。
+
+   預期：第一台的歷史沒有這段文字。第二台 `status` 的 `dropped` 那一行多出 `1 while paused or receive-only`。
+
+4. 重新啟動第二台的 daemon。預期：`status` 仍然顯示 `PAUSED`。
+
+5. 第二台：
+
+   ```bash
+   rclinc resume
+   ```
+
+   預期：剪貼簿沒有改變，第一台也**沒有**收到第 3 步的文字。
+
+6. 在兩台各複製一段新的文字。預期：都會同步。
+
+7. 第二台執行 `rclinc pause --for 90s`，等兩分鐘，不要執行 `resume`。預期：自動恢復，新複製的文字會同步。
+
+8. 第二台的 `config.toml` 加上下面的設定，重新啟動 daemon：
+
+   ```toml
+   [sync]
+   direction = "receive-only"
+   ```
+
+   預期：`status` 顯示 `sync       receive-only`。第一台複製的文字到得了第二台，反過來不行。
+
+9. 改成 `send-only` 並重新啟動。預期：方向相反。第二台的歷史仍然會出現第一台複製的文字，只是不寫入剪貼簿。
+
+10. 暫停時清除仍然有效。第二台執行 `rclinc pause`，第一台執行：
+
+    ```bash
+    rclinc clear
+    ```
+
+    預期：第二台的 `rclinc history` 沒有內容。
+
+11. 第二台執行 `rclinc resume`，移除 `[sync]` 設定並重新啟動。
+
+### 失敗時另外收集
+
+- 兩台各自的 `rclinc status`，以及 `config.toml` 的 `[sync]` 部分。
+- 發生的時間，與最近一次 `pause` 或 `resume` 相差多久。
+
+---
+
+## 9. 從歷史取回
+
+確認較舊的文字可以重新放進剪貼簿，而且指令不會印出內容。
+
+### 前置條件
+
+- 與第 8 部分相同，沒有暫停，方向是 `both`。
+
+### 步驟
+
+1. 第一台依序複製 `verify: one`、`verify: two`、`verify: three`，每次間隔兩秒。
+
+2. 第二台：
+
+   ```bash
+   rclinc history
+   ```
+
+   預期：三筆，編號 1 是最新的。每一行有編號、時間戳、來源裝置、長度與八位數的雜湊，沒有文字內容。
+
+3. 第二台，取回最舊的一筆：
+
+   ```bash
+   rclinc copy 3
+   ```
+
+   預期：只印出 `copied 11 bytes` 與雜湊。
+
+4. 在**兩台**各貼上一次。預期：都是 `verify: one`。
+
+5. 再看一次 `rclinc history --show`。預期：仍然是三筆，`verify: one` 成為編號 1，來源是第二台。
+
+6. 以雜湊取回，換成 `verify: two` 那一行的雜湊：
+
+   ```bash
+   rclinc copy --hash <雜湊>
+   ```
+
+   預期：兩台都貼出 `verify: two`。
+
+7. 取回不存在的編號：
+
+   ```bash
+   rclinc copy 9
+   ```
+
+   預期：`Error: the history has only 3 entries`，剪貼簿不變。
+
+8. 在第一台複製任何其他文字，再到第二台執行 `rclinc copy 1`。預期：第二台的剪貼簿是那段文字，歷史沒有增加。
+
+### 失敗時另外收集
+
+- 兩台各自的 `rclinc history`，**不要**加 `--show`。
+- 兩台的剪貼簿後端與狀態。
