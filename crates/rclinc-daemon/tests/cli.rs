@@ -20,7 +20,10 @@ use tokio::{
 };
 
 /// Commands whose output people pass on to others.
-const REPORTS: [&str; 5] = [
+const REPORTS: [&str; 8] = [
+    "doctor",
+    "doctor --json",
+    "doctor --redact",
     "service status",
     "service status --dry-run",
     "service install --dry-run --replace",
@@ -283,6 +286,97 @@ async fn invariant_s18_notices_and_reports_contain_no_clipboard_text() {
     assert!(output.contains("$(id)"), "the name is there: {output}");
     assert!(!output.contains(MARKER), "{output}");
     tokio::join!(a.stop(), b.stop(), stranger.stop());
+}
+
+/// Runs `doctor` without looking at the settings of whoever runs the tests.
+async fn doctor(device: &Device, arguments: &str) -> (bool, String) {
+    let mut command = rclinc(device, &format!("doctor {arguments}"));
+    command
+        .env("HOME", device.path())
+        .env_remove("XDG_CONFIG_HOME");
+    let output = timeout(PATIENCE, command.output()).await.unwrap().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn the_doctor_looks_at_a_real_daemon() {
+    let (mut a, mut b) = two_devices().await;
+    let peer = &a.peers().await[1];
+    let (name, id) = (peer.name.to_string(), peer.id.short());
+    let (healthy, report) = doctor(&a, "").await;
+    assert!(healthy, "{report}");
+    for line in [
+        "ok    version    0.1.0, the same as the daemon\n",
+        "ok    key        only you",
+        "ok    control    only you",
+        "ok    settings ",
+        "ok    clipboard ",
+        "ok    sync ",
+        "ok    firewall   ",
+        "ok    clock ",
+    ] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
+    let member = format!("ok    members    {name} ({id}) is connected directly\n");
+    assert!(report.contains(&member), "{report}");
+    assert!(report.contains("listening on 127.0.0.1:"), "{report}");
+
+    let (healthy, redacted) = doctor(&a, "--redact").await;
+    assert!(healthy);
+    for secret in ["127.0.0.1", &id, &format!(" {name} ")] {
+        assert!(report.contains(secret), "{secret}: {report}");
+        assert!(!redacted.contains(secret), "{secret}: {redacted}");
+    }
+    let member = "ok    members    <name-1> (<device-1>) is connected directly\n";
+    assert!(redacted.contains(member), "{redacted}");
+
+    a.stop().await;
+    let before = std::fs::read(a.path().join("state")).unwrap();
+    let (healthy, report) = doctor(&a, "--json").await;
+    assert!(!healthy);
+    let report: Value = serde_json::from_str(&report).unwrap();
+    let checks = report["checks"].as_array().unwrap().iter();
+    let checks: Vec<_> = checks
+        .map(|check| {
+            (
+                check["check"].as_str().unwrap(),
+                check["level"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("version", "ok"),
+        ("daemon", "fail"),
+        ("key", "ok"),
+        ("settings", "ok"),
+    ];
+    assert_eq!(checks, expected);
+    assert_eq!(std::fs::read(a.path().join("state")).unwrap(), before);
+    b.stop().await;
+}
+
+/// It must not leave anything behind in a place that is not in use.
+#[tokio::test]
+async fn the_doctor_creates_nothing() {
+    let mut device = Device::new(&MemoryLookup::new()).await;
+    device.stop().await;
+    let nowhere = device.path().join("missing");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
+    command.arg("--data-dir").arg(&nowhere).arg("doctor");
+    command
+        .env("HOME", device.path())
+        .env_remove("XDG_CONFIG_HOME");
+    let output = timeout(PATIENCE, command.output()).await.unwrap().unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        report.contains("NOT RUNNING") && report.contains("no key yet"),
+        "{report}"
+    );
+    assert!(!nowhere.exists());
 }
 
 #[tokio::test]

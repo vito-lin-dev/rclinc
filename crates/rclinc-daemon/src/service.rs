@@ -46,7 +46,7 @@ pub(crate) fn describe(data_dir: &Path, program: PathBuf) -> anyhow::Result<Serv
 }
 
 /// Where the running program will be after an update, too.
-fn own_program() -> anyhow::Result<PathBuf> {
+pub(crate) fn own_program() -> anyhow::Result<PathBuf> {
     let program = std::env::current_exe().context("cannot find this program")?;
     let lasting = lasting_path(&program);
     Ok(if lasting.exists() { lasting } else { program })
@@ -184,6 +184,12 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
         "service    {installed}\ndaemon     {running}\n{}",
         places(&service)
     ))
+}
+
+/// Whether there is a service, for reports. Nothing if that cannot be found out.
+pub(crate) fn exists(data_dir: &Path) -> Option<bool> {
+    let service = describe(data_dir, own_program().ok()?).ok()?;
+    is_installed(&service).ok()
 }
 
 fn places(service: &Service) -> String {

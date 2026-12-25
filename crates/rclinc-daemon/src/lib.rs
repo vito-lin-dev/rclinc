@@ -10,6 +10,7 @@ mod config;
 pub mod control;
 mod daemon;
 mod data_dir;
+mod doctor;
 mod events;
 mod json;
 pub mod logging;

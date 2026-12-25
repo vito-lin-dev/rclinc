@@ -9,6 +9,8 @@ use crate::control::{
     GroupReport, HistoryReport, LoggedEvent, NotifyReport, PeerReport, Response, StatusReport,
 };
 
+use crate::doctor::Finding;
+
 /// Goes up when a field disappears or changes its name or meaning.
 const SCHEMA: u32 = 1;
 
@@ -26,6 +28,19 @@ pub(crate) fn from_response(response: &Response) -> Option<Value> {
     };
     object["schema"] = SCHEMA.into();
     Some(object)
+}
+
+/// The results of `rclinc doctor`.
+pub(crate) fn from_findings(findings: &[Finding]) -> Value {
+    let check = |finding: &Finding| {
+        json!({
+            "check": finding.check,
+            "level": finding.level.name(),
+            "text": finding.text,
+            "advice": finding.advice,
+        })
+    };
+    json!({ "schema": SCHEMA, "checks": list(findings, check) })
 }
 
 fn list<T>(items: &[T], convert: impl Fn(&T) -> Value) -> Vec<Value> {
@@ -126,7 +141,10 @@ mod tests {
     use rclinc_core::{ClipText, DeviceId, DeviceName, LamportTs};
 
     use super::*;
-    use crate::control::{ClipboardReport, PathReport};
+    use crate::{
+        control::{ClipboardReport, PathReport},
+        doctor::Level,
+    };
 
     /// What a program reads: printed and parsed again.
     fn read_back(response: &Response) -> Value {
@@ -363,6 +381,18 @@ mod tests {
         ] {
             names(&read_back(&response), &mut found);
         }
+        let finding = Finding {
+            check: "daemon",
+            level: Level::Fail,
+            text: "not running".to_owned(),
+            advice: Some("start it".to_owned()),
+        };
+        let findings = from_findings(&[finding]);
+        assert_eq!(
+            (&findings["schema"], &findings["checks"][0]["level"]),
+            (&json!(1), &json!("fail"))
+        );
+        names(&findings, &mut found);
         let document = include_str!("../../../docs/JSON.md");
         let rows = document.lines().filter_map(|line| line.strip_prefix("| `"));
         let described: BTreeSet<_> = rows

@@ -30,6 +30,7 @@ use std::sync::Arc;
 
 use rclinc_core::{ClipText, Sensitivity};
 pub use select::{BackendKind, BackendOptions, open};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// A change of the local clipboard text.
@@ -54,6 +55,17 @@ pub enum Health {
     Degraded(String),
 }
 
+/// How the extension for GNOME Shell compares to this program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Extension {
+    /// Both know the same interface.
+    Fits,
+    /// The extension is older.
+    Older,
+    /// The extension is newer.
+    Newer,
+}
+
 /// Name and health of a backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackendStatus {
@@ -61,6 +73,8 @@ pub struct BackendStatus {
     pub name: &'static str,
     /// How well it works.
     pub health: Health,
+    /// Whether the extension of the desktop fits, for the backend that needs one.
+    pub extension: Option<Extension>,
 }
 
 /// Called once, from any thread.
@@ -110,6 +124,7 @@ impl ClipboardBackend for NoClipboard {
         BackendStatus {
             name: "none",
             health: Health::Good,
+            extension: None,
         }
     }
 }

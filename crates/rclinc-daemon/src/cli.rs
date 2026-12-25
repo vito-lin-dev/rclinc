@@ -30,6 +30,7 @@ use crate::{
         Request, Response, StatusReport,
     },
     daemon::{answer_offline, now},
+    doctor::{self, DaemonFacts, Facts, Level, Words},
     json,
     logging::LogSettings,
     menu::Menu,
@@ -145,10 +146,18 @@ enum Subcommands {
         #[command(subcommand)]
         command: ServiceCommand,
     },
-    /// Help to find out why something does not work.
+    /// Check what may keep rclinc from working, and say what to do about it.
+    ///
+    /// Changes nothing. Ends with an error if a check fails.
     Doctor {
-        /// Show a notification, to see whether they reach you.
-        #[arg(long, required = true)]
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long)]
+        json: bool,
+        /// Replace ids, names, addresses and your home directory, for reports in public.
+        #[arg(long)]
+        redact: bool,
+        /// Only show a notification, to see whether they reach you.
+        #[arg(long, conflicts_with_all = ["json", "redact"])]
         notify: bool,
     },
     /// Show recent events.
@@ -284,7 +293,8 @@ pub fn main() -> anyhow::Result<()> {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
             Subcommands::Pick => choose(&data_dir).await,
-            Subcommands::Doctor { .. } => show_test_notice().await,
+            Subcommands::Doctor { notify: true, .. } => show_test_notice().await,
+            Subcommands::Doctor { json, redact, .. } => diagnose(&data_dir, json, redact).await,
             Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
             command => {
                 let json = matches!(
@@ -330,6 +340,43 @@ async fn choose(data_dir: &Path) -> anyhow::Result<()> {
     };
     let selection = Selection::Hash(hash.parse()?);
     print(ask(data_dir, Request::Command(Command::Copy(selection))).await?)
+}
+
+/// Collects the facts for `doctor` without opening the data directory, which could
+/// convert files or create them.
+async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<()> {
+    let daemon = match control::request(data_dir, &Request::Diagnose).await {
+        Ok(None) => DaemonFacts::NotRunning,
+        Ok(Some(Response::Diagnosis(diagnosis))) => DaemonFacts::Running(diagnosis),
+        Ok(Some(_)) => DaemonFacts::Unclear("an unexpected answer".to_owned()),
+        Err(error) => DaemonFacts::Unclear(format!("{error:#}")),
+    };
+    let control_private = match daemon {
+        DaemonFacts::NotRunning => Ok(None),
+        _ => platform::control_is_private(data_dir).map(Some),
+    };
+    let facts = Facts {
+        version: env!("CARGO_PKG_VERSION"),
+        daemon,
+        installed: service::exists(data_dir),
+        key_private: DataDir::key_is_private(data_dir).map_err(|error| error.to_string()),
+        control_private: control_private.map_err(|error| error.to_string()),
+        config: DataDir::read_config(data_dir).map_err(|error| format!("{error:#}")),
+        firewall: platform::firewall(&service::own_program()?),
+    };
+    let directories = directories::BaseDirs::new();
+    let home = directories.as_ref().map(directories::BaseDirs::home_dir);
+    let findings = doctor::examine(&facts, &mut Words::new(redact, home));
+    if json {
+        write_out(&format!("{}\n", json::from_findings(&findings)))?;
+    } else {
+        write_out(&doctor::format(&findings))?;
+    }
+    let failed = findings.iter().filter(|it| it.level == Level::Fail).count();
+    if failed > 0 {
+        bail!("{failed} of {} checks failed", findings.len());
+    }
+    Ok(())
 }
 
 async fn show_test_notice() -> anyhow::Result<()> {
@@ -534,7 +581,7 @@ async fn run_daemon(path: &Path) -> anyhow::Result<()> {
 fn print(response: Response) -> anyhow::Result<()> {
     let text = match response {
         Response::Failed(reason) => bail!(reason),
-        Response::Done => return Ok(()),
+        Response::Done | Response::Diagnosis(_) => return Ok(()),
         Response::Id(id) => format!("{id}\n"),
         Response::Addresses { addresses, .. } if addresses.is_empty() => {
             bail!("this device knows no address of its own")

@@ -135,6 +135,7 @@ impl ClipboardBackend for WorkerBackend {
         BackendStatus {
             name: self.name,
             health: health.clone(),
+            extension: None,
         }
     }
 }

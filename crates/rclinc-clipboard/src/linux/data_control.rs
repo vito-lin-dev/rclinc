@@ -163,6 +163,7 @@ impl ClipboardBackend for DataControl {
         BackendStatus {
             name: "data-control",
             health: health.clone(),
+            extension: None,
         }
     }
 }

@@ -414,3 +414,20 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   the last one failed, `rclinc status` says why.
 - **`doctor --notify` does not ask the daemon**, so it works without one. It does not show
   whether a daemon that was started in another way can reach the desktop; `status` does.
+- **`doctor` never opens the data directory**, because that could create or convert files.
+  It reads the settings and permissions and asks the daemon for the rest.
+- **`Diagnose` is a new request at the end of the list.** A daemon from before does not
+  understand it and `doctor` then says that the versions differ.
+- **The extension tells its version in an annotation of its D-Bus interface.** The daemon
+  reads the description of the interface anyway to see whether the extension is there, so
+  there is no new method and no property (S10). It is the version of the interface, not of
+  rclinc: an extension without it is older.
+- **The firewall check does not guess.** macOS documents read-only queries in
+  `man socketfilterfw`, but not what they mean for a program without a signature. So
+  `doctor` only says "off" if macOS says so, "lets all members through" if all are
+  connected directly, and otherwise repeats what macOS says. No simple query was found
+  for Linux and Windows, where it only points to the README.
+- **An offline member is a warning, not a failure**: computers are turned off all the time.
+- **The clock warns from half of its range on**, which no use of rclinc reaches.
+- **`--redact` keeps ports**, which show whether `network.bind` works, and hides relays,
+  whose names often tell who runs them.

@@ -208,6 +208,15 @@ impl Network {
         all
     }
 
+    /// The relays this device is reachable through, and whether it is connected to them.
+    pub fn relays(&self) -> Vec<(String, bool)> {
+        let relays = self.router.endpoint().home_relay_status().get();
+        let relays = relays.iter();
+        relays
+            .map(|relay| (relay.url().to_string(), relay.is_connected()))
+            .collect()
+    }
+
     /// Updates the membership gate and dials devices that are new or have a new
     /// address. Existing connections are left alone; closing them is up to the
     /// engine.

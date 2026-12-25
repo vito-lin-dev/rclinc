@@ -129,6 +129,7 @@ impl ClipboardBackend for WindowsClipboard {
         BackendStatus {
             name: "windows",
             health: health.clone(),
+            extension: None,
         }
     }
 }

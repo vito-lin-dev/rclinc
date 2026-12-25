@@ -16,9 +16,12 @@ const DAEMON_PATH = '/org/rclinc/Daemon1';
 const DAEMON_INTERFACE = 'org.rclinc.Daemon1';
 
 const OBJECT_PATH = '/org/gnome/Shell/Extensions/Rclinc';
+// The annotation tells the daemon whether both fit together. EXTENSION_VERSION in
+// crates/rclinc-clipboard/src/gnome.rs has to be the same.
 const INTERFACE = `
 <node>
   <interface name="org.gnome.Shell.Extensions.Rclinc">
+    <annotation name="org.rclinc.Version" value="1"/>
     <method name="WriteText">
       <arg type="s" direction="in" name="text"/>
     </method>

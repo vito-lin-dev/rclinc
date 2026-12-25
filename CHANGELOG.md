@@ -22,6 +22,7 @@ The first version with a number.
 - Pair devices with a one-time code or by their ids; revoke them for good.
 - Find devices on the local network, through iroh's public services, through relays of
   your own, or at addresses given by hand.
+- `doctor` finds out what keeps it from working, also for bug reports (`--redact`).
 - `copy` texts from the history again, `pause`, one-way synchronisation, `--json`.
 
 For those who built rclinc from source before:

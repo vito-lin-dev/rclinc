@@ -371,3 +371,13 @@ handled:
   was shown on the development machine. There, `osacompile` accepted the script without
   running it, and a test lets AppleScript return its arguments instead of showing them.
 - The CI has a step in which a test takes the place of the desktop on a message bus.
+
+## R5 Doctor
+
+- `rclinc doctor` with `--json` and `--redact`. One function judges the facts, and its tests
+  cover `ok`, `warn` and `fail` wherever a check has them; others run the program
+  against real daemons, and without one.
+- The daemon now sees whether the GNOME extension fits. This was only tested with a
+  stand-in on a message bus and with the source of the extension, not in GNOME Shell.
+- On the development machine, `doctor` only ran in tests with directories of their own.
+- R2 passed on all three systems in run 51766336362, including the real service on macOS.

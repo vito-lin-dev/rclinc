@@ -1,6 +1,6 @@
 # JSON output
 
-`rclinc status`, `peers`, `history` and `events` accept `--json`. They then print one
+`rclinc status`, `peers`, `history`, `events` and `doctor` accept `--json`. They then print one
 JSON object on a single line instead of the text for people.
 
 ```bash
@@ -111,3 +111,20 @@ Each event:
 | `time_ms` | number | When it happened, exact to the second |
 | `severity` | string | `info` or `warning` |
 | `text` | string | What happened, for people; the wording can change |
+
+## `rclinc doctor --json`
+
+An object with `schema` and `checks`, an array. **It is also printed if a check fails**;
+the command then ends with exit code 1. Each check:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `checks` | array | All results. Without a daemon, those that need one are missing |
+| `check` | string | `version`, `daemon`, `key`, `control`, `settings`, `clipboard`, `extension`, `sync`, `network`, `members`, `firewall` or `clock`. There is one `members` for each other member |
+| `level` | string | `ok`, `warn` or `fail` |
+| `text` | string | What was found, for people |
+| `advice` | string or null | What to do about it, for people; `null` if it is `ok` |
+
+With `--redact`, ids, names, addresses, relays and your home directory are replaced by
+`<device-1>`, `<name-1>`, `<address-1>`, `<relay-1>` and `<home>`. Within one report, the
+same number always means the same thing.

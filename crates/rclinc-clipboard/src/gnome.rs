@@ -7,6 +7,7 @@
 //! accepts calls only from the other one.
 
 use std::{
+    cmp::Ordering,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -19,7 +20,7 @@ use tokio::{
 use zbus::{fdo, message::Header};
 
 use crate::{
-    ClipboardChange, Health,
+    ClipboardChange, Extension, Health,
     reports::{Reports, Ticket},
 };
 
@@ -31,6 +32,33 @@ use crate::{
 )]
 trait Extension {
     fn write_text(&self, text: &str) -> zbus::Result<()>;
+}
+
+/// The version of the interface between this program and the extension. Both go up
+/// together whenever either has to know something new.
+const EXTENSION_VERSION: u32 = 1;
+
+/// The name of the annotation with the version of the extension.
+const VERSION_ANNOTATION: &str = "\"org.rclinc.Version\"";
+
+/// Reads the version from the description of the interface, which every object on the bus
+/// has anyway. So the extension needs no further method or property (S10).
+fn extension_version(description: &str) -> Option<u32> {
+    let mut elements = description.split('<');
+    let element = elements.find(|element| {
+        element.starts_with("annotation") && element.contains(VERSION_ANNOTATION)
+    })?;
+    let (_, value) = element.split_once("value=\"")?;
+    value.split_once('"')?.0.parse().ok()
+}
+
+/// The first extensions had no version.
+fn compare(version: Option<u32>) -> Extension {
+    match version.unwrap_or(0).cmp(&EXTENSION_VERSION) {
+        Ordering::Less => Extension::Older,
+        Ordering::Equal => Extension::Fits,
+        Ordering::Greater => Extension::Newer,
+    }
 }
 
 /// State shared by the D-Bus service, the writer and the backend handle.
@@ -190,6 +218,7 @@ mod session {
     struct Gnome {
         writes: UnboundedSender<ClipText>,
         shared: Arc<Shared>,
+        extension: Extension,
     }
 
     impl ClipboardBackend for Gnome {
@@ -208,6 +237,7 @@ mod session {
             BackendStatus {
                 name: "gnome",
                 health: lock(&self.shared.health).clone(),
+                extension: Some(self.extension),
             }
         }
     }
@@ -223,10 +253,7 @@ mod session {
             missed_write: Mutex::default(),
             writes: writes.downgrade(),
         });
-        let backend = Gnome {
-            writes,
-            shared: shared.clone(),
-        };
+        let of_backend = shared.clone();
         let (opened, result) = std::sync::mpsc::channel();
         let run = move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -241,8 +268,8 @@ mod session {
             };
             runtime.block_on(async {
                 match connect(shared.clone()).await {
-                    Ok((connection, extension)) => {
-                        let _ = opened.send(Ok(()));
+                    Ok((connection, extension, fits)) => {
+                        let _ = opened.send(Ok(fits));
                         tokio::select! {
                             () = write_texts(extension, incoming, &shared, PATIENCE) => {}
                             () = follow_shell(&connection, &shared) => {
@@ -261,16 +288,20 @@ mod session {
             .name("clipboard-gnome".to_owned())
             .spawn(run)
             .map_err(|error| format!("gnome: {error}"))?;
-        result
+        let extension = result
             .recv()
             .unwrap_or_else(|_| Err("the D-Bus thread crashed".to_owned()))
             .map_err(|problem| format!("gnome: {problem}"))?;
-        Ok(Box::new(backend))
+        Ok(Box::new(Gnome {
+            writes,
+            shared: of_backend,
+            extension,
+        }))
     }
 
     async fn connect(
         shared: Arc<Shared>,
-    ) -> Result<(zbus::Connection, ExtensionProxy<'static>), String> {
+    ) -> Result<(zbus::Connection, ExtensionProxy<'static>, Extension), String> {
         let connect = async {
             let connection = zbus::connection::Builder::session()
                 .serve_at(SERVICE_PATH, Service(shared.clone()))
@@ -282,26 +313,27 @@ mod session {
         let (connection, extension) = connect
             .await
             .map_err(|error| format!("cannot use the session bus: {error}"))?;
-        wait_for_extension(&extension).await?;
+        let description = wait_for_extension(&extension).await?;
+        let fits = compare(extension_version(&description));
         *lock(&shared.shell) = shell_address(&connection).await;
         // Only now, so that the extension does not call us before we know it.
         connection
             .request_name_with_flags(SERVICE_NAME, RequestNameFlags::DO_NOT_QUEUE)
             .await
             .map_err(|error| format!("cannot get the name {SERVICE_NAME}: {error}"))?;
-        Ok((connection, extension))
+        Ok((connection, extension, fits))
     }
 
     /// Asks the shell which interfaces exist at the path of the extension. This
     /// does not need a method of its own in the extension.
-    async fn wait_for_extension(extension: &ExtensionProxy<'_>) -> Result<(), String> {
+    async fn wait_for_extension(extension: &ExtensionProxy<'_>) -> Result<String, String> {
         let extension = extension.inner();
         let give_up = Instant::now() + PATIENCE;
         loop {
             if let Ok(Ok(description)) = timeout(PATIENCE, extension.introspect()).await
                 && description.contains(extension.interface().as_str())
             {
-                return Ok(());
+                return Ok(description);
             }
             if Instant::now() >= give_up {
                 return Err("the GNOME Shell extension is not running".to_owned());
@@ -482,6 +514,23 @@ mod tests {
         // Both sides have to agree on the names.
         for name in ["org.gnome.Shell.Extensions.Rclinc", INTERFACE, PATH] {
             assert!(source.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_extension_tells_its_version_in_its_description() {
+        let source = include_str!("../../../gnome-extension/extension.js");
+        assert_eq!(extension_version(source), Some(EXTENSION_VERSION));
+        assert_eq!(compare(extension_version(source)), Extension::Fits);
+        let newer = "<node><annotation value=\"x\" name=\"y\"/>\
+                     <annotation name=\"org.rclinc.Version\" value=\"9\"/></node>";
+        assert_eq!(compare(extension_version(newer)), Extension::Newer);
+        for older in [
+            "",
+            "<interface name=\"org.rclinc.Version\" value=\"9\"/>",
+            "<annotation name=\"org.rclinc.Version\" value=\"x\"/>",
+        ] {
+            assert_eq!(compare(extension_version(older)), Extension::Older);
         }
     }
 

@@ -3,6 +3,7 @@
 pub mod access;
 
 use std::{
+    fs::File,
     io,
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::Path,
@@ -23,8 +24,10 @@ use windows_sys::Win32::{
     System::Threading::CREATE_NO_WINDOW,
 };
 
+use super::Firewall;
 use crate::service::Manager;
 
+use access::AccessList;
 pub use access::create_private_file;
 
 /// How long to wait for the pipe of a daemon that has just stopped.
@@ -53,6 +56,25 @@ pub fn start_in_background(program: &Path, arguments: &[String]) -> io::Result<(
     command.args(arguments).stdin(Stdio::null());
     command.stdout(Stdio::null()).stderr(Stdio::null());
     command.spawn().map(drop)
+}
+
+/// Whether nobody but the current user has access to a file.
+pub fn is_private(path: &Path) -> io::Result<bool> {
+    AccessList::of(&File::open(path)?)?.is_private()
+}
+
+/// Whether nobody but the current user can talk to the daemon that uses `data_dir`.
+pub fn control_is_private(data_dir: &Path) -> io::Result<bool> {
+    let pipe = File::options()
+        .read(true)
+        .write(true)
+        .open(pipe_path(data_dir)?)?;
+    AccessList::of(&pipe)?.is_private()
+}
+
+/// Windows needs administrator rights or its own tools to tell more.
+pub fn firewall(_program: &Path) -> Firewall {
+    Firewall::Unknown(String::new())
 }
 
 /// Keeps Windows from opening a window for a console program.
@@ -130,10 +152,7 @@ pub async fn terminated() -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
-
     use super::*;
-    use access::AccessList;
 
     #[tokio::test]
     async fn invariant_s11_control_pipe_is_private() {

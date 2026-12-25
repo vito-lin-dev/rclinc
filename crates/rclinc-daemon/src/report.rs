@@ -2,7 +2,7 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use rclinc_clipboard::notify::NotifyStatus;
+use rclinc_clipboard::{Extension, notify::NotifyStatus};
 use rclinc_core::{
     ClipText, DeviceId, DeviceName, Direction, Engine, GroupStatus, LamportTs, Pause,
 };
@@ -44,6 +44,32 @@ pub struct StatusReport {
     pub direction: Direction,
     /// The pause in progress.
     pub pause: Option<Pause>,
+}
+
+/// What the daemon knows about its own condition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Diagnosis {
+    /// Version of the program the daemon runs.
+    pub version: String,
+    /// The same as for `rclinc status`.
+    pub status: StatusReport,
+    /// Where this device can be reached.
+    pub addresses: Vec<SocketAddr>,
+    /// The relays in use.
+    pub relays: Vec<RelayReport>,
+    /// Whether the extension of the desktop fits, if one is needed.
+    pub extension: Option<Extension>,
+    /// The logical clock.
+    pub counter: u64,
+}
+
+/// A relay this device can be reached through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayReport {
+    /// Its address.
+    pub url: String,
+    /// Whether there is a connection to it.
+    pub connected: bool,
 }
 
 /// Relation of the device to a group.

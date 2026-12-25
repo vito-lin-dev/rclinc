@@ -29,7 +29,7 @@ use windows_sys::Win32::{
         FILE_SHARE_WRITE,
     },
     System::{
-        SystemServices::ACCESS_ALLOWED_ACE_TYPE,
+        SystemServices::{ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE},
         Threading::{GetCurrentProcess, OpenProcessToken},
     },
 };
@@ -127,7 +127,7 @@ unsafe fn sid_text(sid: PSID) -> io::Result<String> {
     }
 }
 
-/// Who may use a file or a pipe. Only tests look at this.
+/// Who may use a file or a pipe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessList {
     /// Identifier of the owner, who can always change the list.
@@ -197,14 +197,17 @@ impl AccessList {
                 return Err(io::Error::last_os_error());
             }
             let entry = entry.cast::<ACCESS_ALLOWED_ACE>();
+            // SAFETY: every entry begins with this header.
+            let kind = u32::from(unsafe { (*entry).Header.AceType });
+            if kind != ACCESS_ALLOWED_ACE_TYPE && kind != ACCESS_DENIED_ACE_TYPE {
+                // Laid out in another way. Its number makes the list differ from ours.
+                entries.push((true, format!("entry of kind {kind}")));
+                continue;
+            }
             // SAFETY: entries that allow and entries that deny have the same
-            // layout, with the identifier at the end. There are no other kinds in
-            // the lists of files and pipes the tests look at.
-            entries.push(unsafe {
-                let kind = u32::from((*entry).Header.AceType);
-                let sid = (&raw mut (*entry).SidStart).cast();
-                (kind == ACCESS_ALLOWED_ACE_TYPE, sid_text(sid)?)
-            });
+            // layout, with the identifier at the end.
+            let user = unsafe { sid_text((&raw mut (*entry).SidStart).cast())? };
+            entries.push((kind == ACCESS_ALLOWED_ACE_TYPE, user));
         }
         Ok(Self {
             // SAFETY: the caller guarantees a valid owner.

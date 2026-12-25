@@ -102,6 +102,7 @@ impl ClipboardBackend for MockClipboard {
         BackendStatus {
             name: "mock",
             health: Health::Good,
+            extension: None,
         }
     }
 }

@@ -22,8 +22,8 @@ use zeroize::Zeroizing;
 pub use crate::{
     events::LoggedEvent,
     report::{
-        ClipboardReport, GroupReport, HistoryReport, NotifyReport, PairingReport, PathReport,
-        PeerReport, StatusReport,
+        ClipboardReport, Diagnosis, GroupReport, HistoryReport, NotifyReport, PairingReport,
+        PathReport, PeerReport, RelayReport, StatusReport,
     },
 };
 
@@ -71,6 +71,8 @@ pub enum Request {
     },
     /// End the daemon.
     Stop,
+    /// Everything `rclinc doctor` wants to know.
+    Diagnose,
 }
 
 impl Request {
@@ -117,6 +119,8 @@ pub enum Response {
         /// First hex digits of its hash.
         hash: String,
     },
+    /// Answer to [`Request::Diagnose`].
+    Diagnosis(Box<Diagnosis>),
     /// The command was carried out.
     Done,
     /// The request failed for the given reason.

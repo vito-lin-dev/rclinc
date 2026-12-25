@@ -103,6 +103,9 @@ D-Bus interfaces:
 | Extension | `org.gnome.Shell` | `/org/gnome/Shell/Extensions/Rclinc` | `org.gnome.Shell.Extensions.Rclinc.WriteText(s)` |
 | Daemon | `org.rclinc.Daemon1` | `/org/rclinc/Daemon1` | `org.rclinc.Daemon1.ClipboardChanging()`, `ClipboardChanged(sb)`, `ExtensionReady()` |
 
+The description of the extension's interface also contains its version, which
+`rclinc doctor` compares. It is an annotation, not a method or property.
+
 Each side compares the sender of a call with the bus address of the other one.
 The bus fills in the sender, so it cannot be forged. Programs of the same user
 that monitor the whole session bus, like `dbus-monitor`, can still see the texts

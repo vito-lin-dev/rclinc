@@ -1,0 +1,951 @@
+//! `rclinc doctor`: what may keep rclinc from working, and what to do about it.
+//!
+//! [`examine`] judges facts and changes nothing. Whatever identifies the user or a
+//! device passes through [`Words`], which can replace it for reports in public.
+
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::Path,
+};
+
+use rclinc_clipboard::{Extension, platform::Firewall};
+use rclinc_core::{DeviceId, Direction};
+
+use crate::{
+    Config,
+    config::RelayMode,
+    control::{Diagnosis, GroupReport, PeerReport, StatusReport},
+};
+
+/// How bad it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Level {
+    Ok,
+    /// Something may not work, or not as expected.
+    Warn,
+    /// Something does not work.
+    Fail,
+}
+
+/// The result of one check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Finding {
+    /// A fixed name, also for programs.
+    pub(crate) check: &'static str,
+    pub(crate) level: Level,
+    pub(crate) text: String,
+    /// What to do about it.
+    pub(crate) advice: Option<String>,
+}
+
+/// What the daemon says.
+#[derive(Debug, Clone)]
+pub(crate) enum DaemonFacts {
+    NotRunning,
+    /// Something answers, but not as it should. The reason is for people.
+    Unclear(String),
+    Running(Box<Diagnosis>),
+}
+
+/// Everything the checks look at.
+#[derive(Debug)]
+pub(crate) struct Facts {
+    /// Version of this program.
+    pub(crate) version: &'static str,
+    pub(crate) daemon: DaemonFacts,
+    /// Whether the daemon starts at login, unless that cannot be found out.
+    pub(crate) installed: Option<bool>,
+    /// Whether nobody else can use the private key. `None` if there is no key yet.
+    pub(crate) key_private: Result<Option<bool>, String>,
+    /// The same for the control channel, `None` without a daemon.
+    pub(crate) control_private: Result<Option<bool>, String>,
+    pub(crate) config: Result<Config, String>,
+    pub(crate) firewall: Firewall,
+}
+
+/// Says things in words, on request without what identifies somebody.
+#[derive(Debug, Default)]
+pub(crate) struct Words {
+    redact: bool,
+    home: Option<String>,
+    // The position in each list is the number shown instead.
+    devices: Vec<DeviceId>,
+    names: Vec<String>,
+    addresses: Vec<IpAddr>,
+    relays: Vec<String>,
+}
+
+fn number<T: PartialEq>(known: &mut Vec<T>, value: T) -> usize {
+    let position = known.iter().position(|other| *other == value);
+    position.unwrap_or_else(|| {
+        known.push(value);
+        known.len() - 1
+    }) + 1
+}
+
+impl Words {
+    pub(crate) fn new(redact: bool, home: Option<&Path>) -> Self {
+        let home = home.map(|home| home.display().to_string());
+        Self {
+            redact,
+            home: home.filter(|home| home.len() > 1),
+            ..Self::default()
+        }
+    }
+
+    fn device(&mut self, id: DeviceId) -> String {
+        if self.redact {
+            return format!("<device-{}>", number(&mut self.devices, id));
+        }
+        id.short()
+    }
+
+    fn name(&mut self, name: &str) -> String {
+        if self.redact {
+            return format!("<name-{}>", number(&mut self.names, name.to_owned()));
+        }
+        name.to_owned()
+    }
+
+    /// The port stays, because it tells whether the setting for it works.
+    fn address(&mut self, address: SocketAddr) -> String {
+        if self.redact {
+            return format!("{}:{}", self.ip(address.ip()), address.port());
+        }
+        address.to_string()
+    }
+
+    fn ip(&mut self, ip: IpAddr) -> String {
+        format!("<address-{}>", number(&mut self.addresses, ip))
+    }
+
+    /// Relays of one's own often have the name of their owner.
+    fn relay(&mut self, url: &str) -> String {
+        if self.redact {
+            return format!("<relay-{}>", number(&mut self.relays, url.to_owned()));
+        }
+        url.to_owned()
+    }
+
+    /// A text from elsewhere, for example an error of the system.
+    pub(crate) fn text(&mut self, text: &str) -> String {
+        if !self.redact {
+            return text.to_owned();
+        }
+        let text = match &self.home {
+            Some(home) => text.replace(home, "<home>"),
+            None => text.to_owned(),
+        };
+        let separates = |c: char| c.is_whitespace() || "\"'(),;<>=/@".contains(c);
+        let mut result = String::new();
+        for part in text.split_inclusive(separates) {
+            let word = part.trim_end_matches(|c| separates(c) || c == '.' || c == ':');
+            let rest = &part[word.len()..];
+            if let Ok(address) = word.parse::<SocketAddr>() {
+                result.push_str(&self.address(address));
+            } else if let Ok(ip) = word.trim_matches(['[', ']']).parse::<IpAddr>() {
+                result.push_str(&self.ip(ip));
+            } else if let Ok(device) = word.parse::<DeviceId>() {
+                result.push_str(&self.device(device));
+            } else {
+                result.push_str(word);
+            }
+            result.push_str(rest);
+        }
+        result
+    }
+}
+
+fn finding(check: &'static str, level: Level, text: impl Into<String>) -> Finding {
+    Finding {
+        check,
+        level,
+        text: text.into(),
+        advice: None,
+    }
+}
+
+fn ok(check: &'static str, text: impl Into<String>) -> Finding {
+    finding(check, Level::Ok, text)
+}
+
+fn warn(check: &'static str, text: impl Into<String>, advice: impl Into<String>) -> Finding {
+    Finding {
+        advice: Some(advice.into()),
+        ..finding(check, Level::Warn, text)
+    }
+}
+
+fn fail(check: &'static str, text: impl Into<String>, advice: impl Into<String>) -> Finding {
+    Finding {
+        advice: Some(advice.into()),
+        ..finding(check, Level::Fail, text)
+    }
+}
+
+/// Judges the facts. Checks that need a daemon are left out if there is none.
+pub(crate) fn examine(facts: &Facts, words: &mut Words) -> Vec<Finding> {
+    let mut findings = vec![
+        check_version(facts),
+        check_daemon(facts, words),
+        check_key(facts, words),
+    ];
+    findings.extend(check_control(facts, words));
+    findings.push(check_settings(facts, words));
+    if let DaemonFacts::Running(daemon) = &facts.daemon {
+        let config = facts.config.clone().unwrap_or_default();
+        findings.push(check_clipboard(&daemon.status, words));
+        findings.extend(check_extension(daemon));
+        findings.push(check_sync(&daemon.status));
+        findings.push(check_network(daemon, &config, words));
+        findings.extend(check_members(&daemon.status, words));
+        findings.push(check_firewall(&facts.firewall, &daemon.status, words));
+        findings.push(check_clock(daemon));
+    }
+    findings
+}
+
+fn check_version(facts: &Facts) -> Finding {
+    let own = facts.version;
+    match &facts.daemon {
+        DaemonFacts::NotRunning => ok("version", format!("{own}; no daemon to compare with")),
+        DaemonFacts::Running(daemon) if daemon.version == own => {
+            ok("version", format!("{own}, the same as the daemon"))
+        }
+        DaemonFacts::Running(daemon) => warn(
+            "version",
+            format!(
+                "this program is {own}, but the daemon is {}",
+                daemon.version
+            ),
+            "Restart the daemon after an update.",
+        ),
+        DaemonFacts::Unclear(_) => warn(
+            "version",
+            format!("{own}; the version of the daemon is not known"),
+            "It is probably older or newer than this program. Restart it.",
+        ),
+    }
+}
+
+fn check_daemon(facts: &Facts, words: &mut Words) -> Finding {
+    match (&facts.daemon, facts.installed) {
+        (DaemonFacts::Running(_), Some(true)) => ok("daemon", "running, and starts at login"),
+        (DaemonFacts::Running(_), Some(false)) => warn(
+            "daemon",
+            "running, but does not start at login",
+            "`rclinc service install` changes that.",
+        ),
+        (DaemonFacts::Running(_), None) => ok(
+            "daemon",
+            "running; whether it starts at login could not be found out",
+        ),
+        (DaemonFacts::Unclear(reason), _) => fail(
+            "daemon",
+            format!("does not answer properly: {}", words.text(reason)),
+            "Restart the daemon.",
+        ),
+        (DaemonFacts::NotRunning, installed) => fail(
+            "daemon",
+            "NOT RUNNING, so clipboard, network and members have not been checked",
+            if installed == Some(true) {
+                "There is a service for it. `rclinc service status` shows where its log is."
+            } else {
+                "Start it with `rclinc service install`, or with `rclinc daemon` to try it."
+            },
+        ),
+    }
+}
+
+fn check_key(facts: &Facts, words: &mut Words) -> Finding {
+    match &facts.key_private {
+        Ok(Some(true)) => ok("key", "only you can read the private key"),
+        Ok(None) => warn(
+            "key",
+            "this device has no key yet",
+            "`rclinc init` founds a group, `rclinc pair join` joins one.",
+        ),
+        Ok(Some(false)) => fail(
+            "key",
+            "OTHERS CAN READ the private key and act as this device",
+            "Revoke this device from another member and set it up again with a new key.",
+        ),
+        Err(reason) => fail(
+            "key",
+            format!("cannot find out who can read it: {}", words.text(reason)),
+            "Look at the permissions of `identity.key` in the data directory.",
+        ),
+    }
+}
+
+fn check_control(facts: &Facts, words: &mut Words) -> Option<Finding> {
+    Some(match &facts.control_private {
+        Ok(None) => return None,
+        Ok(Some(true)) => ok("control", "only you can give orders to the daemon"),
+        Ok(Some(false)) => fail(
+            "control",
+            "OTHERS CAN GIVE ORDERS to the daemon and read the history",
+            "Restart the daemon, which sets the permissions again.",
+        ),
+        Err(reason) => warn(
+            "control",
+            format!("cannot find out who can use it: {}", words.text(reason)),
+            "Restart the daemon, which sets the permissions again.",
+        ),
+    })
+}
+
+fn check_settings(facts: &Facts, words: &mut Words) -> Finding {
+    let network = facts.config.as_ref().map(Config::network);
+    let problem = match network {
+        Ok(Ok(_)) => return ok("settings", "`config.toml` has no mistakes"),
+        Ok(Err(error)) => format!("{error:#}"),
+        Err(error) => error.clone(),
+    };
+    fail(
+        "settings",
+        words.text(&problem),
+        "Correct it. The daemon does not start with it.",
+    )
+}
+
+fn check_clipboard(status: &StatusReport, words: &mut Words) -> Finding {
+    let Some(clipboard) = &status.clipboard else {
+        return fail("clipboard", "not known", "Restart the daemon.");
+    };
+    let name = &clipboard.backend;
+    match (
+        &clipboard.degraded,
+        name.as_str(),
+        status.unknown_sensitivity,
+    ) {
+        (Some(reason), "none", _) => fail(
+            "clipboard",
+            format!("no access: {}", words.text(reason)),
+            "Start the daemon in your graphical session. On GNOME, install the extension.",
+        ),
+        (Some(reason), ..) => warn(
+            "clipboard",
+            format!("{name} works only partially: {}", words.text(reason)),
+            "The reason tells what is missing.",
+        ),
+        (None, "none", _) => warn(
+            "clipboard",
+            "turned off in the settings, so nothing is shared",
+            "Remove `clipboard.backend` from `config.toml`.",
+        ),
+        (None, _, 1..) => warn(
+            "clipboard",
+            format!(
+                "{name}; it could not tell whether {} shared texts were sensitive",
+                status.unknown_sensitivity
+            ),
+            "Passwords may have been among them. Pause before you copy one.",
+        ),
+        (None, _, 0) => ok("clipboard", format!("{name} works")),
+    }
+}
+
+fn check_extension(daemon: &Diagnosis) -> Option<Finding> {
+    let update = "Install the extension that belongs to this version, then log out and in again.";
+    let clipboard = daemon.status.clipboard.as_ref()?;
+    Some(match daemon.extension? {
+        _ if clipboard.degraded.is_some() => fail(
+            "extension",
+            "the GNOME Shell extension does not answer",
+            "Unlock the screen and look whether the extension is turned on.",
+        ),
+        Extension::Fits => ok("extension", "answers and fits the daemon"),
+        Extension::Older => warn(
+            "extension",
+            "the GNOME Shell extension is older than the daemon",
+            update,
+        ),
+        Extension::Newer => warn(
+            "extension",
+            "the GNOME Shell extension is newer than the daemon",
+            "Update rclinc.",
+        ),
+    })
+}
+
+fn check_sync(status: &StatusReport) -> Finding {
+    if status.pause.is_some() {
+        return warn(
+            "sync",
+            "paused, so no texts are sent or received",
+            "`rclinc resume` ends the pause.",
+        );
+    }
+    let one_way = |text| {
+        let advice = "This is `sync.direction` in `config.toml`.";
+        warn("sync", text, advice)
+    };
+    match status.direction {
+        Direction::Both => ok("sync", "texts are sent and received"),
+        Direction::SendOnly => one_way("texts are only sent, not received"),
+        Direction::ReceiveOnly => one_way("texts are only received, not sent"),
+    }
+}
+
+fn check_network(daemon: &Diagnosis, config: &Config, words: &mut Words) -> Finding {
+    let on = |on| if on { "on" } else { "off" };
+    let addresses = daemon.addresses.iter();
+    let addresses: Vec<_> = addresses.map(|address| words.address(*address)).collect();
+    let relays = config.relay.mode != RelayMode::Disabled;
+    let connected = daemon.relays.iter().find(|relay| relay.connected);
+    let relay = match (relays, connected) {
+        (false, _) => "off".to_owned(),
+        (true, Some(relay)) => format!("connected to {}", words.relay(&relay.url)),
+        (true, None) => "NOT CONNECTED".to_owned(),
+    };
+    let text = format!(
+        "listening on {}; mDNS {}, DNS {}, relay {relay}",
+        if addresses.is_empty() {
+            "no address".to_owned()
+        } else {
+            addresses.join(", ")
+        },
+        on(config.discovery.mdns),
+        on(config.discovery.dns),
+    );
+    if addresses.is_empty() {
+        let advice = "Connect this computer to a network, or correct `network.bind`.";
+        return fail("network", text, advice);
+    }
+    if relays && connected.is_none() {
+        let advice = "Devices in other networks may not be reachable. Look at the internet \
+                      connection, or whether something blocks the relay.";
+        return warn("network", text, advice);
+    }
+    ok("network", text)
+}
+
+fn check_members(status: &StatusReport, words: &mut Words) -> Vec<Finding> {
+    match status.group {
+        GroupReport::Member if !status.peers.is_empty() => {
+            let peers = status.peers.iter();
+            peers.map(|peer| check_member(peer, words)).collect()
+        }
+        GroupReport::Member => vec![warn(
+            "members",
+            "this device is alone in its group",
+            "`rclinc pair start` adds another one.",
+        )],
+        GroupReport::Joining(sponsor) => vec![warn(
+            "members",
+            format!(
+                "waiting for {} to let this device in",
+                words.device(sponsor)
+            ),
+            "That device has to be running and reachable.",
+        )],
+        GroupReport::None => vec![warn(
+            "members",
+            "this device is in no group",
+            "`rclinc init` founds one, `rclinc pair join` joins one.",
+        )],
+        GroupReport::Revoked => vec![fail(
+            "members",
+            "this device has been removed from the group",
+            "See \"Starting over with a new group\" in the README.",
+        )],
+    }
+}
+
+fn check_member(peer: &PeerReport, words: &mut Words) -> Finding {
+    let who = format!(
+        "{} ({})",
+        words.name(peer.name.as_str()),
+        words.device(peer.id)
+    );
+    if peer.online == Some(true) {
+        let way = match peer.path {
+            Some(path) if path.relayed => "connected through a relay",
+            Some(_) => "connected directly",
+            None => "connected",
+        };
+        return ok("members", format!("{who} is {way}"));
+    }
+    match peer.address {
+        Some(address) => warn(
+            "members",
+            format!("{who} is offline; set address {}", words.address(address)),
+            "If it is running, compare the address with `rclinc id --addr` there.",
+        ),
+        None => warn(
+            "members",
+            format!("{who} is offline, and no address is set for it"),
+            "If it is running, look at the firewalls, or tell where it is with \
+             `rclinc peers set-addr`.",
+        ),
+    }
+}
+
+/// Nothing here claims that a firewall blocks something, because no system says so.
+fn check_firewall(firewall: &Firewall, status: &StatusReport, words: &mut Words) -> Finding {
+    let direct = |peer: &PeerReport| peer.path.is_some_and(|path| !path.relayed);
+    match firewall {
+        Firewall::Off => ok("firewall", "the firewall of the system is off"),
+        Firewall::Unknown(_) if !status.peers.is_empty() && status.peers.iter().all(direct) => {
+            ok("firewall", "lets all members through")
+        }
+        Firewall::Unknown(says) => {
+            let says = match says.as_str() {
+                "" => String::new(),
+                says => format!("; the system says: {}", words.text(says)),
+            };
+            warn(
+                "firewall",
+                format!("cannot be judged from here{says}"),
+                "If members do not connect directly, see \"Firewall\" in the README.",
+            )
+        }
+    }
+}
+
+fn check_clock(daemon: &Diagnosis) -> Finding {
+    // Copying a million texts a second, it would take 290,000 years to get half way.
+    const SUSPICIOUS: u64 = u64::MAX / 2;
+    let start_over = "See \"Starting over with a new group\" in the README.";
+    match daemon.counter {
+        u64::MAX => fail(
+            "clock",
+            "the logical clock is used up, and nothing can be shared any more",
+            start_over,
+        ),
+        SUSPICIOUS.. => warn(
+            "clock",
+            "the logical clock is close to its end, which does not happen by itself",
+            format!("A member may be faulty or malicious. {start_over}"),
+        ),
+        counter => ok("clock", format!("at {counter}, far from its end")),
+    }
+}
+
+/// The findings for people.
+pub(crate) fn format(findings: &[Finding]) -> String {
+    let mut text = String::new();
+    for finding in findings {
+        let level = finding.level.name();
+        text.push_str(&format!(
+            "{level:<5} {:<10} {}\n",
+            finding.check, finding.text
+        ));
+        let advice = finding.advice.iter();
+        text.extend(advice.map(|advice| format!("{:17}{advice}\n", "")));
+    }
+    text
+}
+
+impl Level {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Warn => "warn",
+            Self::Fail => "fail",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use rclinc_core::{DeviceName, Pause};
+
+    use super::*;
+    use crate::control::{ClipboardReport, PathReport, RelayReport};
+
+    const NAME: &str = "Büro \"PC\"";
+    const HOME: &str = "/home/someone";
+
+    fn id(byte: u8) -> DeviceId {
+        DeviceId::from_bytes([byte; 32])
+    }
+
+    fn peer(byte: u8, relayed: Option<bool>) -> PeerReport {
+        PeerReport {
+            id: id(byte),
+            name: DeviceName::new(NAME).unwrap(),
+            introducer: id(1),
+            introducer_revoked: false,
+            online: Some(relayed.is_some()),
+            path: relayed.map(|relayed| PathReport {
+                relayed,
+                rtt: Duration::from_millis(1),
+            }),
+            address: None,
+        }
+    }
+
+    fn healthy() -> Diagnosis {
+        Diagnosis {
+            version: "1.0".to_owned(),
+            status: StatusReport {
+                id: id(1),
+                name: DeviceName::new("here").unwrap(),
+                group: GroupReport::Member,
+                clipboard: Some(ClipboardReport {
+                    backend: "gnome".to_owned(),
+                    degraded: None,
+                }),
+                notifications: None,
+                members: 2,
+                online: 1,
+                peers: vec![peer(2, Some(false))],
+                history: 0,
+                dropped_sensitive: 0,
+                dropped_too_large: 0,
+                dropped_clock_exhausted: 0,
+                unknown_sensitivity: 0,
+                ignored: 0,
+                direction: Direction::Both,
+                pause: None,
+            },
+            addresses: vec!["192.0.2.1:7420".parse().unwrap()],
+            relays: vec![RelayReport {
+                url: "https://relay.someone.example/".to_owned(),
+                connected: true,
+            }],
+            extension: Some(Extension::Fits),
+            counter: 5,
+        }
+    }
+
+    fn facts(daemon: DaemonFacts) -> Facts {
+        Facts {
+            version: "1.0",
+            daemon,
+            installed: Some(true),
+            key_private: Ok(Some(true)),
+            control_private: Ok(Some(true)),
+            config: Ok(Config::default()),
+            firewall: Firewall::Off,
+        }
+    }
+
+    fn running(change: impl FnOnce(&mut Diagnosis)) -> Facts {
+        let mut daemon = healthy();
+        change(&mut daemon);
+        facts(DaemonFacts::Running(Box::new(daemon)))
+    }
+
+    fn all(facts: &Facts) -> Vec<Finding> {
+        examine(facts, &mut Words::new(false, None))
+    }
+
+    /// The findings of one check: levels and all their texts.
+    fn look(facts: &Facts, check: &str) -> (Vec<Level>, String) {
+        let mut findings = all(facts);
+        findings.retain(|finding| finding.check == check);
+        for finding in &findings {
+            let has_advice = finding.advice.is_some();
+            assert_eq!(has_advice, finding.level > Level::Ok, "{finding:?}");
+        }
+        let levels = findings.iter().map(|finding| finding.level).collect();
+        (levels, format(&findings))
+    }
+
+    fn expect(facts: &Facts, check: &str, level: Level, part: &str) {
+        let (levels, text) = look(facts, check);
+        assert_eq!(levels, [level], "{text}");
+        assert!(text.contains(part), "{part}: {text}");
+    }
+
+    use Level::{Fail, Ok as Good, Warn};
+
+    #[test]
+    fn a_healthy_device_has_nothing_to_complain_about() {
+        let findings = all(&running(|_| {}));
+        assert!(findings.iter().all(|it| it.level == Good), "{findings:?}");
+        let checks: Vec<_> = findings.iter().map(|finding| finding.check).collect();
+        let expected = [
+            "version",
+            "daemon",
+            "key",
+            "control",
+            "settings",
+            "clipboard",
+            "extension",
+            "sync",
+            "network",
+            "members",
+            "firewall",
+            "clock",
+        ];
+        assert_eq!(checks, expected);
+    }
+
+    #[test]
+    fn versions_are_compared() {
+        expect(&running(|_| {}), "version", Good, "the same as the daemon");
+        let other = running(|daemon| daemon.version = "0.9".to_owned());
+        expect(&other, "version", Warn, "the daemon is 0.9");
+        let unclear = facts(DaemonFacts::Unclear("no idea".to_owned()));
+        expect(&unclear, "version", Warn, "not known");
+    }
+
+    #[test]
+    fn a_missing_daemon_is_pointed_out_and_the_rest_is_still_checked() {
+        let mut facts = facts(DaemonFacts::NotRunning);
+        facts.control_private = Ok(None);
+        expect(&facts, "daemon", Fail, "NOT RUNNING");
+        expect(&facts, "daemon", Fail, "There is a service");
+        let findings = all(&facts);
+        let checks: Vec<_> = findings.iter().map(|finding| finding.check).collect();
+        assert_eq!(checks, ["version", "daemon", "key", "settings"]);
+        facts.installed = Some(false);
+        expect(&facts, "daemon", Fail, "service install");
+
+        let mut facts = running(|_| {});
+        expect(&facts, "daemon", Good, "starts at login");
+        facts.installed = Some(false);
+        expect(&facts, "daemon", Warn, "does not start at login");
+        facts.installed = None;
+        expect(&facts, "daemon", Good, "could not be found out");
+        facts.daemon = DaemonFacts::Unclear("silence".to_owned());
+        expect(&facts, "daemon", Fail, "silence");
+    }
+
+    #[test]
+    fn files_must_be_private() {
+        let mut facts = running(|_| {});
+        for (private, level) in [
+            (Ok(Some(true)), Good),
+            (Ok(None), Warn),
+            (Ok(Some(false)), Fail),
+            (Err("denied".to_owned()), Fail),
+        ] {
+            facts.key_private = private;
+            expect(&facts, "key", level, "");
+        }
+        for (private, level) in [
+            (Ok(Some(true)), Good),
+            (Err("denied".to_owned()), Warn),
+            (Ok(Some(false)), Fail),
+        ] {
+            facts.control_private = private;
+            expect(&facts, "control", level, "");
+        }
+    }
+
+    #[test]
+    fn mistakes_in_the_settings_are_failures() {
+        let mut facts = running(|_| {});
+        expect(&facts, "settings", Good, "no mistakes");
+        facts.config = Err("mistake in config.toml".to_owned());
+        expect(&facts, "settings", Fail, "mistake in");
+        facts.config = Ok(Config::parse("relay.mode = \"custom\"").unwrap());
+        expect(&facts, "settings", Fail, "relay.urls is empty");
+    }
+
+    #[test]
+    fn the_clipboard_is_judged_by_its_backend() {
+        let with = |name: &str, problem: Option<&str>, unknown| {
+            running(|daemon| {
+                daemon.extension = None;
+                daemon.status.unknown_sensitivity = unknown;
+                daemon.status.clipboard = Some(ClipboardReport {
+                    backend: name.to_owned(),
+                    degraded: problem.map(str::to_owned),
+                });
+            })
+        };
+        expect(&with("x11", None, 0), "clipboard", Good, "x11 works");
+        expect(&with("x11", None, 3), "clipboard", Warn, "3 shared texts");
+        expect(&with("x11", Some("slow"), 0), "clipboard", Warn, "slow");
+        expect(&with("none", None, 0), "clipboard", Warn, "turned off");
+        expect(
+            &with("none", Some("no display"), 0),
+            "clipboard",
+            Fail,
+            "no display",
+        );
+        assert!(look(&with("x11", None, 0), "extension").0.is_empty());
+    }
+
+    #[test]
+    fn the_extension_must_answer_and_fit() {
+        let with = |extension| running(|daemon| daemon.extension = Some(extension));
+        expect(&with(Extension::Fits), "extension", Good, "fits");
+        expect(&with(Extension::Older), "extension", Warn, "older");
+        expect(&with(Extension::Newer), "extension", Warn, "newer");
+        let silent = running(|daemon| {
+            let clipboard = daemon.status.clipboard.as_mut().unwrap();
+            clipboard.degraded = Some("no answer".to_owned());
+        });
+        expect(&silent, "extension", Fail, "does not answer");
+    }
+
+    #[test]
+    fn a_pause_or_a_single_direction_is_a_warning() {
+        let with = |direction, pause| {
+            running(|daemon| {
+                daemon.status.direction = direction;
+                daemon.status.pause = pause;
+            })
+        };
+        let pause = Some(Pause { until: None });
+        expect(
+            &with(Direction::Both, None),
+            "sync",
+            Good,
+            "sent and received",
+        );
+        expect(&with(Direction::Both, pause), "sync", Warn, "paused");
+        expect(&with(Direction::SendOnly, None), "sync", Warn, "only sent");
+        expect(
+            &with(Direction::ReceiveOnly, None),
+            "sync",
+            Warn,
+            "only received",
+        );
+    }
+
+    #[test]
+    fn the_network_needs_an_address_and_the_relay_that_is_wanted() {
+        let mut facts = running(|_| {});
+        expect(
+            &facts,
+            "network",
+            Good,
+            "192.0.2.1:7420; mDNS on, DNS on, relay conn",
+        );
+        for silent in [true, false] {
+            let facts = running(|daemon| {
+                daemon.relays[0].connected = false;
+                if silent {
+                    daemon.relays.clear();
+                }
+            });
+            expect(&facts, "network", Warn, "relay NOT CONNECTED");
+        }
+        facts = running(|daemon| daemon.relays.clear());
+        let quiet = "relay.mode = \"disabled\"\ndiscovery.dns = false\ndiscovery.mdns = false";
+        facts.config = Ok(Config::parse(quiet).unwrap());
+        expect(&facts, "network", Good, "mDNS off, DNS off, relay off");
+        let nowhere = running(|daemon| daemon.addresses.clear());
+        expect(&nowhere, "network", Fail, "no address");
+    }
+
+    #[test]
+    fn every_member_is_judged() {
+        let facts = running(|daemon| {
+            let mut hinted = peer(5, None);
+            hinted.address = Some("192.0.2.5:1".parse().unwrap());
+            let online = [peer(2, Some(false)), peer(3, Some(true))];
+            daemon.status.peers = [&online[..], &[peer(4, None), hinted]].concat();
+        });
+        let (levels, text) = look(&facts, "members");
+        assert_eq!(levels, [Good, Good, Warn, Warn]);
+        for part in [
+            "is connected directly",
+            "is connected through a relay",
+            "is offline, and no address is set",
+            "is offline; set address 192.0.2.5:1",
+        ] {
+            assert!(text.contains(part), "{part}: {text}");
+        }
+        for (group, level) in [
+            (GroupReport::Member, Warn),
+            (GroupReport::None, Warn),
+            (GroupReport::Joining(id(2)), Warn),
+            (GroupReport::Revoked, Fail),
+        ] {
+            let facts = running(|daemon| {
+                daemon.status.group = group;
+                daemon.status.peers.clear();
+            });
+            expect(&facts, "members", level, "");
+        }
+    }
+
+    #[test]
+    fn a_firewall_is_only_judged_by_what_works() {
+        let with = |firewall, relayed| {
+            let mut facts = running(|daemon| daemon.status.peers = vec![peer(2, relayed)]);
+            facts.firewall = firewall;
+            facts
+        };
+        let unknown = |says: &str| Firewall::Unknown(says.to_owned());
+        expect(&with(Firewall::Off, None), "firewall", Good, "is off");
+        expect(
+            &with(unknown("on"), Some(false)),
+            "firewall",
+            Good,
+            "all members",
+        );
+        expect(
+            &with(unknown("on"), Some(true)),
+            "firewall",
+            Warn,
+            "says: on",
+        );
+        expect(
+            &with(unknown(""), None),
+            "firewall",
+            Warn,
+            "cannot be judged",
+        );
+    }
+
+    #[test]
+    fn the_clock_must_not_run_out() {
+        let with = |counter| running(|daemon| daemon.counter = counter);
+        expect(&with(1 << 40), "clock", Good, "far from its end");
+        expect(&with(u64::MAX - 1), "clock", Warn, "close to its end");
+        expect(&with(u64::MAX), "clock", Fail, "used up");
+    }
+
+    #[test]
+    fn redacted_findings_identify_nobody() {
+        let mut facts = running(|daemon| {
+            daemon.addresses.push("[2001:db8::7]:7420".parse().unwrap());
+            let (mut near, mut far) = (peer(3, None), peer(4, None));
+            near.address = Some("192.0.2.1:9999".parse().unwrap());
+            far.address = Some("[2001:db8::7]:1".parse().unwrap());
+            daemon.status.peers = vec![near, far, peer(3, Some(true))];
+            let clipboard = daemon.status.clipboard.as_mut().unwrap();
+            clipboard.degraded = Some(format!(
+                "cannot open {HOME}/x: refused by 192.0.2.1:80, 2001:db8::7. ({})",
+                id(3)
+            ));
+        });
+        facts.firewall = Firewall::Unknown(format!("allowed ({HOME}/bin/rclinc)"));
+        facts.config = Err(format!("cannot read {HOME}/config.toml"));
+        let open = format(&all(&facts));
+        let mut words = Words::new(true, Some(Path::new(HOME)));
+        let redacted = format(&examine(&facts, &mut words));
+        for secret in [
+            NAME,
+            "192.0.2.1",
+            "2001:db8",
+            "someone",
+            &id(3).short(),
+            &id(4).short(),
+        ] {
+            assert!(open.contains(secret), "{secret}: {open}");
+            assert!(!redacted.contains(secret), "{secret}: {redacted}");
+        }
+        // The same thing always has the same name, wherever it appears.
+        for (part, count) in [
+            (
+                "<name-1> (<device-1>) is offline; set address <address-1>:9999",
+                1,
+            ),
+            (
+                "<name-1> (<device-2>) is offline; set address <address-2>:1",
+                1,
+            ),
+            ("listening on <address-1>:7420, <address-2>:7420", 1),
+            ("by <address-1>:80, <address-2>. (<device-1>)", 1),
+            ("<device-1>", 3),
+            ("<name-1>", 3),
+            ("<home>/", 3),
+            ("connected to <relay-1>", 1),
+        ] {
+            assert_eq!(redacted.matches(part).count(), count, "{part}: {redacted}");
+        }
+    }
+}

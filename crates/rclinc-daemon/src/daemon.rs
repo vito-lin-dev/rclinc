@@ -23,7 +23,10 @@ use tokio::{
 
 use crate::{
     DataDir,
-    control::{self, ClipboardReport, PairingReport, PendingRequest, Request, Response},
+    control::{
+        self, ClipboardReport, Diagnosis, PairingReport, PendingRequest, RelayReport, Request,
+        Response, StatusReport,
+    },
     events::EventLog,
     notices::{self, Limiter},
     report,
@@ -485,22 +488,39 @@ impl Running {
         })
     }
 
+    fn status(&self) -> StatusReport {
+        let status = self.clipboard.status();
+        let clipboard = ClipboardReport {
+            backend: status.name.to_owned(),
+            degraded: match status.health {
+                Health::Good => None,
+                Health::Degraded(reason) => Some(reason),
+            },
+        };
+        let path_to = |peer| self.network.path(peer);
+        let mut status = report::status(&self.engine, Some(clipboard), path_to);
+        status.notifications = Some(self.notifier.status().into());
+        status
+    }
+
+    fn diagnosis(&self) -> Diagnosis {
+        let relays = self.network.relays().into_iter();
+        Diagnosis {
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            status: self.status(),
+            addresses: self.network.addresses(),
+            relays: relays
+                .map(|(url, connected)| RelayReport { url, connected })
+                .collect(),
+            extension: self.clipboard.status().extension,
+            counter: self.engine.persistent_state().counter,
+        }
+    }
+
     fn answer(&mut self, request: Request) -> anyhow::Result<Response> {
         Ok(match request {
-            Request::Status => {
-                let status = self.clipboard.status();
-                let clipboard = ClipboardReport {
-                    backend: status.name.to_owned(),
-                    degraded: match status.health {
-                        Health::Good => None,
-                        Health::Degraded(reason) => Some(reason),
-                    },
-                };
-                let path_to = |peer| self.network.path(peer);
-                let mut status = report::status(&self.engine, Some(clipboard), path_to);
-                status.notifications = Some(self.notifier.status().into());
-                Response::Status(Box::new(status))
-            }
+            Request::Status => Response::Status(Box::new(self.status())),
+            Request::Diagnose => Response::Diagnosis(Box::new(self.diagnosis())),
             Request::Peers => {
                 Response::Peers(report::peers(&self.engine, |peer| self.network.path(peer)))
             }
@@ -586,7 +606,8 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         | Request::PairStatus
         | Request::PairStop
         | Request::PairJoin { .. }
-        | Request::Stop => {
+        | Request::Stop
+        | Request::Diagnose => {
             Response::Failed("the daemon is not running; start it with `rclinc daemon`".to_owned())
         }
     }

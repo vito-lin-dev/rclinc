@@ -13,6 +13,7 @@ use tokio::{
     signal::unix::{SignalKind, signal},
 };
 
+use super::Firewall;
 use crate::service::Manager;
 
 /// What starts programs at login.
@@ -34,6 +35,37 @@ pub fn start_in_background(program: &Path, arguments: &[String]) -> io::Result<(
     command.args(arguments).stdin(Stdio::null());
     command.stdout(Stdio::null()).stderr(Stdio::null());
     command.spawn().map(drop)
+}
+
+/// Whether nobody but its owner has access to a file.
+pub fn is_private(path: &Path) -> io::Result<bool> {
+    Ok(fs::metadata(path)?.permissions().mode() & 0o077 == 0)
+}
+
+/// Whether nobody but the owner can talk to the daemon that uses `data_dir`.
+pub fn control_is_private(data_dir: &Path) -> io::Result<bool> {
+    let path = socket_path(data_dir);
+    Ok(is_private(&path)? && is_private(&data_dir.join("run"))?)
+}
+
+/// Asks macOS about its firewall, without changing anything. See `man socketfilterfw`.
+pub fn firewall(program: &Path) -> Firewall {
+    if !cfg!(target_os = "macos") {
+        return Firewall::Unknown(String::new());
+    }
+    let ask = |command: &mut Command| {
+        let output = command.stdin(Stdio::null()).output().ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let tool = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+    let state = ask(Command::new(tool).arg("--getglobalstate")).unwrap_or_default();
+    if state.contains("State = 0") {
+        return Firewall::Off;
+    }
+    let own = ask(Command::new(tool).arg("--getappblocked").arg(program));
+    let lines = [state, own.unwrap_or_default()].join(" ");
+    let words: Vec<_> = lines.split_whitespace().collect();
+    Firewall::Unknown(words.join(" "))
 }
 
 /// Only Windows opens windows for programs without one.

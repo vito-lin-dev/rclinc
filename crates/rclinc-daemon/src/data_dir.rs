@@ -87,6 +87,14 @@ impl DataDir {
         &self.path
     }
 
+    /// Whether nobody else can use the key in `directory`, or nothing if there is none.
+    pub(crate) fn key_is_private(directory: &Path) -> std::io::Result<Option<bool>> {
+        match platform::is_private(&directory.join(KEY_FILE)) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            result => result.map(Some),
+        }
+    }
+
     /// Loads the key of this device, creating it on first use.
     pub fn load_or_create_key(&self) -> anyhow::Result<DeviceKey> {
         let path = self.path.join(KEY_FILE);
@@ -180,7 +188,12 @@ impl DataDir {
 
     /// Loads the user's settings, or the defaults if there are none.
     pub fn load_config(&self) -> anyhow::Result<Config> {
-        let path = self.path.join(CONFIG_FILE);
+        Self::read_config(&self.path)
+    }
+
+    /// The same without opening the directory.
+    pub(crate) fn read_config(directory: &Path) -> anyhow::Result<Config> {
+        let path = directory.join(CONFIG_FILE);
         match fs::read_to_string(&path) {
             Ok(text) => {
                 Config::parse(&text).with_context(|| format!("mistake in {}", path.display()))

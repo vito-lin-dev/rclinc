@@ -130,6 +130,7 @@ device who joined and who let it in.
 | `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
 | `rclinc resume` | End the pause |
 | `rclinc service install` | Start the daemon now and at every login; also `status` and `uninstall` |
+| `rclinc doctor` | Check what may keep rclinc from working, and say what to do about it |
 | `rclinc doctor --notify` | Show a notification, to see whether they reach you |
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
@@ -165,7 +166,12 @@ not sent later either. When the pause ends, the clipboard stays as it is.
 and `clear` always take effect at once, whatever is set. `push` does not work while
 nothing is sent, and `copy` then only writes to the clipboard here.
 
-`status`, `peers`, `history` and `events` print JSON with `--json`, for scripts. The
+`doctor` changes nothing, and ends with exit code 1 if a check fails. Its output never
+contains texts from the clipboard. With `--redact` it also hides ids, names, addresses and
+your home directory, so you can put it into a public bug report. Look through it before you
+do: it cannot recognise everything that is private to you.
+
+`status`, `peers`, `history`, `events` and `doctor` print JSON with `--json`, for scripts. The
 fields are described in [docs/JSON.md](docs/JSON.md); they are stable, unlike the text
 for people.
 
@@ -303,6 +309,9 @@ itself has only run on machines of the CI, and whether the daemon starts after l
 and in again has not been tried anywhere.
 
 ## Firewall
+
+`rclinc doctor` shows which members connect directly. It cannot see whether a firewall
+blocks something.
 
 rclinc uses QUIC, which runs over UDP. Dialing out normally works, but on the
 same network at least one of the two has to accept incoming packets for a direct

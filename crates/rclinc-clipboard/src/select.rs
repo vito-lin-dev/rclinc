@@ -81,7 +81,11 @@ impl ClipboardBackend for Fallback {
     }
 
     fn status(&self) -> BackendStatus {
-        let BackendStatus { name, health } = self.backend.status();
+        let BackendStatus {
+            name,
+            health,
+            extension,
+        } = self.backend.status();
         let reason = match health {
             Health::Good => self.reason.clone(),
             Health::Degraded(reason) => format!("{}; {reason}", self.reason),
@@ -89,6 +93,7 @@ impl ClipboardBackend for Fallback {
         BackendStatus {
             name,
             health: Health::Degraded(reason),
+            extension,
         }
     }
 }
