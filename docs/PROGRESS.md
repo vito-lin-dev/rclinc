@@ -155,3 +155,26 @@ Ten runs of `cargo test --workspace` in a row, on a copy of that commit:
 - Last commit: `a34d623`
 - Tests: 187 passed, 4 ignored
 - Open items: launchd agent, systemd unit, CI workflow and firewall notes have not been tried
+
+## P8
+
+- Finished: 2026-12-25 09:19 +0800
+- Last commit: `3098ada`
+- Tests: 187 passed, 4 ignored
+- Open items: everything in section 9 of `docs/REPORT-phase2.md`
+
+Ten runs in a row on `0a68e1f`, the final code, because P6 changed how connections are
+handled:
+
+| Run | Passed | Failed | Ignored | Seconds |
+| --- | --- | --- | --- | --- |
+| 1 | 187 | 0 | 4 | 62 |
+| 2 | 187 | 0 | 4 | 49 |
+| 3 | 187 | 0 | 4 | 48 |
+| 4 | 187 | 0 | 4 | 48 |
+| 5 | 187 | 0 | 4 | 48 |
+| 6 | 187 | 0 | 4 | 49 |
+| 7 | 187 | 0 | 4 | 49 |
+| 8 | 187 | 0 | 4 | 50 |
+| 9 | 187 | 0 | 4 | 49 |
+| 10 | 187 | 0 | 4 | 49 |
