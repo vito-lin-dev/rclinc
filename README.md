@@ -28,7 +28,8 @@ devices can be mixed.
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, in the same local network, on
-  2026-12-25.
+  2026-12-25. That was the version before the features in the last two rows. The GNOME
+  extension and its backend have changed since then.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
   the test; iroh's public relays and DNS service have not been tried.
