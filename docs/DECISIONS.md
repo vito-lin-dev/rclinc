@@ -84,6 +84,16 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   one wins. Before that, the refused device tries again every second.
   Shortening the idle timeout would have been the alternative, but iroh keeps it
   long on purpose, to survive reconnects to a relay.
+- **Autostart templates.** The launchd agent is limited to the `Aqua` session,
+  the graphical one. That is also the default according to Apple's Technical Note
+  TN2083; the manual page names the key but not its values. The systemd unit
+  belongs to `graphical-session.target` and starts after
+  `graphical-session-pre.target`, which systemd documents for services that need
+  the environment of the session. Both start the daemon again only after a
+  failure.
+- **CI repeats the commands of `scripts/check.sh`** instead of calling it, so that
+  the three steps show up separately and Windows needs no bash. Action versions
+  and runner names follow the examples on docs.github.com of 2026-12-25.
 - **Tests that need multicast are left out by default**, also the ones that run
   the compiled program with several devices: with DNS and relays off, mDNS is
   the only way for separate processes to find each other.

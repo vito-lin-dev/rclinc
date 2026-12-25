@@ -11,9 +11,10 @@ devices can be mixed.
 - Texts and history live in memory only and are never written to disk by rclinc.
 - What password managers mark as sensitive stays on the device.
 
-This is the first version. The macOS, Linux, Windows and GNOME clipboard backends
-compile but **have not been tried on real clipboards yet**; see
-[docs/REPORT.md](docs/REPORT.md).
+The macOS, Linux, Windows and GNOME clipboard backends compile but **have not been
+tried on real clipboards yet**, and neither have connections between two real
+machines. [docs/REPORT-phase2.md](docs/REPORT-phase2.md) lists what is untested,
+and [docs/VERIFY.md](docs/VERIFY.md) leads through trying it (both in Chinese).
 
 ## Install
 
@@ -137,6 +138,56 @@ The default data directory is `~/.local/share/rclinc` on Linux,
 `%LOCALAPPDATA%\rclinc\data` on Windows. It contains the private key
 (`identity.key`), the member list and the settings. Anybody who gets the key can
 act as this device.
+
+## Starting automatically
+
+There are templates that start the daemon at login:
+
+- macOS: [packaging/macos](packaging/macos/README.md), a launchd agent
+- Linux: [packaging/linux](packaging/linux/README.md), a systemd user unit
+
+Nobody has loaded them yet. There is none for Windows.
+
+## Firewall
+
+rclinc uses QUIC, which runs over UDP. Dialing out normally works, but on the
+same network at least one of the two has to accept incoming packets for a direct
+connection. If neither does, a relay can help, unless you turned relays off. What
+`rclinc status` shows for a connected member tells which way it is: `direct` or
+`relay`.
+
+By default the port is a different one after every start. To open a port in a
+firewall, choose a fixed one in `config.toml` and restart the daemon:
+
+```toml
+[network]
+bind = "0.0.0.0:7420"
+```
+
+This listens on IPv4 only. Finding devices on the local network also needs mDNS,
+which is UDP port 5353.
+
+- **macOS:** System Settings, Network, Firewall, Options. Click the add button,
+  choose the program `rclinc` and allow incoming connections
+  ([Apple's guide](https://support.apple.com/guide/mac-help/block-connections-to-your-mac-with-a-firewall-mh34041/mac)).
+  Apple does not document how the firewall treats programs without a signature
+  such as your own build, whether the permission survives a new build, and
+  whether all of this applies to UDP. If devices find each other but do not
+  connect, look here first.
+- **Windows:** the firewall blocks incoming traffic by default and may ask when
+  the program runs for the first time. An answer from a user who is not an
+  administrator creates rules that block, whatever the answer is
+  ([Microsoft's guide](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules)).
+  As an administrator, in PowerShell, with your path:
+
+  ```powershell
+  New-NetFirewallRule -DisplayName "rclinc" -Direction Inbound -Program "C:\Tools\rclinc.exe" -Protocol UDP -Action Allow -Profile Private
+  ```
+
+- **Linux:** depends on the distribution. With the port from above,
+  `sudo ufw allow 7420/udp` for ufw, or
+  `sudo firewall-cmd --permanent --add-port=7420/udp` and
+  `sudo firewall-cmd --reload` for firewalld.
 
 ## Clipboard backends
 

@@ -1,0 +1,500 @@
+# 驗收清單
+
+這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的，沒有在真實環境看過**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
+
+各部分互相獨立，建議從第 1 部分開始。
+
+| 部分 | 需要的環境 | 會不會離開本機 |
+| --- | --- | --- |
+| [1. macOS 後端](#1-macos-後端) | 這台 Mac | 剪貼簿內容不會；mDNS 會在區網廣播裝置 ID |
+| [2. 同一區網的兩台機器](#2-同一區網的兩台機器) | 兩台機器 | 只在區網內 |
+| [3. 跨網路](#3-跨網路) | 兩個不同網路上的機器 | 會用到 iroh 的公用 DNS 與 relay |
+| [4. Linux](#4-linux) | GNOME 46，另加一個其他桌面 | 只在本機 |
+| [5. Windows](#5-windows) | Windows 10 或 11，兩個使用者帳號 | 只在本機 |
+| [6. 自動啟動](#6-自動啟動) | macOS、Linux | 依您的設定 |
+
+## 失敗時要收集的資訊
+
+每一部分都一樣，把下列輸出存下來：
+
+```bash
+rclinc status
+```
+
+```bash
+rclinc events
+```
+
+再以較詳細的日誌重新啟動 daemon，重現一次問題：
+
+```bash
+RCLINC_LOG=info,rclinc_net=debug,rclinc_daemon=debug rclinc daemon 2> rclinc-debug.log
+```
+
+若問題在連線，改用 `RCLINC_LOG=debug`，會包含 iroh 的訊息，量很大。
+
+- 日誌與 `events` 不含剪貼簿文字，但含有裝置 ID、裝置名稱與 IP 位址。公開貼出之前請先遮蔽。
+- **不要**附上 `history --show` 的輸出，也不要附上資料目錄裡的 `identity.key`。
+- 使用 `--data-dir` 啟動的 daemon，上面三個指令也要加上同樣的 `--data-dir`。
+
+---
+
+## 1. macOS 後端
+
+**開始之前，先確認剪貼簿裡沒有密碼或其他私人內容。** 過程會讀取並覆蓋剪貼簿。
+
+做法是在這台 Mac 上啟動兩個 daemon：`a` 使用真實剪貼簿，`b` 沒有剪貼簿，只用來看對方收到什麼。兩者之間只走 loopback，DNS 與 relay 都關閉，所以剪貼簿內容不會離開這台 Mac。
+
+### 前置條件
+
+- 在專案目錄執行，三個終端機分頁。
+- 其他 `rclinc` daemon 都已停止。
+
+### 步驟
+
+1. 先把剪貼簿換成無害的內容，再建置：
+
+   ```bash
+   printf 'before the start' | pbcopy
+   ```
+
+   ```bash
+   cargo build --release
+   ```
+
+2. 準備兩個資料目錄：
+
+   ```bash
+   mkdir -p target/verify/a target/verify/b
+   ```
+
+   ```bash
+   printf '[clipboard]\nbackend = "macos"\n[discovery]\ndns = false\n[relay]\nmode = "disabled"\n[network]\nbind = "127.0.0.1:0"\n' > target/verify/a/config.toml
+   ```
+
+   ```bash
+   sed 's/"macos"/"none"/' target/verify/a/config.toml > target/verify/b/config.toml
+   ```
+
+   確認 `b` 的設定是 `backend = "none"`，兩份都有 `dns = false`、`mode = "disabled"` 與 `127.0.0.1:0`：
+
+   ```bash
+   cat target/verify/a/config.toml target/verify/b/config.toml
+   ```
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/a init --name mac-a
+   ```
+
+3. 終端機 1，會停在前景：
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/a daemon
+   ```
+
+   預期：出現 `daemon started`。macOS 可能詢問是否允許讀取剪貼簿，或是否允許連入連線。**請記下有沒有詢問、何時出現、完整的文字**；第一項請選擇允許。
+
+4. 終端機 2，會停在前景：
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/b daemon
+   ```
+
+5. 之後都在終端機 3。查看狀態：
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/a status
+   ```
+
+   預期：`clipboard  macos (ok)`、`history    0 entries`。啟動前就在剪貼簿裡的內容不會被分享。若顯示 `degraded`，請記下括號內的原因。
+
+6. 配對：
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/a peers add "$(target/release/rclinc --data-dir target/verify/b id)" --name mac-b
+   ```
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/b join "$(target/release/rclinc --data-dir target/verify/a id)"
+   ```
+
+   等 10 秒再查看：
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/a status
+   ```
+
+   預期有這兩行，毫秒數會不同：
+
+   ```text
+   group      2 members, 1 of them connected
+   member     mac-b  online (direct, 0.4 ms)
+   ```
+
+7. 複製會同步出去。macOS 後端每半秒檢查一次，所以等兩秒：
+
+   ```bash
+   printf 'verify: copied' | pbcopy; sleep 2; target/release/rclinc --data-dir target/verify/b history --show
+   ```
+
+   預期：第一筆的下一行是 `verify: copied`。再從一個一般的 App（例如「文字編輯」）複製一段文字，用同樣的 `history --show` 確認。
+
+8. 收到的文字會寫進剪貼簿：
+
+   ```bash
+   printf 'verify: received' | target/release/rclinc --data-dir target/verify/b push; sleep 2; pbpaste; echo
+   ```
+
+   預期：`verify: received`。
+
+9. 沒有回圈：
+
+   ```bash
+   target/release/rclinc --data-dir target/verify/a history --show
+   ```
+
+   預期：`verify: received` 只出現一次，而且來源是 `mac-b`。
+
+10. 標為機密的內容不會分享。這個指令模仿密碼管理工具，在剪貼簿放入帶有 `org.nspasteboard.ConcealedType` 標記的文字：
+
+    ```bash
+    osascript -l JavaScript -e 'ObjC.import("AppKit"); const p = $.NSPasteboard.generalPasteboard; p.clearContents; p.setStringForType("verify: secret", "public.utf8-plain-text"); p.setStringForType("", "org.nspasteboard.ConcealedType"); "done"'; sleep 2; target/release/rclinc --data-dir target/verify/a status
+    ```
+
+    預期：`dropped    1 sensitive, 0 too large`，而且 `b` 的 `history --show` 沒有 `verify: secret`。若您使用密碼管理工具，再用一組**不重要的**密碼試一次。
+
+11. 清除：
+
+    ```bash
+    target/release/rclinc --data-dir target/verify/a clear; sleep 1; target/release/rclinc --data-dir target/verify/b history
+    ```
+
+    預期：沒有任何輸出。`pbpaste` 仍然是最後的內容；清除歷史不會動剪貼簿。
+
+12. 在終端機 1 與 2 按 Ctrl-C。預期出現 `daemon stopped`。然後執行自動化的真實剪貼簿測試，它會覆蓋剪貼簿：
+
+    ```bash
+    RCLINC_REAL_CLIPBOARD=1 cargo test -p rclinc-clipboard --test real_clipboard -- --ignored
+    ```
+
+    預期：`1 passed`。
+
+13. 刪除測試資料：
+
+    ```bash
+    rm -r target/verify
+    ```
+
+### 失敗時另外收集
+
+- 「系統設定 → 隱私權與安全性 → 從其他 App 貼上」裡有沒有 `rclinc` 或終端機，以及它的設定。
+- macOS 版本：`sw_vers`。
+
+---
+
+## 2. 同一區網的兩台機器
+
+### 前置條件
+
+- 兩台機器在同一個區網，而且路由器沒有隔離無線裝置（訪客網路通常會隔離）。
+- 兩台都建置好 `rclinc`，並放在 `PATH` 中。
+- 剪貼簿會真的同步，先確認裡面沒有私人內容。
+- 為了讓這一部分只留在區網內，兩台都在資料目錄（位置見 README）建立 `config.toml`：
+
+  ```toml
+  [discovery]
+  dns = false
+
+  [relay]
+  mode = "disabled"
+
+  [network]
+  bind = "0.0.0.0:7420"
+  ```
+
+### 步驟
+
+1. 第一台：
+
+   ```bash
+   rclinc init --name first
+   ```
+
+2. 兩台各自在一個終端機執行，會停在前景：
+
+   ```bash
+   rclinc daemon
+   ```
+
+   若系統詢問是否允許連入連線，請允許，並記下詢問的文字。
+
+3. 第一台，在另一個終端機：
+
+   ```bash
+   rclinc pair start
+   ```
+
+   預期：顯示 `rclinc pair join <六位數>` 並等待。
+
+4. 第二台，五分鐘內輸入畫面上的六位數：
+
+   ```bash
+   rclinc pair join 123456
+   ```
+
+   預期：第二台顯示 `paired, joining the group through …`，第一台顯示 `added …` 並結束。
+
+5. 10 秒內，在兩台各自查看：
+
+   ```bash
+   rclinc status
+   ```
+
+   預期：`2 members, 1 of them connected`，而且對方那一行是 `online (direct, … ms)`。這裡關閉了 relay，所以不應該出現 `relay`。
+
+6. 在每一台複製一段文字，到另一台貼上。
+
+7. 恢復連線：把第二台的網路關掉一分鐘再打開。預期：第二台重新出現 `online`。退避的間隔最長 60 秒，所以可能要等一分多鐘。
+
+8. 睡眠：讓第二台睡眠五分鐘再喚醒。預期同上，而且第一台在這段期間複製的文字會補到第二台。
+
+### 防火牆
+
+第 4 步找不到對方，或配對後一直是 `offline` 時，依序嘗試，並記下哪一步改變了結果：
+
+1. 依 README 的「Firewall」一節，在兩台都允許 `rclinc`。
+2. 重新啟動兩台的 daemon，再看 `status`。
+3. 若是 macOS，重新執行 `cargo build --release` 並更換執行檔，確認先前的允許是否仍然有效。
+
+開發時在這台 Mac 上觀察到：防火牆開啟時，送往本機區網位址的 UDP 封包到不了未簽章的程式，送往 loopback 的則可以。原因沒有查證，Apple 的文件也沒有說明。**請把這裡的結果記下來**，README 的防火牆一節需要它。
+
+### 失敗時另外收集
+
+- 防火牆的狀態，以及 `rclinc` 有沒有列在其中。
+- 兩台各自的 `rclinc peers`。
+- 兩台的作業系統與版本。
+
+---
+
+## 3. 跨網路
+
+### 前置條件
+
+- 兩台機器在**不同**的網路，例如一台用家裡的網路，另一台用手機熱點。不要用 VPN 把兩者連在一起。
+- 刪除第 2 部分的 `config.toml`，使用預設設定。這會啟用 iroh 的公用 DNS 與 relay：它們看不到內容，但會知道裝置的 ID 與 IP 位址。
+- 沿用第 2 部分的配對，或依下面的步驟重新配對。
+
+### 步驟
+
+1. 兩台都重新啟動 `rclinc daemon`。
+
+2. 尚未配對時，第一台執行 `rclinc id` 與 `rclinc pair start`，第二台執行下面的指令。不同網路之間沒有 mDNS，所以要指定 ID：
+
+   ```bash
+   rclinc pair join 123456 --peer <第一台的 ID>
+   ```
+
+   預期：`paired, joining the group through …`。
+
+3. 剛連上時立刻查看一次，一分鐘後再看一次：
+
+   ```bash
+   rclinc status
+   ```
+
+   預期：先是 `online (relay, … ms)`，稍後變成 `online (direct, … ms)`。有些網路組合無法直接連線，會一直是 `relay`，這不是錯誤。**請記下兩次的結果與兩端的網路種類。**
+
+4. 在每一台複製一段文字，到另一台貼上。`relay` 與 `direct` 的時候各試一次。
+
+5. 把其中一台換到另一個網路。預期：不需要重新配對，一到兩分鐘內重新連線。
+
+### 失敗時另外收集
+
+- 兩端的網路種類，以及是否有 VPN。
+- `RCLINC_LOG=debug` 的日誌，連線建立前後各一分鐘。
+
+---
+
+## 4. Linux
+
+### 前置條件
+
+- 先在 Linux 上完整建置與測試一次。這在開發過程中沒有做過：
+
+  ```bash
+  cargo build --release && scripts/check.sh
+  ```
+
+  預期：全部通過。
+- 剪貼簿沒有私人內容。
+- 只驗證後端時，可以沿用第 1 部分的兩個資料目錄，把 `backend = "macos"` 換成下面各節的名稱，`pbcopy`、`pbpaste` 換成桌面上的複製與貼上。
+
+### GNOME（Wayland）
+
+1. 執行擴充套件的測試，需要 Node.js 22.15 以上：
+
+   ```bash
+   scripts/check-extension.sh
+   ```
+
+2. 依 [gnome-extension/README.md](../gnome-extension/README.md) 安裝，再逐項完成其中的 12 項手動測試。
+3. `rclinc status` 預期為 `clipboard  gnome (ok)`。
+
+### 其他桌面
+
+| 環境 | 預期的後端 |
+| --- | --- |
+| KDE Plasma、Sway、Hyprland（Wayland） | `data-control` |
+| 任何桌面的 X11 登入階段 | `x11` |
+
+每個環境都以預設的 `backend = "auto"` 啟動，並確認：
+
+1. `rclinc status` 顯示上表的後端與 `(ok)`。
+2. 複製的文字出現在 `rclinc history --show`。
+3. 在另一台裝置執行 `rclinc push`，這一台可以貼上，歷史中只有一筆。
+4. 從 KeePassXC 複製密碼，`dropped` 的 `sensitive` 加一，歷史不變。在 X11 上若改為 `unchecked` 加一，請記下來。
+5. 用滑鼠選取文字而不複製，歷史不變。
+6. 停止 daemon 後，先前收到的文字會從剪貼簿消失。這是已知行為。
+
+### 控制通道
+
+其他使用者不能連到您的 daemon。daemon 執行時，以預設的資料目錄檢查：
+
+```bash
+stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run ~/.local/share/rclinc/run/control.sock
+```
+
+預期：依序是 `600`、`700`、`600`，擁有者都是您。
+
+### 失敗時另外收集
+
+- `echo "$XDG_CURRENT_DESKTOP $XDG_SESSION_TYPE $WAYLAND_DISPLAY $DISPLAY"`
+- GNOME：`gnome-shell --version`、`gnome-extensions info rclinc@localhost`，以及 `journalctl --user -b -o cat /usr/bin/gnome-shell` 中提到 `rclinc` 的行。
+
+---
+
+## 5. Windows
+
+以下指令都在 PowerShell 中執行。
+
+### 前置條件
+
+- 安裝 Rust 與 Visual Studio 的 C++ 建置工具。
+- 剪貼簿沒有私人內容。
+
+### 後端
+
+1. 建置與測試。這在開發過程中沒有做過：
+
+   ```powershell
+   cargo build --release; cargo test --workspace
+   ```
+
+   預期：全部通過。
+2. 終端機 1，會停在前景：
+
+   ```powershell
+   .\target\release\rclinc.exe init --name windows; .\target\release\rclinc.exe daemon
+   ```
+
+3. 終端機 2：
+
+   ```powershell
+   .\target\release\rclinc.exe status
+   ```
+
+   預期：`clipboard  windows (ok)`。
+4. 複製與歷史：
+
+   ```powershell
+   Set-Clipboard "verify: copied"; Start-Sleep 1; .\target\release\rclinc.exe history --show
+   ```
+
+   預期：第一筆是 `verify: copied`。再從瀏覽器與 Office 各複製一段多行文字，確認換行正確。
+5. 從另一台已配對的裝置執行 `rclinc push`，然後 `Get-Clipboard` 顯示該文字，歷史中只有一筆。
+6. 從密碼管理工具複製一組不重要的密碼。預期：`dropped` 的 `sensitive` 加一，歷史不變。
+7. 按 Win+V。預期：收到的文字預設會出現在 Windows 的剪貼簿歷史中。在 `config.toml` 的 `[windows]` 設定 `exclude_from_history = true` 並重新啟動後，新收到的文字不再出現。
+
+### 控制通道的權限
+
+1. 您的 daemon 執行時，在同一台電腦以**另一個非管理員帳號**登入，用您的資料目錄執行（換成您的使用者名稱）：
+
+   ```powershell
+   C:\path\to\rclinc.exe --data-dir C:\Users\<您>\AppData\Local\rclinc\data status
+   ```
+
+   預期：失敗。**若顯示了您的裝置名稱與成員，就是安全問題，請停止使用並記下完整輸出。**
+2. 直接檢查具名管道。以您的帳號列出：
+
+   ```powershell
+   Get-ChildItem \\.\pipe\ | Where-Object Name -like 'rclinc-*' | Select-Object Name
+   ```
+
+   再以另一個帳號嘗試開啟，換成上面看到的名稱：
+
+   ```powershell
+   $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'rclinc-<名稱>', 'InOut'); $p.Connect(2000)
+   ```
+
+   預期：拒絕存取的錯誤。沒有錯誤代表權限不對。
+
+### 失敗時另外收集
+
+- `winver` 顯示的版本。
+- `Get-Acl` 對資料目錄與 `identity.key` 的輸出。
+
+---
+
+## 6. 自動啟動
+
+### 前置條件
+
+- `rclinc` 在 `PATH` 中，手動啟動時一切正常，而且手動啟動的 daemon 已經停止。
+- 目前沒有 Windows 的範本。
+
+### macOS
+
+1. 依 [packaging/macos/README.md](../packaging/macos/README.md) 的「Install」安裝。
+2. 立刻確認：
+
+   ```bash
+   rclinc status
+   ```
+
+   預期：`daemon     running`、`clipboard  macos (ok)`。若剪貼簿是 `degraded`，表示由 launchd 啟動時需要另外允許讀取剪貼簿；請記下是否有出現詢問。
+3. 複製一段文字，確認出現在 `rclinc history --show`。
+4. 登出再登入，重複第 2、3 步。
+5. 強制結束後會自動重啟：
+
+   ```bash
+   pkill -9 -x rclinc; sleep 15; rclinc status
+   ```
+
+   預期：`daemon     running`。
+6. 日誌沒有內容外洩。把 `verify: copied` 換成您剛才複製的文字：
+
+   ```bash
+   grep -c 'verify: copied' ~/Library/Application\ Support/rclinc/daemon.log
+   ```
+
+   預期：`0`。
+7. 依同一份說明的「Remove」移除，或保留。
+
+### Linux
+
+1. 依 [packaging/linux/README.md](../packaging/linux/README.md) 的「Install」安裝。`systemd-analyze` 預期沒有輸出。
+2. 確認：
+
+   ```bash
+   systemctl --user status rclinc.service --no-pager; rclinc status
+   ```
+
+   預期：`active (running)`，而且剪貼簿後端與第 4 部分手動啟動時相同。
+3. 登出再登入，重複第 2 步。
+4. 只登出、不登入，從另一台裝置查看 `rclinc status`。預期：這一台變成 `offline`。
+5. 依同一份說明的「Remove」移除，或保留。
+
+### 失敗時另外收集
+
+- macOS：`launchctl print gui/$(id -u)/local.rclinc.daemon`，以及資料目錄中的 `daemon.log`。
+- Linux：`journalctl --user -u rclinc.service -b`，以及 `systemctl --user show-environment` 中 `DISPLAY` 與 `WAYLAND_DISPLAY` 兩行。
