@@ -98,3 +98,10 @@ One entry per finished milestone.
 - Last commit: `f00cb82`
 - Tests: 152 passed, 3 ignored
 - Open items: findings are fixed in P2 to P5
+
+## P2
+
+- Finished: 2026-12-25 08:12 +0800
+- Last commit: `a0ab0c7`
+- Tests: 162 passed, 3 ignored
+- Open items: none
