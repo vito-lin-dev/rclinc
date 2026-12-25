@@ -234,16 +234,19 @@ closed this way tries again after one second if there is no connection by then.
 | --- | --- |
 | 0 | Regular end |
 | 1 | The other side is not a member |
-| 2 | Another connection is kept |
+| 2 | Another connection is kept, or the queue described below was full |
 | 3 | A frame that is too large or does not decode, or no stream within 10 seconds |
 
-After `Bye`, whose reason says more than the code, the sender waits up to two seconds for the other side to close, so that the
-message is not lost.
+After `Bye`, whose reason says more than the code, the sender waits up to two seconds for
+the other side to close, so that the message is not lost.
 
 While a member is not connected, it is dialed again and again, with pauses of 1, 2, 4 …
 up to 60 seconds. One attempt may take 15 seconds. A connection that lasted for at least 5
 seconds resets the pause. A connection whose queue of 64 outgoing messages is full is
 given up and made anew.
+
+If something else than the member answers at the address set for it, the next attempt waits
+65 seconds and leaves the address out, and so does every second one after that.
 
 Addresses set by hand and self-hosted relays are used for dialing only and never sent to
 other members.
