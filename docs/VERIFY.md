@@ -28,6 +28,7 @@
 | GNOME 後端與擴充套件 | `gnome (ok)` |
 | launchd 設定 | 載入成功，daemon 正常執行 |
 | systemd 設定 | 啟用成功，`active`，後端仍是 `gnome (ok)` |
+| macOS 過濾機密內容 | 成功。以第 1 部分第 10 步的測試文字，`sensitive` 加一，兩台的歷史都沒有那段文字。沒有用真正的密碼管理工具試過 |
 
 過程中發現：
 
@@ -35,7 +36,7 @@
 - **macOS 的區域網路權限。** 由 launchd 啟動時，頭兩秒出現 4 行 `error sending mDNS: No route to host`，之後沒有再出現。「系統設定 → 隱私權與安全性 → 區域網路」中的 `rclinc` 事後確認是開啟的。依 [Apple 的說明](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)，從終端機執行的程式自動獲准，launchd agent 則需要允許。警告是不是因此而來，沒有進一步確認。
 - **新舊版本不能混用控制指令。** 執行中的 daemon 是第一版、指令是第二階段時，`rclinc status` 會回報 `the daemon did not answer properly`。更新後要重新啟動 daemon。
 
-還沒有實測：機密內容的過濾、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試與自動化剪貼簿測試。
+還沒有實測：Linux 上機密內容的過濾、真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試與自動化剪貼簿測試。
 
 ## 失敗時要收集的資訊
 
@@ -185,7 +186,13 @@ RCLINC_LOG=info,rclinc_net=debug,rclinc_daemon=debug rclinc daemon 2> rclinc-deb
     osascript -l JavaScript -e 'ObjC.import("AppKit"); const p = $.NSPasteboard.generalPasteboard; p.clearContents; p.setStringForType("verify: secret", "public.utf8-plain-text"); p.setStringForType("", "org.nspasteboard.ConcealedType"); "done"'; sleep 2; target/release/rclinc --data-dir target/verify/a status
     ```
 
-    預期：`dropped    1 sensitive, 0 too large`，而且 `b` 的 `history --show` 沒有 `verify: secret`。若您使用密碼管理工具，再用一組**不重要的**密碼試一次。
+    預期：`dropped    1 sensitive, 0 too large`，而且 `b` 的歷史沒有這段文字。用下面的指令檢查，預期為 `0`。它只比對整行相同的內容，因為複製這些指令時，指令本身也會進入歷史：
+
+    ```bash
+    target/release/rclinc --data-dir target/verify/b history --show | grep -cxE '[[:space:]]*verify: secret[[:space:]]*'
+    ```
+
+    若您使用密碼管理工具，再用一組**不重要的**密碼試一次。
 
 11. 清除：
 

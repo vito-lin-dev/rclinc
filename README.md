@@ -10,7 +10,8 @@ devices can be mixed.
 - The last 10 texts form a history that is the same on all devices.
 - Texts and history live in memory only and are never written to disk by rclinc.
 - By design, what password managers mark as sensitive is skipped and stays on the
-  device. **This has not been confirmed on real devices yet**, see below.
+  device. **So far this has only been confirmed on macOS**, with a marked test text
+  and not with a password manager, see below.
 
 ## What has been verified
 
@@ -20,7 +21,7 @@ devices can be mixed.
 | Direct connection in the same local network | Real devices | Real devices | Only automated tests | Only automated tests |
 | Pairing with a code | Real devices | Real devices | Only automated tests | Only automated tests |
 | Connecting across networks | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Skipping sensitive content | Only automated tests | Only automated tests | Only compiles | Only compiles |
+| Skipping sensitive content | Real devices | Only automated tests | Only compiles | Only compiles |
 | Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Revoking a device | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Control channel open to the same user only | Only automated tests | Only automated tests | Only automated tests | Only compiles |
@@ -235,8 +236,8 @@ which is UDP port 5353.
 | `macos` | macOS | twice a second | the three markers from [nspasteboard.org](https://nspasteboard.org) |
 | `none` | no display | never | |
 
-- Whether sensitive content is really recognised has not been confirmed on real
-  devices, see [What has been verified](#what-has-been-verified).
+- Whether sensitive content is really recognised has only been confirmed on macOS,
+  see [What has been verified](#what-has-been-verified).
 - Only plain text up to 1 MiB is shared. Images and files are ignored.
 - What was in the clipboard before the daemon started is not shared.
 - `rclinc status` shows `degraded` and a reason if a backend works only partially.
