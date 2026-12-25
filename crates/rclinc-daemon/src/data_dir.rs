@@ -307,14 +307,14 @@ mod tests {
         assert_eq!(data.load_state(&key).unwrap(), state);
     }
 
-    /// Names of all files with their contents.
-    fn files(directory: &Path) -> BTreeMap<String, Vec<u8>> {
+    /// Files whose name contains `part`, with their contents.
+    fn files(directory: &Path, part: &str) -> BTreeMap<String, Vec<u8>> {
         let entries = fs::read_dir(directory).unwrap().map(Result::unwrap);
         entries
-            .map(|entry| {
-                let name = entry.file_name().into_string().unwrap();
-                (name, fs::read(entry.path()).unwrap())
-            })
+            .map(|entry| (entry.file_name().into_string().unwrap(), entry.path()))
+            .filter(|(name, _)| name.contains(part))
+            // Windows does not let anybody read a locked file.
+            .map(|(name, path)| (name, fs::read(path).unwrap()))
             .collect()
     }
 
@@ -324,10 +324,14 @@ mod tests {
             let directory = tempfile::tempdir().unwrap();
             let content = format!("{first_line}\nsomething new");
             fs::write(directory.path().join(STATE_FILE), &content).unwrap();
-            let before = files(directory.path());
+            let before = files(directory.path(), "");
             let error = format!("{:#}", DataDir::open(directory.path()).unwrap_err());
             assert!(error.contains("newer version of rclinc"), "{error}");
-            assert_eq!(files(directory.path()), before, "not even a lock or a key");
+            assert_eq!(
+                files(directory.path(), ""),
+                before,
+                "not even a lock or a key"
+            );
         }
     }
 
@@ -345,11 +349,7 @@ mod tests {
             [b"rclinc-state-2\n", rest].concat()
         };
         let (first, second) = (old(1), old(2));
-        let backups = || {
-            let mut files = files(directory.path());
-            files.retain(|name, _| name.contains("backup"));
-            files.into_iter().collect::<Vec<_>>()
-        };
+        let backups = || Vec::from_iter(files(directory.path(), "backup"));
         let backup = |name: &str, content: &Vec<u8>| (name.to_owned(), content.clone());
 
         fs::write(&path, &first).unwrap();
