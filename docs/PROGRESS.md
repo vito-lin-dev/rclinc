@@ -300,3 +300,11 @@ handled:
   DNS off. Each device knows only the id of the other and the relay.
 - Addresses without `https`, malformed ones and an empty list keep the daemon from
   starting and are named in the message.
+
+## T8 JSON output
+
+- `status`, `peers`, `history` and `events` accept `--json`; `docs/JSON.md` describes the
+  fields.
+- The tests that run the program read JSON now instead of the text for people. The text
+  itself is still tested in `cli.rs`.
+- The marker text of the tests does not appear in `history --json` without `--show`.
