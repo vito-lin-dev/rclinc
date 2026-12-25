@@ -48,13 +48,14 @@ which platform (both in Chinese).
 
 ## Install
 
-You need a stable [Rust toolchain](https://rustup.rs/) and a C compiler.
+With a stable [Rust toolchain](https://rustup.rs/) and a C compiler:
 
 ```bash
-cargo build --release
+cargo install --locked --git https://github.com/vito-lin-dev/rclinc.git rclinc-daemon
 ```
 
-The program is `target/release/rclinc`. Copy it to a directory in your `PATH`.
+[docs/INSTALL.md](docs/INSTALL.md) describes this and the other ways for each system, and
+how to update, go back and remove rclinc.
 
 ## Quick start
 
