@@ -318,3 +318,15 @@ handled:
 - README, `docs/TEST-COVERAGE.md` and `docs/REPORT-phase3.md` follow the last CI run.
 - GitHub had no macOS machine for the run of T8 twice. The owner decided not to wait for
   macOS for now. The same code passes all checks on the development machine, which is a Mac.
+
+# Phase 4
+
+## R0 Branch and baseline
+
+- `phase-4` starts at `cdf7c3c`, the head of `main`, which contains phase 3.
+- An earlier attempt to start stopped at the condition that `main` contains phase 3. It
+  left nothing behind but a local note, which was never pushed.
+- Baseline, in the step "Tests" of run 51762018480: Linux 233 passed and 9 ignored,
+  Windows 217 passed and 8 ignored. macOS had no machine yet; the development machine, a
+  Mac, has 235 passed and 8 ignored.
+- The owner decided not to wait for macOS for now.
