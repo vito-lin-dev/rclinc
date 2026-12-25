@@ -91,6 +91,8 @@ P0 到 P8 全部完成，沒有卡住的項目。`main` 與第一版的標籤沒
 
 第二輪是因為 P6 改動了連線的程式碼。逐次結果在 `docs/PROGRESS.md`。
 
+**2026-12-25 的更正：** 整組測試其實不穩定，上面兩輪沒有遇到。`invariant_s14_holds_for_arbitrary_counters` 使用隨機資料，單獨執行 60 次有 8 次失敗。它把成員冒用本機身分送來的項目誤認為本機產生的，錯在測試的判斷，不在引擎。這是首次在 GitHub 的 CI 上執行時發現的，之後已修正。
+
 其他檢查：
 
 - `scripts/cross-check.sh`（Linux 與 Windows 後端的編譯檢查）通過。

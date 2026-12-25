@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 38df5df5c2bfed1554aa74641522916d4fbe8a8600832e5491331eff081189a8 # shrinks to steps = [Receive(1, HistoryItems([Item { ts: LamportTs { counter: 18446744073709551614, device: DeviceId(8a88e3dd74) }, origin: DeviceId(8a88e3dd74), hash: 822beb0d, text: ClipText(6 bytes, 822beb0d) }, Item { ts: LamportTs { counter: 18446744073709551614, device: DeviceId(8a88e3dd74) }, origin: DeviceId(8a88e3dd74), hash: 900a4469, text: ClipText(6 bytes, 900a4469) }]))]

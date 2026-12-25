@@ -273,6 +273,7 @@ proptest! {
         let mut used = BTreeSet::new();
         for step in steps {
             let before = world.nodes[0].engine.persistent_state().counter;
+            let is_foreign = matches!(step, Step::Receive(..));
             let engine = &mut world.nodes[0].engine;
             let actions = match step {
                 Step::Copy(text) => engine.handle(copied(&format!("copy {text}"))),
@@ -296,13 +297,16 @@ proptest! {
                 prop_assert!(save.is_some());
                 prop_assert!(send.is_none_or(|send| save < Some(send)));
             }
-            // Only new timestamps of this device; what it passes on is older.
+            // Only new timestamps in the name of this device. A member can forge
+            // such items, even two with one timestamp, and they are passed on.
+            // This device must not use any of those timestamps itself.
             for action in &actions {
                 if let Action::Send { message: Message::ItemPush(item), .. } = action
                     && item.origin == own
                     && item.ts.counter > before
                 {
-                    prop_assert!(used.insert(item.ts));
+                    let is_new = used.insert(item.ts);
+                    prop_assert!(is_new || is_foreign);
                 }
             }
             world.run(0, actions);
