@@ -1,8 +1,8 @@
 # 各平台的測試涵蓋
 
-這份文件說明三個平台的測試數量為什麼不同，以及每一條安全不變量在哪些平台上有自動化測試。資料取自 GitHub Actions 的日誌，逐一比對測試名稱；執行編號在 `docs/REPORT-ci.md`。
+這份文件說明三個平台的測試數量為什麼不同，以及每一條安全不變量在哪些平台上有自動化測試。資料取自 GitHub Actions 的日誌，逐一比對測試名稱；執行編號列在下面。
 
-這裡只談自動化測試。它們使用模擬的剪貼簿，不能證明真實的剪貼簿可用；實機結果在 `docs/VERIFY.md` 與 README 的驗證狀態表。
+這裡只談自動化測試。除了註明的幾項，它們都使用模擬的剪貼簿，不能證明真實的剪貼簿可用；實機結果在 `docs/VERIFY.md` 與 README 的驗證狀態表。
 
 ## 數量
 
@@ -44,23 +44,20 @@
 | `invariant_s8_key_file_is_private` | 檢查檔案權限 0600，Windows 沒有這種權限 |
 | `interrupting_pair_start_voids_the_code` | 以 `kill` 送出 `SIGINT` 模擬 Ctrl-C，Windows 沒有這種訊號 |
 
-由此可見 Windows 上的缺口：
+由此可見 Windows 上的缺口：在 `rclinc pair start` 按 Ctrl-C 的行為沒有測試。
 
-- **Windows 剪貼簿後端本身沒有任何自動化測試**，只有編譯與 lint。
-- Windows 上在 `rclinc pair start` 按 Ctrl-C 的行為沒有測試。
+### 預設忽略的測試
 
-### 三個平台都預設忽略（4 項）
+| 測試 | 原因 | 在哪裡執行過 |
+| --- | --- | --- |
+| `a_written_text_is_reported_back`、`a_text_marked_by_another_program_is_sensitive`、`a_text_without_a_mark_is_not_sensitive` | 會覆蓋真實的剪貼簿 | 三個平台的 CI，每次推送都執行（「Real clipboard」步驟）。Linux 上是 Xvfb 裡的 X11 後端 |
+| `a_text_whose_formats_stay_hidden_is_unchecked` | 同上，只有 X11 會發生 | Linux 的 CI |
+| `a_wrong_address_can_be_corrected`、`a_wrong_address_does_not_keep_a_device_from_being_found` | 各要一分多鐘 | 開發機（macOS） |
+| `devices_find_each_other_through_mdns`、`a_code_is_enough_to_find_the_right_device`、`three_devices_from_pairing_to_revocation` | 需要 multicast | 第二階段在開發機（macOS）以 `scripts/check-multicast.sh` 執行過。沒有在 Linux 與 Windows 上執行過 |
 
-| 測試 | 原因 |
-| --- | --- |
-| `a_written_text_is_reported_back` | 會覆蓋真實的剪貼簿 |
-| `devices_find_each_other_through_mdns` | 需要 multicast |
-| `a_code_is_enough_to_find_the_right_device` | 需要 multicast |
-| `three_devices_from_pairing_to_revocation` | 需要 multicast |
+GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行過。
 
-後三項曾在開發機（macOS）以 `scripts/check-multicast.sh` 執行並通過，沒有在 Linux 與 Windows 上執行過。第一項在任何平台都沒有執行過。
-
-另外，`scripts/check-extension.sh` 的 11 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內。第三階段開始在 Linux CI 上執行。
+另外，`scripts/check-extension.sh` 的 12 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，在 Linux CI 上執行。
 
 ## 安全不變量
 
@@ -72,7 +69,7 @@
 | S2 | 剪貼簿內容不寫入日誌 | 有 | 有 | 有 | |
 | S3 | 成員檢查之前不處理訊息 | 有 | 有 | 有 | |
 | S4 | 被撤銷的裝置不會再成為成員 | 有 | 有 | 有 | |
-| S5 | 敏感內容不進歷史也不送出 | 有 | 有 | 有 | 由模擬後端直接指定「敏感」。各平台能不能認出密碼管理工具的標記，不在這項測試內 |
+| S5 | 敏感內容不進歷史也不送出 | 有 | 有 | 有 | 由模擬後端直接指定「敏感」。各平台能不能認出標記，由上面的真實剪貼簿測試另外確認 |
 | S6 | 超過上限的內容在讀取前就拒絕 | 有 | 有 | 有 | |
 | S7 | 外部輸入不造成 panic | 有 | 有 | 有 | D-Bus 的部分只在 macOS 與 Linux 測試；Windows 不使用 D-Bus |
 | S8 | 私鑰受到保護 | 有 | 有 | 有 | Unix 檢查檔案權限 0600；Windows 檢查存取控制清單只有目前的使用者 |
@@ -83,3 +80,5 @@
 | S13 | 盡力把文字所在的記憶體歸零 | 沒有 | 沒有 | 沒有 | 規格指定以程式碼審查確認 |
 | S14 | 時間戳不重複使用，先儲存再送出 | 有 | 有 | 有 | |
 | S15 | 被撤銷裝置的項目消失而且不再接受 | 有 | 有 | 有 | |
+| S16 | 暫停與同步方向不影響紀錄、撤銷與清除的處理和轉送 | 有 | 有 | 有 | |
+| S17 | 暫停或 `receive-only` 時，本機剪貼簿的內容不進歷史也不送出 | 有 | 有 | 有 | 各後端交接時機的測試只在 macOS 與 Linux，Windows 後端沒有這類延遲讀取 |
