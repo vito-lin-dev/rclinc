@@ -54,7 +54,7 @@ impl Node {
 
     pub fn run(&mut self, actions: Vec<Action>) {
         self.network.set_peers(&Peers {
-            devices: self.engine.allowed_peers(),
+            devices: self.engine.peer_addrs(),
             accept_incoming: self.engine.status() == GroupStatus::Member,
         });
         for action in actions {
@@ -113,9 +113,9 @@ pub fn synced(a: &Node, b: &Node) -> bool {
 pub async fn join(a: &mut Node, b: &mut Node) {
     a.command(Command::Init { name: None });
     a.command(Command::AddMember {
-        device: b.engine.id(),
+        device: b.engine.id().into(),
         name: name(2),
     });
-    b.command(Command::Join(a.engine.id()));
+    b.command(Command::Join(a.engine.id().into()));
     drive(a, b, synced).await;
 }

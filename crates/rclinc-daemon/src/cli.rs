@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, IsTerminal, Read, Write},
+    net::SocketAddr,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -10,7 +11,8 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rclinc_clipboard::platform;
 use rclinc_core::{
-    ClipText, Command, DeviceId, DeviceName, MAX_TEXT_BYTES, PAIRING_WINDOW, PairingCode,
+    ClipText, Command, DeviceId, DeviceName, MAX_TEXT_BYTES, PAIRING_WINDOW, PairingCode, PeerAddr,
+    parse_address,
 };
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -45,12 +47,17 @@ enum Subcommands {
         name: Option<DeviceNameArg>,
     },
     /// Show the id of this device.
-    Id,
+    Id {
+        /// Show it together with each address where this device can be reached, for
+        /// `--peer`, `join`, `peers add` and `peers set-addr` on other devices.
+        #[arg(long)]
+        addr: bool,
+    },
     /// Run the daemon in the foreground.
     Daemon,
     /// Show backend, health, members, connections and counters.
     Status,
-    /// List the members, or add one.
+    /// List the members, add one, or say where one is.
     Peers {
         #[command(subcommand)]
         command: Option<PeersCommand>,
@@ -62,8 +69,9 @@ enum Subcommands {
     },
     /// Join the group of a member that already added this device.
     Join {
-        /// Id of the member.
-        device: DeviceId,
+        /// Id of the member, optionally followed by its address: <ID>@<IP>:<port>.
+        #[arg(value_name = "DEVICE")]
+        device: PeerAddr,
     },
     /// List the history without its texts.
     History {
@@ -99,11 +107,26 @@ enum Subcommands {
 enum PeersCommand {
     /// Add a device to the group.
     Add {
-        /// Id of the new device, as shown there by `rclinc id`.
-        device: DeviceId,
+        /// Id of the new device, as shown there by `rclinc id`, optionally followed by
+        /// its address: <ID>@<IP>:<port>.
+        #[arg(value_name = "DEVICE")]
+        device: PeerAddr,
         /// Name for the new device.
         #[arg(long)]
         name: DeviceNameArg,
+    },
+    /// Say where a member is, for networks where it cannot be found automatically.
+    ///
+    /// Only this device uses the address. It does not change who the member is.
+    SetAddr {
+        /// Id of the member.
+        device: DeviceId,
+        /// Its address, <IP>:<port>.
+        #[arg(value_parser = parse_address, required_unless_present = "clear")]
+        address: Option<SocketAddr>,
+        /// Forget the address.
+        #[arg(long, conflicts_with = "address")]
+        clear: bool,
     },
 }
 
@@ -115,9 +138,10 @@ enum PairCommand {
     Join {
         /// The six digits.
         code: PairingCode,
-        /// Id of the member, if it is not on the same local network.
+        /// Id of the member, if it is not on the same local network, optionally
+        /// followed by its address: <ID>@<IP>:<port>.
         #[arg(long, value_name = "DEVICE")]
-        peer: Option<DeviceId>,
+        peer: Option<PeerAddr>,
     },
 }
 
@@ -169,7 +193,8 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         Subcommands::Init { name } => Request::Command(Command::Init {
             name: name.map(|name| name.0),
         }),
-        Subcommands::Daemon | Subcommands::Id => Request::Id,
+        Subcommands::Id { addr: true } => Request::Addresses,
+        Subcommands::Daemon | Subcommands::Id { addr: false } => Request::Id,
         Subcommands::Status => Request::Status,
         Subcommands::Peers { command: None } => Request::Peers,
         Subcommands::Peers {
@@ -178,6 +203,12 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
             device,
             name: name.0,
         }),
+        Subcommands::Peers {
+            // `clear` and the absence of an address are the same thing.
+            command: Some(PeersCommand::SetAddr {
+                device, address, ..
+            }),
+        } => Request::Command(Command::SetAddress { device, address }),
         Subcommands::Pair {
             command: PairCommand::Start,
         } => Request::PairStart,
@@ -289,6 +320,15 @@ fn print(response: Response) -> anyhow::Result<()> {
         Response::Failed(reason) => bail!(reason),
         Response::Done => return Ok(()),
         Response::Id(id) => format!("{id}\n"),
+        Response::Addresses { addresses, .. } if addresses.is_empty() => {
+            bail!("this device knows no address of its own")
+        }
+        Response::Addresses { device, addresses } => {
+            let addresses = addresses.into_iter().map(Some);
+            addresses
+                .map(|address| format!("{}\n", PeerAddr { device, address }))
+                .collect()
+        }
         Response::PairingCode(code) => format!("{code}\n"),
         Response::Pairing(PairingReport::Waiting) => "waiting for the new device\n".to_owned(),
         Response::Pairing(PairingReport::Paired { device, name }) => {
@@ -378,7 +418,14 @@ fn format_peer(peer: &PeerReport) -> String {
     } else {
         format!("introduced by {}", peer.introducer.short())
     };
-    format!("{}  {}  {state}  {introducer}\n", peer.id, peer.name)
+    let address = match peer.address {
+        Some(address) => format!("  set address {address}"),
+        None => String::new(),
+    };
+    format!(
+        "{}  {}  {state}  {introducer}{address}\n",
+        peer.id, peer.name
+    )
 }
 
 /// Whether and how a member is connected.
@@ -498,6 +545,7 @@ mod tests {
                 relayed,
                 rtt: Duration::from_micros(micros),
             }),
+            address: (label == "far").then(|| "192.0.2.7:7420".parse().unwrap()),
         };
         let peers = vec![
             peer("near", true, Some((false, 1_240))),
@@ -505,6 +553,8 @@ mod tests {
             peer("switching", true, None),
             peer("away", false, None),
         ];
+        assert!(format_peer(&peers[1]).ends_with("  set address 192.0.2.7:7420\n"));
+        assert!(!format_peer(&peers[0]).contains("address"));
         assert!(format_peer(&peers[1]).contains("  far  online (relay, 85.0 ms)  "));
         let status = format_status(&StatusReport {
             id: DeviceId::from_bytes([2; 32]),

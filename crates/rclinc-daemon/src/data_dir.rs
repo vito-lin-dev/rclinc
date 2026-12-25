@@ -23,7 +23,10 @@ const CONFIG_FILE: &str = "config.toml";
 const LOCK_FILE: &str = "lock";
 
 /// First bytes of the state file; the number is the format version.
-const STATE_MAGIC: &[u8] = b"rclinc-state-1\n";
+const STATE_MAGIC: &[u8] = b"rclinc-state-2\n";
+
+/// Format 1 ended before the addresses.
+const STATE_MAGIC_1: &[u8] = b"rclinc-state-1\n";
 
 /// Far above what the largest permitted membership needs.
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
@@ -99,10 +102,15 @@ impl DataDir {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        let Some(payload) = bytes.strip_prefix(STATE_MAGIC) else {
+        let state = if let Some(payload) = bytes.strip_prefix(STATE_MAGIC) {
+            decode_payload(payload)
+        } else if let Some(payload) = bytes.strip_prefix(STATE_MAGIC_1) {
+            // An empty map, as it would have been written.
+            decode_payload(&[payload, &[0]].concat())
+        } else {
             bail!("{} has an unknown format", path.display());
         };
-        decode_payload(payload).with_context(|| format!("{} is damaged", path.display()))
+        state.with_context(|| format!("{} is damaged", path.display()))
     }
 
     /// Replaces the stored state. Returns once it is on disk.
@@ -142,6 +150,8 @@ impl DataDir {
 
 #[cfg(test)]
 mod tests {
+    use rclinc_core::DeviceId;
+
     use super::*;
 
     fn open(directory: &tempfile::TempDir) -> DataDir {
@@ -164,6 +174,30 @@ mod tests {
     }
 
     #[test]
+    fn a_state_of_the_first_format_is_read_and_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = open(&directory);
+        let key = data.load_or_create_key().unwrap();
+        let mut state = data.load_state(&key).unwrap();
+        state.counter = 42;
+        state.joining = Some(DeviceId::from_bytes([7; 32]));
+        // The first format is the same without the last field.
+        let frame = encode_frame(&state, MAX_STATE_BYTES).unwrap();
+        let (last, rest) = frame[HEADER_BYTES..].split_last().unwrap();
+        assert_eq!(*last, 0);
+        let path = directory.path().join(STATE_FILE);
+        fs::write(&path, [b"rclinc-state-1\n", rest].concat()).unwrap();
+        assert_eq!(data.load_state(&key).unwrap(), state);
+
+        let device = DeviceId::from_bytes([8; 32]);
+        let address = "[2001:db8::7]:7420".parse().unwrap();
+        state.addresses.insert(device, address);
+        data.save_state(&state).unwrap();
+        assert!(fs::read(&path).unwrap().starts_with(b"rclinc-state-2\n"));
+        assert_eq!(data.load_state(&key).unwrap(), state);
+    }
+
+    #[test]
     fn a_directory_is_used_by_one_process_at_a_time() {
         let directory = tempfile::tempdir().unwrap();
         let data = open(&directory);
@@ -177,7 +211,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let data = open(&directory);
         let key = data.load_or_create_key().unwrap();
-        for content in [&b""[..], b"something else", b"rclinc-state-1\n\xff\xff"] {
+        let contents = [
+            &b""[..],
+            b"something else",
+            b"rclinc-state-1\n\xff\xff",
+            b"rclinc-state-2\n\xff\xff",
+            b"rclinc-state-3\n",
+        ];
+        for content in contents {
             fs::write(directory.path().join(STATE_FILE), content).unwrap();
             assert!(data.load_state(&key).is_err());
         }

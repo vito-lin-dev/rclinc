@@ -73,7 +73,7 @@ impl World {
         world.command(0, Command::Init { name: None }).unwrap();
         for n in 1..count {
             world.add_member(0, n);
-            world.command(n, Command::Join(key(0).id())).unwrap();
+            world.command(n, Command::Join(key(0).id().into())).unwrap();
             world.connect(0, n);
             world.settle();
         }
@@ -98,7 +98,7 @@ impl World {
 
     pub fn add_member(&mut self, by: usize, device: usize) {
         let command = Command::AddMember {
-            device: key(device).id(),
+            device: key(device).id().into(),
             name: name(device),
         };
         self.command(by, command).unwrap();

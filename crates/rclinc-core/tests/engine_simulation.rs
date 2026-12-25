@@ -72,7 +72,13 @@ fn play(happenings: Vec<Happening>) -> World {
             // Both fail harmlessly if the device was added or revoked before.
             Happening::AddStranger { by, stranger } => {
                 let (device, name) = (key(stranger).id(), name(stranger));
-                let _ = world.command(by, Command::AddMember { device, name });
+                let _ = world.command(
+                    by,
+                    Command::AddMember {
+                        device: device.into(),
+                        name,
+                    },
+                );
             }
             Happening::RevokeStranger { by, stranger } => {
                 let device = key(stranger).id();

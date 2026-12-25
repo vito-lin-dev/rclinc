@@ -3,12 +3,12 @@
 //! Every connection carries one request and one response, framed like the
 //! messages of the sync protocol.
 
-use std::{io, path::Path, time::Duration};
+use std::{io, net::SocketAddr, path::Path, time::Duration};
 
 use anyhow::{Context, bail};
 use rclinc_clipboard::platform::{ControlListener, ControlStream, connect_control};
 use rclinc_core::{
-    Command, DeviceId, PairingCode,
+    Command, DeviceId, PairingCode, PeerAddr,
     codec::{HEADER_BYTES, decode_payload, encode_frame, payload_length},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -41,6 +41,8 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub enum Request {
     /// The device id.
     Id,
+    /// Where the device can be reached.
+    Addresses,
     /// General state.
     Status,
     /// The member list.
@@ -65,7 +67,7 @@ pub enum Request {
         /// The code.
         code: PairingCode,
         /// The member; searched on the local network if absent.
-        peer: Option<DeviceId>,
+        peer: Option<PeerAddr>,
     },
 }
 
@@ -85,6 +87,13 @@ impl Request {
 pub enum Response {
     /// Answer to [`Request::Id`].
     Id(DeviceId),
+    /// Answer to [`Request::Addresses`].
+    Addresses {
+        /// The device id.
+        device: DeviceId,
+        /// Where it can be reached, as far as it knows.
+        addresses: Vec<SocketAddr>,
+    },
     /// Answer to [`Request::Status`].
     Status(StatusReport),
     /// Answer to [`Request::Peers`].

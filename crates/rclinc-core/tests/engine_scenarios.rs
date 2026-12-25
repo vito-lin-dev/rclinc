@@ -5,7 +5,7 @@ mod support;
 
 use rclinc_core::{
     ClipText, Command, CommandError, DeviceId, Event, GroupStatus, HISTORY_LEN, Hello, Input, Item,
-    ItemError, LamportTs, MAX_TEXT_BYTES, Message, Record, Sensitivity,
+    ItemError, LamportTs, MAX_TEXT_BYTES, Message, PeerAddr, Record, Sensitivity,
 };
 use support::{MARKER, World, key, name};
 
@@ -197,7 +197,9 @@ fn new_members_are_announced_with_their_introducer() {
     for (introducer, device) in [(0, 1), (1, 2)] {
         world.add_member(introducer, device);
         let sponsor = world.id(introducer);
-        world.command(device, Command::Join(sponsor)).unwrap();
+        world
+            .command(device, Command::Join(sponsor.into()))
+            .unwrap();
         world.connect(introducer, device);
         world.settle();
     }
@@ -325,7 +327,7 @@ fn a_join_in_progress_survives_a_restart() {
     world.command(0, Command::Init { name: None }).unwrap();
     world.add_member(0, 1);
     let sponsor = world.id(0);
-    world.command(1, Command::Join(sponsor)).unwrap();
+    world.command(1, Command::Join(sponsor.into())).unwrap();
     world.restart(1);
     world.connect(0, 1);
     world.settle();
@@ -338,7 +340,7 @@ fn joining_requires_having_been_added() {
     let mut world = World::new(2);
     world.command(0, Command::Init { name: None }).unwrap();
     let sponsor = world.id(0);
-    world.command(1, Command::Join(sponsor)).unwrap();
+    world.command(1, Command::Join(sponsor.into())).unwrap();
     // A sponsor that sends records without the new device is not accepted.
     let genesis = world.nodes[0]
         .engine
@@ -378,11 +380,11 @@ fn commands_are_refused_in_the_wrong_state() {
         Err(CommandError::AlreadyInitialized)
     );
     assert_eq!(
-        world.command(0, Command::Join(other)),
+        world.command(0, Command::Join(other.into())),
         Err(CommandError::AlreadyInitialized)
     );
     let add = Command::AddMember {
-        device: other,
+        device: other.into(),
         name: name(1),
     };
     assert_eq!(world.command(0, add), Err(CommandError::AlreadyMember));
@@ -397,7 +399,7 @@ fn commands_are_refused_in_the_wrong_state() {
         Err(CommandError::NotInitialized)
     );
     assert_eq!(
-        fresh.command(0, Command::Join(own)),
+        fresh.command(0, Command::Join(own.into())),
         Err(CommandError::SameDevice)
     );
 }
@@ -466,5 +468,81 @@ fn protocol_violations_end_the_connection() {
             world.nodes[0].events.last(),
             Some(Event::ProtocolViolation { .. })
         ));
+    }
+}
+
+fn at(device: DeviceId, address: &str) -> PeerAddr {
+    let address = Some(address.parse().unwrap());
+    PeerAddr { device, address }
+}
+
+#[test]
+fn addresses_stay_with_the_members_they_belong_to() {
+    let mut world = World::group(3);
+    let ids = [0, 1, 2].map(|n| world.id(n));
+    let set = |peer: PeerAddr| Command::SetAddress {
+        device: peer.device,
+        address: peer.address,
+    };
+    let sent = world.nodes[0].sent.len();
+    let (first, second) = (at(ids[1], "192.0.2.1:1"), at(ids[2], "192.0.2.2:2"));
+    for peer in [at(ids[1], "192.0.2.9:9"), first, second] {
+        world.command(0, set(peer)).unwrap();
+    }
+    assert_eq!(world.nodes[0].engine.peer_addrs(), [first, second]);
+    world.command(0, set(ids[1].into())).unwrap();
+    world.restart(0);
+    assert_eq!(world.nodes[0].engine.address_of(&ids[1]), None);
+    assert_eq!(world.nodes[0].engine.address_of(&ids[2]), second.address);
+    // They are nobody else's business.
+    assert_eq!(world.nodes[0].sent.len(), sent);
+
+    for (device, error) in [
+        (ids[0], CommandError::SameDevice),
+        (key(9).id(), CommandError::NotMember),
+    ] {
+        let result = world.command(0, set(at(device, "192.0.2.9:9")));
+        assert_eq!(result, Err(error));
+    }
+
+    world.command(0, revoke(ids[2])).unwrap();
+    assert_eq!(world.nodes[0].engine.address_of(&ids[2]), None);
+    let after = world.command(0, set(second));
+    assert_eq!(after, Err(CommandError::NotMember));
+    let state = world.nodes[0].engine.persistent_state();
+    assert!(state.addresses.is_empty());
+}
+
+#[test]
+fn addresses_given_while_adding_and_joining_are_kept() {
+    let mut world = World::new(2);
+    world.command(0, Command::Init { name: None }).unwrap();
+    let member = at(world.id(0), "192.0.2.1:1");
+    let newcomer = at(world.id(1), "[2001:db8::2]:2");
+    let add = Command::AddMember {
+        device: newcomer,
+        name: name(1),
+    };
+    world.command(0, add.clone()).unwrap();
+    world.command(1, Command::Join(member)).unwrap();
+    assert_eq!(world.nodes[1].engine.peer_addrs(), [member]);
+    world.connect(0, 1);
+    world.settle();
+    assert_eq!(world.nodes[0].engine.peer_addrs(), [newcomer]);
+    assert_eq!(world.nodes[1].engine.peer_addrs(), [member]);
+    assert_eq!(world.command(0, add), Err(CommandError::AlreadyMember));
+
+    // Joining through somebody else forgets the first one.
+    let mut fresh = World::new(1);
+    for peer in [member, newcomer] {
+        fresh
+            .command(0, Command::Join(at(key(8).id(), "192.0.2.8:8")))
+            .unwrap();
+        let peer = PeerAddr {
+            device: key(9).id(),
+            ..peer
+        };
+        fresh.command(0, Command::Join(peer)).unwrap();
+        assert_eq!(fresh.nodes[0].engine.peer_addrs(), [peer]);
     }
 }

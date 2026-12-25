@@ -121,7 +121,7 @@ proptest! {
         for device in [1, 2] {
             world.add_member(0, device);
             let sponsor = world.id(0);
-            world.command(device, Command::Join(sponsor)).unwrap();
+            world.command(device, Command::Join(sponsor.into())).unwrap();
             world.connect(0, device);
             if device == 1 {
                 world.settle();

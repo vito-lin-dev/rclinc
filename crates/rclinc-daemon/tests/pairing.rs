@@ -96,7 +96,7 @@ async fn a_revoked_device_cannot_come_back_with_a_code() {
     let (mut a, mut b) = member_and_stranger().await;
     let device = b.id().await;
     let add = Command::AddMember {
-        device,
+        device: device.into(),
         name: name("b"),
     };
     a.command(add).await;

@@ -39,7 +39,7 @@ struct Allowed {
 impl Gate {
     pub(crate) fn set(&self, peers: &Peers) {
         let mut allowed = self.0.write().unwrap_or_else(PoisonError::into_inner);
-        allowed.peers = peers.devices.iter().copied().collect();
+        allowed.peers = peers.devices.iter().map(|peer| peer.device).collect();
         allowed.accept_incoming = peers.accept_incoming;
     }
 
@@ -111,7 +111,7 @@ mod tests {
         let gate = Gate::default();
         assert!(!gate.allows(&MEMBER, Side::Client));
         gate.set(&Peers {
-            devices: vec![MEMBER],
+            devices: vec![MEMBER.into()],
             accept_incoming: true,
         });
         for side in [Side::Client, Side::Server] {
@@ -124,7 +124,7 @@ mod tests {
     fn a_device_without_a_group_can_dial_but_not_be_dialed() {
         let gate = Gate::default();
         gate.set(&Peers {
-            devices: vec![MEMBER],
+            devices: vec![MEMBER.into()],
             accept_incoming: false,
         });
         assert!(gate.allows(&MEMBER, Side::Client));

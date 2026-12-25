@@ -1,24 +1,27 @@
 //! The endpoint and the connections to all allowed devices.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, SecretKey,
-    endpoint::{Builder, Connection},
+    Endpoint, EndpointAddr, EndpointId, SecretKey, Watcher,
+    endpoint::{
+        Builder, ConnectError, ConnectingError, Connection, ConnectionError, TransportErrorCode,
+    },
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use rclinc_core::{
     ByeReason, CONNECT_TIMEOUT, DeviceId, DeviceKey, DeviceName, Message, PAIR_ALPN, PairingCode,
-    PairingError, SYNC_ALPN, retry_delay,
+    PairingError, PeerAddr, SYNC_ALPN, retry_delay,
 };
 use tokio::{
     sync::mpsc,
     task::AbortHandle,
-    time::{Instant, sleep, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use zeroize::Zeroizing;
 
@@ -39,6 +42,11 @@ const EVENT_QUEUE_LENGTH: usize = 64;
 /// refusing each other do not reconnect every second.
 const STABLE_AFTER: Duration = Duration::from_secs(5);
 
+/// How long to leave a device alone after another one answered in its place. iroh sends
+/// to every address it knows for a device, and the first answer counts, even if it is
+/// the wrong one. It forgets the addresses after a minute without any use.
+const FORGET_AFTER: Duration = Duration::from_secs(65);
+
 /// How long a shutdown waits for the goodbyes.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -56,6 +64,13 @@ pub enum NetEvent {
     Disconnected(DeviceId),
     /// A message arrived.
     Message(DeviceId, Message),
+    /// Another device answered at the address that was set for a device.
+    WrongDevice {
+        /// The device that should have answered.
+        device: DeviceId,
+        /// The address set for it.
+        address: SocketAddr,
+    },
     /// A device outside the group tried to connect.
     NonMemberRejected(DeviceId),
     /// A device sent something that is not a valid message.
@@ -75,10 +90,17 @@ pub enum NetEvent {
 /// Whom to talk to.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Peers {
-    /// Devices to stay connected with.
-    pub devices: Vec<DeviceId>,
+    /// Devices to stay connected with, and where the user says they are.
+    pub devices: Vec<PeerAddr>,
     /// Whether they may connect to us. A device without a group only dials.
     pub accept_incoming: bool,
+}
+
+/// The task that keeps a device connected.
+#[derive(Debug)]
+struct Dialer {
+    peer: PeerAddr,
+    task: AbortHandle,
 }
 
 /// A running endpoint. Call [`Network::shutdown`] to stop it.
@@ -87,7 +109,7 @@ pub struct Network {
     router: Router,
     registry: Arc<Registry>,
     gate: Gate,
-    dialers: Mutex<BTreeMap<DeviceId, AbortHandle>>,
+    dialers: Mutex<BTreeMap<DeviceId, Dialer>>,
     sponsor: Sponsor,
     /// Devices on the local network, if discovery works there.
     nearby: Option<Nearby>,
@@ -168,23 +190,44 @@ impl Network {
             .fold(EndpointAddr::new(endpoint.id()), EndpointAddr::with_ip_addr)
     }
 
-    /// Updates the membership gate and dials devices that are new. Existing
-    /// connections are left alone; closing them is up to the engine.
+    /// All addresses at which this device can currently be reached, as far as it
+    /// knows.
+    pub fn addresses(&self) -> Vec<SocketAddr> {
+        let current = self.router.endpoint().watch_addr().get();
+        let bound = self.local_addr();
+        let all: BTreeSet<_> = current
+            .ip_addrs()
+            .chain(bound.ip_addrs())
+            .copied()
+            .collect();
+        let mut all: Vec<_> = all.into_iter().collect();
+        all.retain(|address| !address.ip().is_unspecified());
+        all
+    }
+
+    /// Updates the membership gate and dials devices that are new or have a new
+    /// address. Existing connections are left alone; closing them is up to the
+    /// engine.
     pub fn set_peers(&self, peers: &Peers) {
         self.gate.set(peers);
         let mut dialers = self.dialers.lock().unwrap_or_else(PoisonError::into_inner);
-        dialers.retain(|device, dialer| {
-            let keep = peers.devices.contains(device);
+        dialers.retain(|_, dialer| {
+            let keep = peers.devices.contains(&dialer.peer);
             if !keep {
-                dialer.abort();
+                // An established connection runs in a task of its own.
+                dialer.task.abort();
             }
             keep
         });
-        for device in &peers.devices {
-            dialers.entry(*device).or_insert_with(|| {
+        for peer in &peers.devices {
+            dialers.entry(peer.device).or_insert_with(|| {
                 let endpoint = self.router.endpoint().clone();
                 let (registry, gate) = (self.registry.clone(), self.gate.clone());
-                tokio::spawn(keep_connected(endpoint, registry, gate, *device)).abort_handle()
+                let task = tokio::spawn(keep_connected(endpoint, registry, gate, *peer));
+                Dialer {
+                    peer: *peer,
+                    task: task.abort_handle(),
+                }
             });
         }
     }
@@ -232,7 +275,7 @@ impl Network {
         &self,
         name: DeviceName,
         code: PairingCode,
-        sponsor: Option<DeviceId>,
+        sponsor: Option<PeerAddr>,
     ) -> impl Future<Output = Result<DeviceId, JoinError>> + Send + 'static {
         let joiner = Joiner {
             endpoint: self.router.endpoint().clone(),
@@ -243,7 +286,7 @@ impl Network {
         let nearby = self.nearby.clone();
         async move {
             match (sponsor, nearby) {
-                (Some(sponsor), _) => joiner.join(sponsor).await.map(|()| sponsor),
+                (Some(sponsor), _) => joiner.join(sponsor).await.map(|()| sponsor.device),
                 (None, Some(nearby)) => joiner.search(nearby).await,
                 (None, None) => Err(JoinError::NoDiscovery),
             }
@@ -284,16 +327,32 @@ impl ProtocolHandler for SyncHandler {
 /// connection here, the other side has not noticed yet that the old one is
 /// dead, for example because this device crashed. It will accept a new one
 /// soon, and longer pauses would miss the moment.
-async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate, peer: DeviceId) {
-    let Ok(remote) = EndpointId::from_bytes(peer.as_bytes()) else {
-        tracing::warn!(peer = %peer.short(), "not a usable device id");
+async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate, peer: PeerAddr) {
+    let Some(remote) = endpoint_addr(&peer) else {
+        tracing::warn!(peer = %peer.device.short(), "not a usable device id");
         return;
     };
+    let PeerAddr {
+        device: peer,
+        address,
+    } = peer;
+    let (mut warned, mut mistaken) = (false, false);
     let mut failures: u32 = 0;
     loop {
+        if let Some(time) = registry.forgotten_at(peer) {
+            sleep_until(time).await;
+        }
         registry.disconnected(peer).await;
         let (mut stable, mut duplicate) = (false, false);
-        match timeout(CONNECT_TIMEOUT, endpoint.connect(remote, SYNC_ALPN)).await {
+        // If somebody else was at the address, every other attempt goes without it, so
+        // that the device can be found in other ways.
+        let target = if mistaken {
+            EndpointAddr::new(remote.id)
+        } else {
+            remote.clone()
+        };
+        mistaken = false;
+        match timeout(CONNECT_TIMEOUT, endpoint.connect(target, SYNC_ALPN)).await {
             Ok(Ok(connection)) => {
                 let started = Instant::now();
                 // Runs in its own task, so that it can finish its goodbye even
@@ -306,6 +365,14 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
             }
             Ok(Err(error)) => {
                 tracing::debug!(peer = %peer.short(), %error, "cannot connect");
+                if let Some(address) = address.filter(|_| is_other_device(&error)) {
+                    mistaken = true;
+                    registry.mistaken(peer, Instant::now() + FORGET_AFTER);
+                    // Once is enough: this can go on for as long as the daemon runs.
+                    if !std::mem::replace(&mut warned, true) {
+                        registry.report_wrong_device(peer, address).await;
+                    }
+                }
             }
             Err(_) => tracing::debug!(peer = %peer.short(), "connecting timed out"),
         }
@@ -319,4 +386,27 @@ async fn keep_connected(endpoint: Endpoint, registry: Arc<Registry>, gate: Gate,
         }
         sleep(retry_delay(failures.saturating_sub(1))).await;
     }
+}
+
+/// What iroh needs to dial a device. An address given here does not replace the other
+/// ways to find it: iroh starts those as well.
+pub(crate) fn endpoint_addr(peer: &PeerAddr) -> Option<EndpointAddr> {
+    let id = EndpointId::from_bytes(peer.device.as_bytes()).ok()?;
+    let ip = peer.address.into_iter();
+    Some(ip.fold(EndpointAddr::new(id), EndpointAddr::with_ip_addr))
+}
+
+/// Whether we broke off the handshake because the other side has another key.
+pub(crate) fn is_other_device(error: &ConnectError) -> bool {
+    /// TLS alert "unknown ca", which stands for any key but the expected one here.
+    const UNKNOWN_CA: u8 = 48;
+    let ConnectError::Connecting { source, .. } = error else {
+        return false;
+    };
+    let ConnectingError::ConnectionError { source, .. } = source else {
+        return false;
+    };
+    // If the other side breaks off, the error is another one.
+    matches!(source, ConnectionError::TransportError(error)
+        if error.code == TransportErrorCode::crypto(UNKNOWN_CA))
 }

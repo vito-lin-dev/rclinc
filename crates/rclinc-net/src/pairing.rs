@@ -8,14 +8,14 @@ use std::{
 };
 
 use iroh::{
-    Endpoint, EndpointId,
+    Endpoint,
     endpoint::{Connection, ConnectionError, RecvStream, SendStream},
     protocol::{AcceptError, ProtocolHandler},
 };
 use rand_core::OsRng;
 use rclinc_core::{
     DeviceId, DeviceName, MAX_PAIRING_FRAME_BYTES, Newcomer, PAIR_ALPN, PairingCode, PairingError,
-    PairingMessage, PairingWindow,
+    PairingMessage, PairingWindow, PeerAddr,
     codec::{HEADER_BYTES, decode_payload, encode_frame, payload_length},
 };
 use thiserror::Error;
@@ -24,7 +24,7 @@ use tokio::{
     time::timeout,
 };
 
-use crate::network::NetEvent;
+use crate::network::{NetEvent, endpoint_addr, is_other_device};
 
 /// How long one pairing connection may take, from its first message on.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -63,6 +63,11 @@ pub enum JoinError {
     /// The given device does not answer.
     #[error("cannot reach that device")]
     Unreachable,
+    /// Somebody else is at the given address.
+    #[error(
+        "another device answered at that address; check id and address, and try again after a minute"
+    )]
+    WrongDevice,
     /// The given device does not accept a code at the moment.
     #[error("that device has no open pairing window; run `rclinc pair start` there")]
     NotOpen,
@@ -248,16 +253,20 @@ pub(crate) struct Joiner {
 
 impl Joiner {
     /// Enters the code at one device.
-    pub(crate) async fn join(&self, sponsor: DeviceId) -> Result<(), JoinError> {
-        let remote =
-            EndpointId::from_bytes(sponsor.as_bytes()).map_err(|_| JoinError::Unreachable)?;
+    pub(crate) async fn join(&self, sponsor: PeerAddr) -> Result<(), JoinError> {
+        let remote = endpoint_addr(&sponsor).ok_or(JoinError::Unreachable)?;
+        let sponsor = sponsor.device;
         let connect = self.endpoint.connect(remote, PAIR_ALPN);
         let connection = timeout(CONNECT_TIMEOUT, connect)
             .await
             .map_err(|_| JoinError::Unreachable)?
             .map_err(|error| {
                 tracing::debug!(peer = %sponsor.short(), %error, "cannot connect for pairing");
-                JoinError::Unreachable
+                if is_other_device(&error) {
+                    JoinError::WrongDevice
+                } else {
+                    JoinError::Unreachable
+                }
             })?;
         let result = timeout(EXCHANGE_TIMEOUT, self.exchange(sponsor, &connection))
             .await
@@ -325,7 +334,7 @@ impl Joiner {
                 continue;
             };
             tried.insert(device);
-            match self.join(device).await {
+            match self.join(device.into()).await {
                 Ok(()) => return Ok(device),
                 // Never go on after a wrong code: a crowd of fake devices would
                 // get one guess each.

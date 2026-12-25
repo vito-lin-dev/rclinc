@@ -8,7 +8,7 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Engine, Event, GroupStatus, Input,
-    PAIRING_WINDOW, PairingCode, Severity,
+    PAIRING_WINDOW, PairingCode, PeerAddr, Severity,
 };
 use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers};
 use tokio::{
@@ -134,7 +134,7 @@ struct Running {
     /// The pairing code handed out last.
     sponsoring: Option<Sponsoring>,
     /// An attempt to pair by entering a code. At most one.
-    joins: JoinSet<(Result<DeviceId, JoinError>, oneshot::Sender<Response>)>,
+    joins: JoinSet<(Result<PeerAddr, JoinError>, oneshot::Sender<Response>)>,
 }
 
 struct Sponsoring {
@@ -192,6 +192,11 @@ impl Running {
                     .record(&Event::ProtocolViolation { peer, problem });
                 return Ok(());
             }
+            NetEvent::WrongDevice { device, address } => {
+                let event = Event::WrongDevice { device, address };
+                self.events.record(&event);
+                return Ok(());
+            }
             NetEvent::Paired { device, name } => return self.on_paired(device, name),
             NetEvent::PairingFailed(device, error) => {
                 self.events.record(&Event::PairingFailed { device, error });
@@ -206,7 +211,7 @@ impl Running {
     /// A device entered our pairing code: make it a member, then tell it.
     fn on_paired(&mut self, device: DeviceId, name: DeviceName) -> anyhow::Result<()> {
         let result = self.engine.execute(Command::AddMember {
-            device,
+            device: device.into(),
             name: name.clone(),
         });
         let admitted = match result {
@@ -265,11 +270,13 @@ impl Running {
     fn start_joining(
         &mut self,
         code: PairingCode,
-        sponsor: Option<DeviceId>,
+        sponsor: Option<PeerAddr>,
         sender: oneshot::Sender<Response>,
     ) {
         let problem = match self.engine.status() {
-            _ if sponsor == Some(self.engine.id()) => Some(CommandError::SameDevice.to_string()),
+            _ if sponsor.is_some_and(|peer| peer.device == self.engine.id()) => {
+                Some(CommandError::SameDevice.to_string())
+            }
             GroupStatus::Member => Some(CommandError::AlreadyInitialized.to_string()),
             GroupStatus::Revoked => Some(CommandError::Revoked.to_string()),
             GroupStatus::Uninitialized { .. } if !self.joins.is_empty() => {
@@ -283,13 +290,20 @@ impl Running {
         }
         let name = self.engine.name().clone();
         let join = self.network.join_with_code(name, code, sponsor);
-        self.joins.spawn(async move { (join.await, sender) });
+        self.joins.spawn(async move {
+            // The address that worked once is worth keeping.
+            let joined = join.await.map(|device| match sponsor {
+                Some(sponsor) => sponsor,
+                None => device.into(),
+            });
+            (joined, sender)
+        });
     }
 
     /// The sponsor has added us: fetch the member list from it.
     fn on_joined(
         &mut self,
-        joined: Result<(Result<DeviceId, JoinError>, oneshot::Sender<Response>), JoinTaskError>,
+        joined: Result<(Result<PeerAddr, JoinError>, oneshot::Sender<Response>), JoinTaskError>,
     ) -> anyhow::Result<()> {
         let (result, sender) = joined.context("pairing crashed")?;
         let response = match result {
@@ -298,7 +312,7 @@ impl Running {
                 Err(error) => Response::Failed(error.to_string()),
                 Ok(actions) => {
                     self.perform(actions)?;
-                    Response::Paired(sponsor)
+                    Response::Paired(sponsor.device)
                 }
             },
         };
@@ -343,7 +357,7 @@ impl Running {
 
     fn update_peers(&mut self) {
         let peers = Peers {
-            devices: self.engine.allowed_peers(),
+            devices: self.engine.peer_addrs(),
             accept_incoming: self.engine.status() == GroupStatus::Member,
         };
         if peers != self.peers {
@@ -369,6 +383,10 @@ impl Running {
             Request::Peers => {
                 Response::Peers(report::peers(&self.engine, |peer| self.network.path(peer)))
             }
+            Request::Addresses => Response::Addresses {
+                device: self.engine.id(),
+                addresses: self.network.addresses(),
+            },
             Request::Events => Response::Events(self.events.to_vec()),
             Request::PairStart => self.start_sponsoring(),
             Request::PairStatus => Response::Pairing(self.pairing_report()),
@@ -396,7 +414,8 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         Request::Status => Response::Status(report::status(engine, None, |_| None)),
         Request::Peers => Response::Peers(report::peers(engine, |_| None)),
         Request::History { show } => Response::History(report::history(engine, *show)),
-        Request::Events
+        Request::Addresses
+        | Request::Events
         | Request::Command(_)
         | Request::PairStart
         | Request::PairStatus

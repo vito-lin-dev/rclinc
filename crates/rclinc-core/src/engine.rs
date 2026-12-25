@@ -4,7 +4,10 @@
 //! and must finish [`Action::SaveState`] before sending anything after it, so
 //! that a timestamp is never reused after a crash.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    net::SocketAddr,
+};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -12,7 +15,8 @@ use thiserror::Error;
 use crate::{
     ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Event, Hello, History, Item,
     ItemError, LamportClock, LamportTs, Membership, MembershipChange, MembershipDigest,
-    MembershipError, Message, PROTOCOL_VERSION, Record, Refusal, Sensitivity, check_local_text,
+    MembershipError, Message, PROTOCOL_VERSION, PeerAddr, Record, Refusal, Sensitivity,
+    check_local_text,
 };
 
 /// How many of our own clipboard writes may await their change report.
@@ -32,6 +36,8 @@ pub struct PersistentState {
     pub records: Vec<Record>,
     /// The member a join in progress goes through.
     pub joining: Option<DeviceId>,
+    /// Where the user says other members are. Never sent to anyone.
+    pub addresses: BTreeMap<DeviceId, SocketAddr>,
 }
 
 impl PersistentState {
@@ -43,6 +49,7 @@ impl PersistentState {
             cleared_up_to: None,
             records: Vec::new(),
             joining: None,
+            addresses: BTreeMap::new(),
         }
     }
 }
@@ -79,13 +86,20 @@ pub enum Command {
         name: Option<DeviceName>,
     },
     /// Join the group of a member that already added this device.
-    Join(DeviceId),
+    Join(PeerAddr),
     /// Add a device to the group.
     AddMember {
         /// The new device.
-        device: DeviceId,
+        device: PeerAddr,
         /// Its name.
         name: DeviceName,
+    },
+    /// Remember where a member is, or forget it.
+    SetAddress {
+        /// The member.
+        device: DeviceId,
+        /// Its address.
+        address: Option<SocketAddr>,
     },
     /// Revoke a member.
     Revoke {
@@ -224,6 +238,8 @@ pub struct Engine {
     history: History,
     membership: Membership,
     joining: Option<DeviceId>,
+    /// Only for devices in [`Engine::allowed_peers`].
+    addresses: BTreeMap<DeviceId, SocketAddr>,
     peers: BTreeMap<DeviceId, Peer>,
     /// Hashes of texts written to the clipboard whose change report is still
     /// to come, oldest first.
@@ -258,6 +274,7 @@ impl Engine {
             history: History::new(state.cleared_up_to),
             membership,
             joining: state.joining,
+            addresses: state.addresses,
             peers: BTreeMap::new(),
             pending_writes: VecDeque::new(),
             counters: Counters::default(),
@@ -276,6 +293,7 @@ impl Engine {
             cleared_up_to: self.history.cleared_up_to(),
             records: self.membership.records().cloned().collect(),
             joining: self.joining,
+            addresses: self.addresses.clone(),
         }
     }
 
@@ -338,6 +356,21 @@ impl Engine {
         }
     }
 
+    /// Where the user says `device` is.
+    pub fn address_of(&self, device: &DeviceId) -> Option<SocketAddr> {
+        self.addresses.get(device).copied()
+    }
+
+    /// [`Engine::allowed_peers`] together with their addresses.
+    pub fn peer_addrs(&self) -> Vec<PeerAddr> {
+        let peers = self.allowed_peers().into_iter();
+        let locate = |device| PeerAddr {
+            device,
+            address: self.address_of(&device),
+        };
+        peers.map(locate).collect()
+    }
+
     /// Processes an input and returns what has to be done about it.
     pub fn handle(&mut self, input: Input) -> Vec<Action> {
         let mut out = Vec::new();
@@ -368,14 +401,19 @@ impl Engine {
                 let ts = self.tick()?;
                 let genesis = Record::genesis(&self.key, self.name.clone(), ts);
                 self.joining = None;
+                self.addresses.clear();
                 self.add_records([genesis], &mut out)?;
             }
-            Command::Join(peer) => {
+            Command::Join(PeerAddr {
+                device: peer,
+                address,
+            }) => {
                 self.require_uninitialized()?;
                 if peer == self.id {
                     return Err(CommandError::SameDevice);
                 }
                 self.joining = Some(peer);
+                self.addresses = address.map(|address| (peer, address)).into_iter().collect();
                 self.state_changed = true;
                 // Forget about a previous attempt through someone else.
                 let others: Vec<_> = self.peers.keys().copied().collect();
@@ -383,7 +421,10 @@ impl Engine {
                     self.disconnect(other, ByeReason::Shutdown, &mut out);
                 }
             }
-            Command::AddMember { device, name } => {
+            Command::AddMember {
+                device: PeerAddr { device, address },
+                name,
+            } => {
                 self.require_member()?;
                 if self.membership.is_revoked(&device) {
                     return Err(CommandError::DeviceRevoked);
@@ -394,6 +435,22 @@ impl Engine {
                 let ts = self.tick()?;
                 let record = Record::join(&self.key, device, name, ts);
                 self.add_records([record], &mut out)?;
+                if let Some(address) = address {
+                    self.addresses.insert(device, address);
+                }
+            }
+            Command::SetAddress { device, address } => {
+                if device == self.id {
+                    return Err(CommandError::SameDevice);
+                }
+                if !self.allowed_peers().contains(&device) {
+                    return Err(CommandError::NotMember);
+                }
+                match address {
+                    Some(address) => self.addresses.insert(device, address),
+                    None => self.addresses.remove(&device),
+                };
+                self.state_changed = true;
             }
             Command::Revoke { device, cascade } => {
                 self.require_member()?;
@@ -859,6 +916,7 @@ impl Engine {
                 self.report_joined(vec![self.id], out);
             }
             Err(error) => {
+                self.addresses.clear();
                 out.push(Action::Event(Event::JoinFailed {
                     peer: sponsor,
                     error,
@@ -904,6 +962,7 @@ impl Engine {
             out.push(Action::Event(Event::LocalDeviceRevoked));
         }
         let allowed = self.allowed_peers();
+        self.addresses.retain(|device, _| allowed.contains(device));
         let reason = if revoked {
             ByeReason::SenderRevoked
         } else {

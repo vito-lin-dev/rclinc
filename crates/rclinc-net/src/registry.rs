@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
     sync::{
         Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -59,6 +60,8 @@ pub(crate) struct Registry {
     connected: watch::Sender<BTreeSet<DeviceId>>,
     events: mpsc::Sender<NetEvent>,
     next_id: AtomicU64,
+    /// When iroh will have forgotten a wrong address of a device.
+    forgotten: Mutex<BTreeMap<DeviceId, Instant>>,
 }
 
 impl Registry {
@@ -69,6 +72,7 @@ impl Registry {
             connected: watch::Sender::default(),
             events,
             next_id: AtomicU64::new(0),
+            forgotten: Mutex::default(),
         }
     }
 
@@ -152,6 +156,27 @@ impl Registry {
             permit.send(event);
         }
         is_current
+    }
+
+    /// Remembers that iroh knows a wrong address of `device` until then.
+    pub(crate) fn mistaken(&self, device: DeviceId, until: Instant) {
+        let forgotten = self.forgotten.lock();
+        let mut forgotten = forgotten.unwrap_or_else(PoisonError::into_inner);
+        forgotten.insert(device, until);
+    }
+
+    /// When it makes sense to dial `device` again, if not now.
+    pub(crate) fn forgotten_at(&self, device: DeviceId) -> Option<Instant> {
+        let forgotten = self.forgotten.lock();
+        let forgotten = forgotten.unwrap_or_else(PoisonError::into_inner);
+        let time = forgotten.get(&device).copied();
+        time.filter(|time| *time > Instant::now())
+    }
+
+    /// Reports that another device answered at the address set for `device`.
+    pub(crate) async fn report_wrong_device(&self, device: DeviceId, address: SocketAddr) {
+        let event = NetEvent::WrongDevice { device, address };
+        let _ = self.events.send(event).await;
     }
 
     /// Queues work for the connection to `peer`. A connection whose queue is

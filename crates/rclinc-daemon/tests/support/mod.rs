@@ -97,7 +97,7 @@ impl Device {
     }
 
     pub async fn enter_code(&self, code: PairingCode, sponsor: DeviceId) -> Response {
-        let peer = Some(sponsor);
+        let peer = Some(sponsor.into());
         self.request(Request::PairJoin { code, peer }).await
     }
 
@@ -173,11 +173,13 @@ pub fn name(name: &str) -> DeviceName {
 /// Lets `device` into the group of `sponsor` by entering both ids by hand.
 pub async fn pair_manually(sponsor: &Device, device: &Device, device_name: &str) {
     let add = Command::AddMember {
-        device: device.id().await,
+        device: device.id().await.into(),
         name: name(device_name),
     };
     sponsor.command(add).await;
-    device.command(Command::Join(sponsor.id().await)).await;
+    device
+        .command(Command::Join(sponsor.id().await.into()))
+        .await;
     device.wait_for_status(|status| status.online > 0).await;
 }
 

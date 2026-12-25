@@ -290,3 +290,26 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **On X11 a text whose formats cannot be read is tested as well**: the other program
   refuses to list its formats, and the text must arrive as "unknown". macOS and Windows
   always list them.
+- **Addresses given by hand are part of the state (D37).** This changes the file format:
+  it starts with `rclinc-state-2` and has a map from device to address at the end. Files
+  of format 1 are still read and are replaced when something changes. An older rclinc
+  refuses a file of format 2.
+- **An address belongs to a member, or to the device we are joining through.** It goes
+  away together with the membership, and with a join that fails.
+- **Addresses need an IP.** A name would have to be looked up, which tells a DNS server
+  about it, and which address was meant could change unnoticed.
+- **`<DeviceId>@<IP>:<port>` works wherever a device can be named to connect to it**:
+  `join`, `peers add` and `pair join --peer`. `peers set-addr` takes both separately.
+- **After an answer from the wrong device, that member is left alone for 65 seconds.**
+  iroh sends to every address it knows for a device and takes the first answer, so a
+  wrong device nearby would win every time against the right one further away. It
+  forgets addresses 60 seconds after the last use (`ACTOR_MAX_IDLE_TIMEOUT` in iroh
+  1.7.0) and has no way to do so earlier. Every other attempt then leaves the address
+  out. The member can still connect to us at any time.
+- **The event about a wrong device comes once per address and start.** With discovery
+  on, iroh does not tell which of several addresses the wrong answer came from.
+- **`id --addr` prints what iroh considers the addresses of this device**, and the one
+  given in `network.bind`. Without a running daemon there is no port and so no answer.
+- **Two tests take more than a minute and are ignored by default**:
+  `a_wrong_address_does_not_keep_a_device_from_being_found` and
+  `a_wrong_address_can_be_corrected`, because they wait for iroh to forget.

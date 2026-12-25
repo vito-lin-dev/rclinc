@@ -3,18 +3,18 @@
 
 mod support;
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use iroh::{
     Endpoint, EndpointId, SecretKey,
     endpoint::{ApplicationClose, Connection, ConnectionError, presets},
 };
-use rclinc_core::{ClipText, Command, DeviceId, Event, GroupStatus, SYNC_ALPN};
+use rclinc_core::{ClipText, Command, DeviceId, Event, GroupStatus, PeerAddr, SYNC_ALPN};
 use rclinc_net::{
     EndpointAddr, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
 };
 use support::{Node, PATIENCE, drive, join, key};
-use tokio::time::timeout;
+use tokio::{sync::mpsc, time::timeout};
 
 /// Two devices of one group, connected and settled.
 async fn pair() -> (Node, Node) {
@@ -116,7 +116,7 @@ async fn invariant_s6_an_oversized_length_ends_the_connection() {
     let config = NetConfig::loopback(MemoryLookup::new());
     let (network, mut events) = Network::start(&key(1), &config).await.unwrap();
     network.set_peers(&Peers {
-        devices: vec![member],
+        devices: vec![member.into()],
         accept_incoming: true,
     });
 
@@ -178,7 +178,7 @@ async fn a_device_refused_as_a_duplicate_keeps_trying() {
     let config = NetConfig::loopback(lookup);
     let (network, _events) = Network::start(&key(2), &config).await.unwrap();
     network.set_peers(&Peers {
-        devices: vec![key(1).id()],
+        devices: vec![key(1).id().into()],
         accept_incoming: true,
     });
     let refuse_five_times = async {
@@ -191,4 +191,103 @@ async fn a_device_refused_as_a_duplicate_keeps_trying() {
     timeout(Duration::from_secs(10), refuse_five_times)
         .await
         .unwrap();
+}
+
+/// A network whose only peer is device 1, at `address`.
+async fn dial(lookup: MemoryLookup, address: SocketAddr) -> Running {
+    let config = NetConfig::loopback(lookup);
+    let (network, events) = Network::start(&key(2), &config).await.unwrap();
+    network.set_peers(&Peers {
+        devices: vec![PeerAddr {
+            device: key(1).id(),
+            address: Some(address),
+        }],
+        accept_incoming: true,
+    });
+    (network, events)
+}
+
+async fn next_event(events: &mut mpsc::Receiver<NetEvent>) -> NetEvent {
+    timeout(PATIENCE, events.recv()).await.unwrap().unwrap()
+}
+
+type Running = (Network, mpsc::Receiver<NetEvent>);
+
+/// The devices 1 and 3, both waiting for device 2. Only the first is the right one.
+async fn targets() -> (Running, Running) {
+    let start = async |n: u8| {
+        let config = NetConfig::loopback(MemoryLookup::new());
+        let (network, events) = Network::start(&key(n), &config).await.unwrap();
+        network.set_peers(&Peers {
+            devices: vec![key(2).id().into()],
+            accept_incoming: true,
+        });
+        (network, events)
+    };
+    tokio::join!(start(1), start(3))
+}
+
+#[tokio::test]
+async fn invariant_s3_an_address_does_not_replace_the_key() {
+    let (_right, (wrong, _wrong)) = targets().await;
+    let address = wrong.addresses()[0];
+    let (network, mut events) = dial(MemoryLookup::new(), address).await;
+    let device = key(1).id();
+    let expected = NetEvent::WrongDevice { device, address };
+    assert_eq!(next_event(&mut events).await, expected);
+    // That was all: no connection to either device.
+    network.shutdown().await;
+    assert_eq!(events.recv().await, None);
+}
+
+#[tokio::test]
+async fn an_address_can_be_added_while_running() {
+    let ((right, _right), _wrong) = targets().await;
+    let config = NetConfig::loopback(MemoryLookup::new());
+    let (network, mut events) = Network::start(&key(2), &config).await.unwrap();
+    let device = key(1).id();
+    for address in [None, Some(right.addresses()[0])] {
+        network.set_peers(&Peers {
+            devices: vec![PeerAddr { device, address }],
+            accept_incoming: true,
+        });
+    }
+    assert_eq!(next_event(&mut events).await, NetEvent::Connected(device));
+}
+
+// Ignored: iroh needs more than a minute to forget the wrong address.
+#[tokio::test]
+#[ignore = "takes more than a minute"]
+async fn a_wrong_address_does_not_keep_a_device_from_being_found() {
+    let lookup = MemoryLookup::new();
+    let ((right, _right), (wrong, _wrong)) = targets().await;
+    let device = key(1).id();
+    let wrong_address = wrong.addresses()[0];
+    let (_network, mut events) = dial(lookup.clone(), wrong_address).await;
+    assert!(matches!(
+        next_event(&mut events).await,
+        NetEvent::WrongDevice { .. }
+    ));
+    lookup.set_endpoint_info(right.local_addr());
+    let connected = timeout(Duration::from_secs(150), events.recv()).await;
+    assert_eq!(connected.unwrap(), Some(NetEvent::Connected(device)));
+}
+
+#[tokio::test]
+#[ignore = "takes more than a minute"]
+async fn a_wrong_address_can_be_corrected() {
+    let ((right, _right), (wrong, _wrong)) = targets().await;
+    let (network, mut events) = dial(MemoryLookup::new(), wrong.addresses()[0]).await;
+    assert!(matches!(
+        next_event(&mut events).await,
+        NetEvent::WrongDevice { .. }
+    ));
+    let device = key(1).id();
+    let address = Some(right.addresses()[0]);
+    network.set_peers(&Peers {
+        devices: vec![PeerAddr { device, address }],
+        accept_incoming: true,
+    });
+    let connected = timeout(Duration::from_secs(150), events.recv()).await;
+    assert_eq!(connected.unwrap(), Some(NetEvent::Connected(device)));
 }

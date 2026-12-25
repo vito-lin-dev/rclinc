@@ -1,6 +1,6 @@
 //! What the daemon tells the command line about itself.
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use rclinc_core::{ClipText, DeviceId, DeviceName, Engine, GroupStatus, LamportTs};
 use rclinc_net::{PathKind, PeerPath};
@@ -90,6 +90,8 @@ pub struct PeerReport {
     pub online: Option<bool>,
     /// How data travels to it, while it is online.
     pub path: Option<PathReport>,
+    /// Where the user says it is.
+    pub address: Option<SocketAddr>,
 }
 
 /// How data travels to a member.
@@ -177,6 +179,7 @@ pub(crate) fn peers(
             } else {
                 None
             },
+            address: engine.address_of(id),
         })
         .collect()
 }

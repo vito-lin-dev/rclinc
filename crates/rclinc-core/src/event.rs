@@ -1,6 +1,6 @@
 //! Things the user should be able to find out about later.
 
-use std::fmt;
+use std::{fmt, net::SocketAddr};
 
 use crate::{DeviceId, DeviceName, ItemError, MembershipError, PairingError};
 
@@ -83,6 +83,13 @@ pub enum Event {
         /// What was wrong.
         problem: String,
     },
+    /// Another device answered at the address that was set for a member.
+    WrongDevice {
+        /// The member.
+        device: DeviceId,
+        /// The address set for it.
+        address: SocketAddr,
+    },
     /// The logical clock cannot advance any more.
     ClockExhausted,
 }
@@ -144,6 +151,13 @@ impl fmt::Display for Event {
             }
             Self::ProtocolViolation { peer, problem } => {
                 write!(f, "closed the connection to {peer}: {problem}")
+            }
+            Self::WrongDevice { device, address } => {
+                write!(
+                    f,
+                    "another device answered instead of {device}; check {address}, the address \
+                     set for it with `rclinc peers set-addr`"
+                )
             }
             Self::ClockExhausted => f.write_str("the logical clock is exhausted"),
         }

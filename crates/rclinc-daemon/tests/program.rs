@@ -2,8 +2,8 @@
 //! daemon and one per command.
 //!
 //! Every daemon gets a `config.toml` without clipboard, DNS and relays, bound
-//! to loopback. That leaves mDNS as the only way to find each other, so the
-//! tests with more than one device need multicast and are ignored by default:
+//! to loopback. That leaves two ways to find each other: addresses given by hand, and
+//! mDNS. The test with mDNS needs multicast and is ignored by default:
 //!
 //! ```text
 //! RCLINC_MULTICAST=1 cargo test -p rclinc-daemon --test program -- --ignored
@@ -20,7 +20,7 @@ use std::{
 use rclinc_daemon::DataDir;
 use tempfile::TempDir;
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     time::{Instant, timeout},
 };
 
@@ -121,6 +121,43 @@ impl Device {
         self.run("id").await.trim().to_owned()
     }
 
+    /// Id and address, as other devices need them.
+    async fn addr(&self) -> String {
+        self.run("id --addr")
+            .await
+            .lines()
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// Lets `newcomer` enter a code of this device, which is at `address`.
+    async fn pair(&self, newcomer: &Device, address: &str) {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rclinc"));
+        command
+            .arg("--data-dir")
+            .arg(self.path())
+            .args(["pair", "start"]);
+        command.env_remove("RCLINC_LOG").kill_on_drop(true);
+        command.env_remove("RCLINC_LOG_DEPENDENCIES");
+        command.stdin(Stdio::null()).stdout(Stdio::piped());
+        let mut sponsor = command.spawn().unwrap();
+        let mut lines = BufReader::new(sponsor.stdout.take().unwrap()).lines();
+        let work = async {
+            let code = loop {
+                let line = lines.next_line().await.unwrap().unwrap();
+                if let Some((_, code)) = line.split_once("pair join ") {
+                    break code.to_owned();
+                }
+            };
+            newcomer
+                .run(&format!("pair join {code} --peer {address}"))
+                .await;
+            assert!(sponsor.wait().await.unwrap().success());
+        };
+        timeout(PATIENCE, work).await.unwrap();
+    }
+
     async fn shows(&self, arguments: &str, expected: &str) -> bool {
         self.run(arguments).await.contains(expected)
     }
@@ -194,7 +231,41 @@ async fn three_devices_from_pairing_to_revocation() {
     let [a, b, c] = &mut devices;
     join_by_hand(a, b, "b").await;
     join_by_hand(a, c, "c").await;
+    synchronise_and_revoke(devices).await;
+}
 
+/// Without multicast, DNS and relay, addresses are the only way to find each other.
+#[tokio::test]
+async fn three_devices_need_nothing_but_addresses() {
+    let mut devices = [Device::new(false), Device::new(false), Device::new(false)];
+    devices[0].run("init --name a").await;
+    for device in &mut devices {
+        device.start().await;
+    }
+    let [a, b, c] = &devices;
+    let [a_addr, b_addr, c_addr] = [a.addr().await, b.addr().await, c.addr().await];
+    // One device joins by hand, the other with a code.
+    a.run(&format!("peers add {b_addr} --name b")).await;
+    b.run(&format!("join {a_addr}")).await;
+    a.pair(c, &a_addr).await;
+    // Neither of them has heard from the other.
+    let (id, address) = c_addr.split_once('@').unwrap();
+    b.run(&format!("peers set-addr {id} {address}")).await;
+    assert!(b.shows("peers", &format!("set address {address}")).await);
+    for device in [a, b, c] {
+        eventually("everybody connected", PATIENCE, async || {
+            device
+                .shows("status", "3 members, 2 of them connected")
+                .await
+        })
+        .await;
+    }
+    synchronise_and_revoke(devices).await;
+}
+
+/// Sends texts between three connected devices, restarts one and then revokes it.
+async fn synchronise_and_revoke(mut devices: [Device; 3]) {
+    let [a, b, c] = &mut devices;
     a.run_with_input("push", "from a\n").await;
     for device in [&*b, &*c] {
         eventually("first text", PATIENCE, async || {

@@ -93,6 +93,8 @@ the member with the id that `rclinc id` shows there:
 rclinc pair join 123456 --peer <id of the member>
 ```
 
+Where even that does not find it, [give its address as well](#networks-without-discovery).
+
 ### Pairing by hand
 
 This way does not use a code. You carry the ids of both devices yourself.
@@ -109,19 +111,23 @@ device who joined and who let it in.
 | Command | Effect |
 | --- | --- |
 | `rclinc init [--name <name>]` | Found a new group with this device |
-| `rclinc id` | Show the id of this device |
+| `rclinc id [--addr]` | Show the id of this device, with `--addr` followed by each of its addresses |
 | `rclinc daemon` | Run the daemon in the foreground |
 | `rclinc status` | Backend and its health, members, how each is connected, counters |
 | `rclinc peers` | List the members |
-| `rclinc peers add <id> --name <name>` | Add a device by hand |
+| `rclinc peers add <device> --name <name>` | Add a device by hand |
+| `rclinc peers set-addr <id> <address>` | Say where a member is; `--clear` instead of the address forgets it |
 | `rclinc pair start` | Show a pairing code and wait for the new device; Ctrl-C makes the code void |
-| `rclinc pair join <code> [--peer <id>]` | Enter a pairing code on the new device |
-| `rclinc join <id>` | Join the group of a member that added this device by hand |
+| `rclinc pair join <code> [--peer <device>]` | Enter a pairing code on the new device |
+| `rclinc join <device>` | Join the group of a member that added this device by hand |
 | `rclinc history [--show]` | List the history; the texts only with `--show` |
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
 | `rclinc push` | Send the text on standard input, as if it had been copied here |
+
+`<device>` is an id, or an id with an address: `<id>@<ip>:<port>`. For IPv6, the
+address is written `[<ip>]:<port>`.
 
 `status` and `peers` show for each connected member whether data travels straight
 to it (`direct`) or through a relay (`relay`), and how long the way there and back
@@ -182,6 +188,41 @@ The default data directory is `~/.local/share/rclinc` on Linux,
 `%LOCALAPPDATA%\rclinc\data` on Windows. It contains the private key
 (`identity.key`), the member list and the settings. Anybody who gets the key can
 act as this device.
+
+## Networks without discovery
+
+Some networks block mDNS, and you may not want to use public servers. Then tell the
+devices where the others are. The addresses must stay the same, so give every device a
+fixed IP in your router, and a fixed port in `config.toml`:
+
+```toml
+[network]
+bind = "0.0.0.0:7420"
+
+[discovery]
+mdns = false
+dns = false
+
+[relay]
+mode = "disabled"
+```
+
+1. On the member, `rclinc id --addr` prints a line for every address it has. Take the
+   one the new device can reach.
+2. On the new device: `rclinc pair join 123456 --peer <id>@192.168.1.20:7420`
+3. For every other member, on one of the two devices:
+   `rclinc peers set-addr <id> 192.168.1.30:7420`
+
+One of two devices has to know the address of the other. Each device keeps its own
+list; it is stored on disk and never sent to anyone. `rclinc peers` shows it.
+
+An address only says where to look. The device there must still prove its key. If it is
+somebody else, `rclinc events` shows a warning and nothing is sent. After such a mistake
+it can take a little more than a minute until the right address works. Automatic
+discovery, if it is on, continues next to the addresses.
+
+`id --addr` only knows the addresses of the computer itself. Behind a router, others
+need the router's public address and a port forwarded to this device.
 
 ## Starting automatically
 

@@ -33,7 +33,7 @@ fn pushed(from: DeviceId, counter: u64, text: &str) -> Input {
 
 fn add(device: usize) -> Command {
     Command::AddMember {
-        device: key(device).id(),
+        device: key(device).id().into(),
         name: name(device),
     }
 }
@@ -106,7 +106,7 @@ fn membership_records_advance_the_clock() {
         Record::join(&key(0), key(1).id(), name(1), ts(90)),
     ];
     let sponsor = world.id(0);
-    world.command(1, Command::Join(sponsor)).unwrap();
+    world.command(1, Command::Join(sponsor.into())).unwrap();
     world.input(1, Input::PeerConnected(sponsor));
     let hello = Message::Hello(hello(0, 2, None));
     world.input(1, received(sponsor, hello));
