@@ -32,11 +32,11 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast
       # The steps below also run if tests failed before, to see all problems at once.
-      - name: Install a virtual X server
+      - name: Install a virtual X server and a message bus
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           sudo apt-get update
-          sudo apt-get install --yes xvfb
+          sudo apt-get install --yes xvfb dbus
       - name: Real clipboard
         if: ${{ !cancelled() }}
         shell: bash
@@ -56,6 +56,12 @@ jobs:
         env:
           RCLINC_REAL_SERVICE: 1
         run: cargo test -p rclinc-daemon --test service --locked -- --ignored --nocapture
+      # On a bus of its own, where the test takes the place of the desktop.
+      - name: Notifications
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          RCLINC_REAL_NOTIFICATIONS: 1
+        run: dbus-run-session -- cargo test -p rclinc-clipboard --lib --locked -- --ignored --nocapture a_notice_travels
       - name: Install Node.js
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         uses: actions/setup-node@v7
