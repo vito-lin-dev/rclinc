@@ -33,7 +33,10 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError};
+use crate::{
+    BackendStatus, ClipboardBackend, ClipboardChange, Health, OnChange, WriteError,
+    testing::Marking,
+};
 
 /// Another program may hold the clipboard open for a moment.
 const OPEN_ATTEMPTS: u32 = 5;
@@ -43,6 +46,9 @@ const OPEN_PAUSE: Duration = Duration::from_millis(20);
 const WAKE: u32 = WM_APP;
 
 const TEXT_FORMAT: u32 = CF_UNICODETEXT as u32;
+
+/// Marks content that clipboard monitors must not process.
+const EXCLUDE_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
 
 struct WindowsClipboard {
     queue: Sender<ClipText>,
@@ -149,37 +155,63 @@ fn register(name: &str) -> Result<u32, String> {
     }
 }
 
+/// Creates a window that is never shown and belongs to the calling thread.
+fn create_window() -> Result<HWND, String> {
+    // "STATIC" is a window class that always exists. Messages are taken from the
+    // queue directly, so no window procedure of our own is needed.
+    let class = wide("STATIC");
+    // SAFETY: class name valid and terminated; all other pointers may be null
+    // according to the documentation of CreateWindowExW.
+    let window = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        )
+    };
+    if window.is_null() {
+        return Err("cannot create the clipboard window".to_owned());
+    }
+    Ok(window)
+}
+
+/// Copies the way other programs do. The backend does not know that it was us.
+pub(crate) fn copy_like_others(text: &str, marking: Marking) -> Result<(), String> {
+    let window = create_window()?;
+    let copy = || {
+        let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_ne_bytes).collect();
+        let clipboard = OpenedClipboard::open(window)?;
+        clipboard.empty()?;
+        match marking {
+            Marking::None => {}
+            Marking::Sensitive => clipboard.set(register(EXCLUDE_FORMAT)?, &[0; 4])?,
+            Marking::FormatsHidden => return Err("Windows always tells the formats".to_owned()),
+        }
+        clipboard.set(TEXT_FORMAT, &bytes)
+    };
+    let result = copy();
+    // SAFETY: the window belongs to this thread and is not used afterwards.
+    unsafe { DestroyWindow(window) };
+    result
+}
+
 impl Listener {
     fn new(exclude_from_history: bool) -> Result<Self, String> {
         let formats = Formats {
-            exclude: register("ExcludeClipboardContentFromMonitorProcessing")?,
+            exclude: register(EXCLUDE_FORMAT)?,
             history: register("CanIncludeInClipboardHistory")?,
             cloud: register("CanUploadToCloudClipboard")?,
         };
-        // "STATIC" is a window class that always exists. Messages are taken
-        // from the queue directly, so no window procedure of our own is needed.
-        let class = wide("STATIC");
-        // SAFETY: class name valid and terminated; all other pointers may be
-        // null according to the documentation of CreateWindowExW.
-        let window = unsafe {
-            CreateWindowExW(
-                0,
-                class.as_ptr(),
-                null(),
-                0,
-                0,
-                0,
-                0,
-                0,
-                HWND_MESSAGE,
-                null_mut(),
-                GetModuleHandleW(null()),
-                null(),
-            )
-        };
-        if window.is_null() {
-            return Err("cannot create the listener window".to_owned());
-        }
+        let window = create_window()?;
         let listener = Self {
             window,
             formats,

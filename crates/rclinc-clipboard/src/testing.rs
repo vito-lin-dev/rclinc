@@ -1,0 +1,37 @@
+//! Another program that copies, for the tests against the real clipboard. It lives
+//! here because it depends on the platform. rclinc itself does not use it.
+
+/// What a copying program tells about its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marking {
+    /// Nothing special.
+    None,
+    /// The platform's way of saying that it is confidential.
+    Sensitive,
+    /// The program does not tell its formats. Only possible on X11.
+    FormatsHidden,
+}
+
+/// The text of another program in the clipboard. On X11 it is gone once this is
+/// dropped.
+#[must_use]
+pub struct Copied {
+    #[cfg(target_os = "linux")]
+    _owner: crate::linux::testing::Copied,
+}
+
+/// Puts a text into the real clipboard the way another program would, without
+/// using the backend. **This replaces the user's clipboard.**
+pub fn copy(text: &str, marking: Marking) -> Result<Copied, String> {
+    #[cfg(target_os = "linux")]
+    return crate::linux::testing::copy(text, marking).map(|owner| Copied { _owner: owner });
+    #[cfg(target_os = "macos")]
+    return crate::macos::copy_like_others(text, marking).map(|()| Copied {});
+    #[cfg(windows)]
+    return crate::windows::copy_like_others(text, marking).map(|()| Copied {});
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    return Err(format!(
+        "no clipboard here for {} bytes, {marking:?}",
+        text.len()
+    ));
+}

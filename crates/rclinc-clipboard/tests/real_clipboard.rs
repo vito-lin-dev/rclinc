@@ -1,7 +1,8 @@
 //! Checks against the clipboard of the machine the tests run on.
 //!
 //! Everything here is ignored by default and additionally needs
-//! `RCLINC_REAL_CLIPBOARD=1`, because it replaces the user's clipboard:
+//! `RCLINC_REAL_CLIPBOARD=1`, because it replaces the user's clipboard. The CI runs
+//! it on machines without a user:
 //!
 //! ```text
 //! RCLINC_REAL_CLIPBOARD=1 cargo test -p rclinc-clipboard --test real_clipboard -- --ignored
@@ -9,29 +10,118 @@
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
 use std::{
-    sync::{Arc, mpsc::channel},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, channel},
+    },
     time::Duration,
 };
 
-use rclinc_clipboard::{BackendOptions, ClipboardChange, OnChange, open};
-use rclinc_core::ClipText;
+use rclinc_clipboard::{
+    BackendOptions, ClipboardBackend, ClipboardChange, Health, OnChange, open,
+    testing::{Marking, copy},
+};
+use rclinc_core::{ClipText, Sensitivity};
 
-// Ignored: needs a graphical session and overwrites the real clipboard.
-#[test]
-#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
-fn a_written_text_is_reported_back() {
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The backend this platform has to end up with. Anything else would mean that the
+/// test does not look at the real clipboard.
+const EXPECTED: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else if cfg!(windows) {
+    "windows"
+} else {
+    "x11"
+};
+
+struct Clipboard {
+    backend: Box<dyn ClipboardBackend>,
+    reports: Receiver<ClipboardChange>,
+    /// There is one clipboard for all tests.
+    _turn: MutexGuard<'static, ()>,
+}
+
+/// Opens the real clipboard, or returns `None` if that is not allowed.
+fn real_clipboard() -> Option<Clipboard> {
+    static TURN: Mutex<()> = Mutex::new(());
     if std::env::var("RCLINC_REAL_CLIPBOARD").as_deref() != Ok("1") {
         eprintln!("skipped: RCLINC_REAL_CLIPBOARD is not set to 1");
-        return;
+        return None;
     }
+    let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
     let (sender, reports) = channel();
     let on_change: OnChange = Arc::new(move |change: ClipboardChange| {
         let _ = sender.send(change);
     });
     let backend = open(&BackendOptions::default(), &on_change);
-    println!("backend: {:?}", backend.status());
+    let status = backend.status();
+    println!("backend: {status:?}");
+    assert_eq!((status.name, status.health), (EXPECTED, Health::Good));
+    Some(Clipboard {
+        backend,
+        reports,
+        _turn: turn,
+    })
+}
+
+impl Clipboard {
+    fn next(&self) -> ClipboardChange {
+        let report = self.reports.recv_timeout(PATIENCE);
+        report.unwrap_or_else(|_| panic!("no report; {:?}", self.backend.status()))
+    }
+}
+
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_written_text_is_reported_back() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
     let text = "RCLINC_TEST_MARKER_真實剪貼簿";
-    backend.write(&ClipText::new(text)).unwrap();
-    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(report.text.as_str(), text);
+    clipboard.backend.write(&ClipText::new(text)).unwrap();
+    assert_eq!(clipboard.next().text.as_str(), text);
+}
+
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_text_marked_by_another_program_is_sensitive() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    let _copied = copy("RCLINC_TEST_MARKER_marked", Marking::Sensitive).unwrap();
+    let change = clipboard.next();
+    assert_eq!(change.sensitivity, Sensitivity::Sensitive);
+    assert_eq!(change.text.as_str(), "", "it was not even read");
+}
+
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_text_without_a_mark_is_not_sensitive() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    let text = "RCLINC_TEST_MARKER_from another program, 不帶標記";
+    let _copied = copy(text, Marking::None).unwrap();
+    let change = clipboard.next();
+    assert_eq!(change.sensitivity, Sensitivity::NotSensitive);
+    assert_eq!(change.text.as_str(), text);
+}
+
+// Ignored: needs an X server and overwrites the real clipboard.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_text_whose_formats_stay_hidden_is_unchecked() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    let text = "RCLINC_TEST_MARKER_hidden";
+    let _copied = copy(text, Marking::FormatsHidden).unwrap();
+    let change = clipboard.next();
+    assert_eq!(change.sensitivity, Sensitivity::Unknown);
+    assert_eq!(change.text.as_str(), text);
 }

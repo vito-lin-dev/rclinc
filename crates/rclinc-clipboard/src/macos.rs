@@ -14,6 +14,7 @@ use rclinc_core::{ClipText, Sensitivity};
 
 use crate::{
     ClipboardBackend, ClipboardChange, Health, OnChange,
+    testing::Marking,
     worker::{self, CHECK_INTERVAL, Platform},
 };
 
@@ -41,6 +42,25 @@ pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, Str
         })
     };
     worker::start("macos", CHECK_INTERVAL, open, on_change)
+}
+
+/// Copies the way other programs do. The backend does not know that it was us.
+pub(crate) fn copy_like_others(text: &str, marking: Marking) -> Result<(), String> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let put = |text: &str, kind: &str| {
+        pasteboard.setString_forType(&NSString::from_str(text), &NSString::from_str(kind))
+    };
+    pasteboard.clearContents();
+    let done = match marking {
+        Marking::None => true,
+        Marking::Sensitive => put("", SENSITIVE_TYPES[0]),
+        Marking::FormatsHidden => return Err("macOS always tells the types".to_owned()),
+    };
+    if done && put(text, TEXT_TYPE) {
+        Ok(())
+    } else {
+        Err("the pasteboard refused the text".to_owned())
+    }
 }
 
 struct Pasteboard {

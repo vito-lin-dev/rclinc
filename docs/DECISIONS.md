@@ -275,3 +275,14 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **All files written by the daemon are private on Windows, not only the key.** Key and
   state go through the same function. A key that an older version created keeps its
   inherited list; nobody has used rclinc on Windows so far.
+- **The CI uses the real clipboard of its machines (D36).** `real_clipboard.rs` needs
+  `RCLINC_REAL_CLIPBOARD=1`, which only `ci.yml` sets. On Linux it runs below `xvfb-run`,
+  so it tests X11 and not Wayland. The test insists on the expected backend with health
+  `Good`; a machine without a clipboard makes it fail instead of pass.
+- **`rclinc_clipboard::testing` is the other program that copies.** It puts texts on the
+  clipboard the way password managers and ordinary programs do. It is a public module
+  because integration tests cannot reach private ones, and it has to live in the only
+  crate that may use `unsafe`. The daemon does not use it.
+- **On X11 a text whose formats cannot be read is tested as well**: the other program
+  refuses to list its formats, and the text must arrive as "unknown". macOS and Windows
+  always list them.

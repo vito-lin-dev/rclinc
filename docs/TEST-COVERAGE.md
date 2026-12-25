@@ -60,7 +60,7 @@
 
 後三項曾在開發機（macOS）以 `scripts/check-multicast.sh` 執行並通過，沒有在 Linux 與 Windows 上執行過。第一項在任何平台都沒有執行過。
 
-另外，`scripts/check-extension.sh` 的 11 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，也沒有納入 CI。
+另外，`scripts/check-extension.sh` 的 11 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內。第三階段開始在 Linux CI 上執行。
 
 ## 安全不變量
 

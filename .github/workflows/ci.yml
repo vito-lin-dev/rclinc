@@ -1,7 +1,8 @@
 # The same checks as scripts/check.sh, on all three platforms.
 #
-# Tests that use the real clipboard or multicast are ignored by default and stay
-# that way here: RCLINC_REAL_CLIPBOARD and RCLINC_MULTICAST must not be set.
+# In addition, the clipboard backends run against the real clipboard of the machine,
+# which nobody uses (D36). Tests that need multicast stay ignored: RCLINC_MULTICAST
+# must not be set.
 name: CI
 
 on:
@@ -30,3 +31,24 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast
+      # The steps below also run if tests failed before, to see all problems at once.
+      - name: Install a virtual X server
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes xvfb
+      - name: Real clipboard
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          RCLINC_REAL_CLIPBOARD: 1
+          RUNNER: ${{ runner.os == 'Linux' && 'xvfb-run --auto-servernum' || '' }}
+        run: $RUNNER cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
+      - name: Install Node.js
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: GNOME Shell extension
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: scripts/check-extension.sh

@@ -15,6 +15,7 @@ mod macos;
 mod mock;
 pub mod platform;
 mod select;
+pub mod testing;
 #[cfg(windows)]
 mod windows;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -16,11 +16,11 @@ devices can be mixed.
 
 | Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows |
 | --- | --- | --- | --- | --- |
-| Copying and pasting between devices | Real devices | Real devices | Only compiles | Only compiles |
+| Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
 | Direct connection in the same local network | Real devices | Real devices | Only automated tests | Only automated tests |
 | Pairing with a code | Real devices | Real devices | Only automated tests | Only automated tests |
 | Connecting across networks | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Skipping sensitive content | Real devices | Real devices | Only compiles | Only compiles |
+| Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
 | Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Revoking a device | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
@@ -30,7 +30,11 @@ devices can be mixed.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
   the test; iroh's public relays and DNS service have not been tried.
-- **Only compiles:** nobody has seen it work.
+- **Real clipboard on CI:** the clipboard backend works with the real clipboard of a
+  virtual machine, with another program that copies marked and unmarked texts. Nobody
+  has used it on a desktop, with other devices or with a real password manager. For
+  X11, the test runs in a virtual screen (Xvfb). The backend for other Wayland
+  desktops only compiles; nobody has seen it work.
 
 Starting at login has worked on macOS and GNOME, but nobody has checked yet whether
 the daemon comes back after logging out and in again.
