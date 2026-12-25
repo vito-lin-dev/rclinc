@@ -260,8 +260,20 @@ async fn sponsor(data_dir: &Path) -> anyhow::Result<()> {
     }
 }
 
+/// Opens the data directory. A command that works without a daemon locks it for
+/// a moment, which must not look like a second daemon.
+async fn open_patiently(path: &Path) -> anyhow::Result<Option<DataDir>> {
+    for _ in 0..20 {
+        if let Ok(data_dir) = DataDir::open(path)? {
+            return Ok(Some(data_dir));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(DataDir::open(path)?.ok())
+}
+
 async fn run_daemon(path: &Path) -> anyhow::Result<()> {
-    let Ok(data_dir) = DataDir::open(path)? else {
+    let Some(data_dir) = open_patiently(path).await? else {
         bail!("a daemon is already running for {}", path.display());
     };
     let config = data_dir.load_config()?;
@@ -451,6 +463,18 @@ mod tests {
             let cli = Cli::try_parse_from(line.split(' ')).unwrap();
             assert_eq!(cli.data_dir, Some(PathBuf::from("/somewhere")), "{line}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_short_command_does_not_stop_the_daemon_from_starting() {
+        let directory = tempfile::tempdir().unwrap();
+        let command = DataDir::open(directory.path()).unwrap().unwrap();
+        // The second future runs once the first one had to wait.
+        let (opened, ()) = tokio::join!(open_patiently(directory.path()), async { drop(command) });
+        let daemon = opened.unwrap();
+        assert!(daemon.is_some());
+        let second = open_patiently(directory.path()).await.unwrap();
+        assert!(second.is_none(), "a real daemon keeps the directory");
     }
 
     #[test]
