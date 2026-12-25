@@ -23,7 +23,7 @@ source of the locked version, which is what docs.rs renders.
 | tracing | 0.1.45 | logging facade | `warn!`, `debug!` | MIT | <https://docs.rs/tracing/0.1.45> |
 | anyhow | 1.0.105 | errors of the executable | `Context`, `bail!` | MIT OR Apache-2.0 | <https://docs.rs/anyhow/1.0.105> |
 | clap | 4.6.10 | command line | derive API | MIT OR Apache-2.0 | <https://docs.rs/clap/4.6.10> |
-| directories | 6.0.0 | default data directory | `ProjectDirs::data_local_dir` | MIT OR Apache-2.0 | <https://docs.rs/directories/6.0.0> |
+| directories | 6.0.0 | default data directory, places for services | `ProjectDirs::data_local_dir`, `BaseDirs` | MIT OR Apache-2.0 | <https://docs.rs/directories/6.0.0> |
 | interprocess | 2.4.11 | named pipe on Windows only | `ListenerOptions`, `SecurityDescriptor::deserialize`, `AsSecurityDescriptor` | MIT OR Apache-2.0 | <https://docs.rs/interprocess/2.4.11> |
 | widestring | 1.2 | argument type of `SecurityDescriptor::deserialize`, Windows only | `U16CString::from_str` | MIT OR Apache-2.0 | <https://docs.rs/widestring> |
 | tempfile | 3.27.0 | atomic, private file creation; temporary directories in tests | `NamedTempFile::new_in`, `persist` | MIT OR Apache-2.0 | <https://docs.rs/tempfile/3.27.0> |
@@ -372,3 +372,22 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   It is checked once more under the lock.
 - **`rclinc --version` prints three lines**, the version first. This needs the feature
   `string` of clap.
+- **`rclinc service` separates the plan from doing it (D44).** `rclinc_clipboard::service`
+  describes the steps for all three systems on every system, `service.rs` in the daemon
+  crate carries them out. The templates in `packaging/` are written by the plan, too.
+- **Windows: the key `Run` of the current user.** Microsoft documents that such programs
+  start whenever the user logs on. The task scheduler was the alternative, but one of its
+  pages says that only administrators can schedule tasks, and tasks that run in the session
+  of the user show the window of a console program.
+- **`rclinc-background.exe` starts the daemon on Windows.** A console program started by
+  the key `Run` gets a window. This program is not a console program, starts the daemon
+  with `CREATE_NO_WINDOW`, and starts it again after a failure, as launchd and systemd do
+  on their systems. The other systems get the program as well, but do not use it.
+- **`Stop` is a new request of the control channel**, used to remove the service on
+  Windows, where nothing else knows the daemon. The protocols are not affected.
+- **The path of the program:** the one it was started with. In a `Cellar` of Homebrew,
+  whose directories change with every version, it is replaced by the lasting one below
+  `opt`.
+- **`install` waits until the daemon answers**, and takes everything back if a step fails.
+  It refuses to start next to a daemon that was started in another way.
+- **On Linux the log is now a file, too**, instead of the journal, as the specification asks.

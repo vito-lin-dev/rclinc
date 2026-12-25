@@ -5,12 +5,39 @@ use std::{
     io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
 };
 
 use tokio::{
     net::{UnixListener, UnixStream},
     signal::unix::{SignalKind, signal},
 };
+
+use crate::service::Manager;
+
+/// What starts programs at login.
+pub fn service_manager() -> io::Result<Manager> {
+    if !cfg!(target_os = "macos") {
+        return Ok(Manager::Systemd);
+    }
+    let output = Command::new("id").arg("-u").output()?;
+    let user = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if user.is_empty() || !user.chars().all(|c| c.is_ascii_digit()) {
+        return Err(io::Error::other("`id -u` did not print a number"));
+    }
+    Ok(Manager::Launchd { user })
+}
+
+/// Starts a program that goes on when this one has ended.
+pub fn start_in_background(program: &Path, arguments: &[String]) -> io::Result<()> {
+    let mut command = Command::new(program);
+    command.args(arguments).stdin(Stdio::null());
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command.spawn().map(drop)
+}
+
+/// Only Windows opens windows for programs without one.
+pub fn without_window(_command: &mut Command) {}
 
 /// A connection between command line and daemon.
 pub type ControlStream = UnixStream;

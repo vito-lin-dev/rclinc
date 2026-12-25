@@ -17,6 +17,7 @@ pub mod platform;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod reports;
 mod select;
+pub mod service;
 pub mod testing;
 #[cfg(windows)]
 mod windows;

@@ -271,13 +271,25 @@ been tested only with a relay inside the automated tests.
 
 ## Starting automatically
 
-There are templates that start the daemon at login:
+```bash
+rclinc service install
+```
 
-- macOS: [packaging/macos](packaging/macos/README.md), a launchd agent
-- Linux: [packaging/linux](packaging/linux/README.md), a systemd user unit
+starts the daemon now and whenever you log in. It needs no administrator rights and runs
+only while you are logged in, because the clipboard belongs to your session. Look at what
+it would do first with `--dry-run`; `rclinc service status` and `rclinc service uninstall`
+do what they say.
 
-Both have been loaded and work. Whether they start the daemon after logging out and
-in again has not been tried. There is none for Windows.
+- macOS: a launchd agent, see [packaging/macos](packaging/macos/README.md)
+- Linux: a systemd user unit, see [packaging/linux](packaging/linux/README.md)
+- Windows: an entry in the key `Run` of the registry for `rclinc-background.exe`, which
+  starts the daemon without a window. It has to be next to `rclinc.exe`.
+
+The daemon then writes its log to `daemon.log` in the data directory.
+
+On macOS and GNOME, services filled in by hand have been loaded and work. The command
+itself has only run on machines of the CI, and whether the daemon starts after logging out
+and in again has not been tried anywhere.
 
 ## Firewall
 

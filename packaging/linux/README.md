@@ -1,51 +1,40 @@
 # Starting rclinc at login on Linux
 
-`rclinc.service` is a template for a systemd user unit. It belongs to
-`graphical-session.target`, so the daemon starts and stops with the graphical
-session.
-
-**State: loaded on GNOME 46 with Wayland.** The daemon runs, reaches the clipboard
-and connects to another device. Not tried yet: whether it starts after logging out
-and in again, and other desktops. `docs/VERIFY.md`, part 6, describes how to try it.
-
-## Install
-
-`rclinc` has to be in your `PATH`. Stop a daemon that is still running.
-
-Your desktop has to use the target. This must print `active`:
-
 ```bash
-systemctl --user is-active graphical-session.target
+rclinc service install
 ```
 
-If it does not, use the autostart settings of your desktop to run `rclinc daemon`
-instead.
+does everything described here. `rclinc service install --dry-run` only shows it, and
+`rclinc service uninstall` removes it.
 
-Fill in the template. The command assumes a path without the characters `|`, `&`,
-`"` and `%`:
+It writes a systemd user unit to `~/.config/systemd/user/rclinc.service`. The unit
+belongs to `graphical-session.target`, so the daemon starts and stops with the graphical
+session. [`rclinc.service`](rclinc.service) is the same unit with placeholders, for those
+who prefer to do it by hand. A test makes sure that both stay the same.
 
-```bash
-mkdir -p ~/.config/systemd/user && sed "s|__PROGRAM__|$(command -v rclinc)|" packaging/linux/rclinc.service > ~/.config/systemd/user/rclinc.service
-```
+**State:** a unit filled in by hand has been loaded on GNOME 46 with Wayland. The command
+has only run on a machine of the CI without a desktop. Not tried yet: whether the daemon
+starts after logging out and in again, and other desktops. `docs/VERIFY.md` describes how
+to try it.
 
-```bash
-systemd-analyze --user verify ~/.config/systemd/user/rclinc.service
-```
+## Before
 
-```bash
-systemctl --user daemon-reload && systemctl --user enable --now rclinc.service
-```
+- Set the group up first, and stop a daemon that is still running.
+- On GNOME, install the [extension](../../gnome-extension/README.md) first. The daemon
+  looks for it only while it starts.
+- Your desktop has to use the target. This must print `active`:
 
-`rclinc status` now shows `daemon     running`. If `clipboard` shows `none` or
-`degraded`, the daemon does not know your display. Compare this with the same
-variables in a terminal:
+  ```bash
+  systemctl --user is-active graphical-session.target
+  ```
 
-```bash
-systemctl --user show-environment | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE)='
-```
+  If it does not, use the autostart settings of your desktop to run `rclinc daemon`
+  instead.
 
-On GNOME, install the [extension](../../gnome-extension/README.md) first. The daemon
-looks for it only while it starts.
+## If you have filled in the template before
+
+`rclinc service install` notices that and changes nothing. Add `--replace` to use its own
+version. The log is then `daemon.log` in the data directory instead of the journal.
 
 ## Everyday use
 
@@ -55,18 +44,14 @@ Restart, for example after a change to `config.toml` or an update:
 systemctl --user restart rclinc.service
 ```
 
-Read the log. It contains device ids and names, but no texts:
+`rclinc service status` shows where the log is. It contains device ids and names, but no
+texts. Nothing ever shortens it; delete it while the daemon is stopped if it gets too long.
+
+If `rclinc status` shows `none` or `degraded` for the clipboard, the daemon does not know
+your display. Compare this with the same variables in a terminal:
 
 ```bash
-journalctl --user -u rclinc.service
-```
-
-To use another data directory, add `--data-dir <dir>` before `daemon` in the unit.
-
-## Remove
-
-```bash
-systemctl --user disable --now rclinc.service && rm ~/.config/systemd/user/rclinc.service && systemctl --user daemon-reload
+systemctl --user show-environment | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE)='
 ```
 
 ## Sources
@@ -74,3 +59,4 @@ systemctl --user disable --now rclinc.service && rm ~/.config/systemd/user/rclin
 - [systemd.special](https://www.freedesktop.org/software/systemd/man/latest/systemd.special.html)
   on `graphical-session.target` and `graphical-session-pre.target`
 - [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html)
+  and [systemd.syntax](https://www.freedesktop.org/software/systemd/man/latest/systemd.syntax.html)

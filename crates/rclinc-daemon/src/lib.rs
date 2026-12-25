@@ -4,6 +4,7 @@
 //! keeps files. Rules about what is synchronised live in `rclinc-core`.
 #![forbid(unsafe_code)]
 
+pub mod background;
 pub mod cli;
 mod config;
 pub mod control;
@@ -13,6 +14,7 @@ mod events;
 mod json;
 pub mod logging;
 mod report;
+mod service;
 
 pub use config::Config;
 pub use daemon::{ClipboardFactory, Daemon, DaemonSetup};

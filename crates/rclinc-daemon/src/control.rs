@@ -69,6 +69,8 @@ pub enum Request {
         /// The member; searched on the local network if absent.
         peer: Option<PeerAddr>,
     },
+    /// End the daemon.
+    Stop,
 }
 
 impl Request {

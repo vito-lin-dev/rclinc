@@ -1,0 +1,181 @@
+//! `rclinc service` and the program that starts the daemon in the background.
+//!
+//! Only one test really changes how the computer starts, and it is ignored by default.
+//! The CI runs it on machines without a user:
+//!
+//! ```text
+//! RCLINC_REAL_SERVICE=1 cargo test -p rclinc-daemon --test service -- --ignored
+//! ```
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+
+use rclinc_daemon::control::{self, Request, Response};
+use tempfile::TempDir;
+
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A data directory with an unpleasant name, whose daemon uses neither the clipboard
+/// nor the network.
+fn data_dir(parent: &TempDir) -> PathBuf {
+    let path = parent.path().join("own data 資料 ü");
+    fs::create_dir(&path).unwrap();
+    let config = "clipboard.backend = \"none\"\n\
+                  discovery.dns = false\n\
+                  discovery.mdns = false\n\
+                  relay.mode = \"disabled\"\n\
+                  network.bind = \"127.0.0.1:0\"\n";
+    fs::write(path.join("config.toml"), config).unwrap();
+    path
+}
+
+fn service(data_dir: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
+    command.arg("--data-dir").arg(data_dir).arg("service");
+    command.args(arguments).stdin(Stdio::null());
+    command.env_remove("RCLINC_LOG");
+    command
+}
+
+fn text(output: &Output) -> String {
+    let (out, errors) = (&output.stdout, &output.stderr);
+    let (out, errors) = (
+        String::from_utf8_lossy(out),
+        String::from_utf8_lossy(errors),
+    );
+    format!("{out}{errors}")
+}
+
+/// Runs a command that must succeed.
+fn succeed(mut command: Command) -> String {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    text(&output)
+}
+
+fn names(directory: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(directory).unwrap().map(Result::unwrap);
+    entries.map(|entry| entry.path()).collect()
+}
+
+#[test]
+fn a_dry_run_shows_everything_and_changes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let home = tempfile::tempdir().unwrap();
+    for arguments in [
+        &["install", "--dry-run", "--replace"][..],
+        &["uninstall", "--dry-run"],
+        &["status", "--dry-run"],
+    ] {
+        let mut command = service(&data_dir, arguments);
+        // So that the settings of whoever runs this do not matter.
+        command.env("HOME", home.path());
+        command.env_remove("XDG_CONFIG_HOME");
+        let output = succeed(command);
+        if arguments[0] == "install" {
+            assert!(output.contains(data_dir.to_str().unwrap()), "{output}");
+            // Tests run from the build directory.
+            assert!(output.contains("is in a build directory"), "{output}");
+        }
+        assert!(output.contains("rclinc"), "{output}");
+    }
+    assert!(names(home.path()).is_empty());
+    assert_eq!(names(&data_dir), [data_dir.join("config.toml")]);
+}
+
+#[test]
+fn a_dry_run_says_that_there_is_a_service_already() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let home = tempfile::tempdir().unwrap();
+    // Windows has no file for it.
+    let file = if cfg!(target_os = "macos") {
+        "Library/LaunchAgents/local.rclinc.daemon.plist"
+    } else if cfg!(windows) {
+        return;
+    } else {
+        ".config/systemd/user/rclinc.service"
+    };
+    let file = home.path().join(file);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "made by hand").unwrap();
+    let run = |arguments: &[&str]| {
+        let mut command = service(&data_dir, arguments);
+        command.env("HOME", home.path());
+        command.env_remove("XDG_CONFIG_HOME");
+        succeed(command)
+    };
+    let output = run(&["install", "--dry-run"]);
+    assert!(output.contains("exists already"), "{output}");
+    assert!(!output.contains("\nwrite "), "{output}");
+    let output = run(&["install", "--dry-run", "--replace"]);
+    let (remove, write) = (output.find("\nremove "), output.find("\nwrite "));
+    assert!(remove.is_some() && remove < write, "{output}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "made by hand");
+}
+
+/// The daemon runs without anybody waiting for it, and ends when it is asked to.
+#[tokio::test]
+async fn the_background_program_runs_the_daemon_until_it_is_stopped() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rclinc-background"));
+    command.arg(&data_dir).kill_on_drop(true);
+    let mut program = command.spawn().unwrap();
+    let started = Instant::now();
+    let ask = async |request| control::request(&data_dir, &request).await;
+    while !matches!(ask(Request::Id).await, Ok(Some(Response::Id(_)))) {
+        assert!(started.elapsed() < PATIENCE, "the daemon does not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(ask(Request::Stop).await.unwrap(), Some(Response::Done));
+    let ended = tokio::time::timeout(PATIENCE, program.wait()).await;
+    assert!(ended.unwrap().unwrap().success());
+    let log = fs::read_to_string(data_dir.join("daemon.log")).unwrap();
+    assert!(log.contains("daemon stopped"), "{log}");
+}
+
+/// Installs, replaces and removes a real service.
+#[test]
+#[ignore = "changes what this computer starts at login"]
+fn the_service_starts_and_stops_the_daemon() {
+    assert!(
+        std::env::var_os("RCLINC_REAL_SERVICE").is_some(),
+        "this replaces the service of whoever is logged in; see the top of the file"
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let status = || succeed(service(&data_dir, &["status"]));
+    let before = status();
+    assert!(before.contains("service    not installed\n"), "{before}");
+    assert!(before.contains("daemon     not running\n"), "{before}");
+
+    println!("{}", succeed(service(&data_dir, &["install"])));
+    let result = std::panic::catch_unwind(|| {
+        let running = status();
+        println!("{running}");
+        assert!(running.contains("service    installed\n"), "{running}");
+        assert!(running.contains("daemon     running\n"), "{running}");
+        let log = fs::read_to_string(data_dir.join("daemon.log")).unwrap();
+        assert!(log.contains("daemon started"), "{log}");
+
+        let again = service(&data_dir, &["install"]).output().unwrap();
+        assert!(!again.status.success());
+        assert!(text(&again).contains("exists already"), "{}", text(&again));
+        assert_eq!(status(), running, "nothing has changed");
+        println!("{}", succeed(service(&data_dir, &["install", "--replace"])));
+        assert_eq!(status(), running);
+    });
+    let removed = succeed(service(&data_dir, &["uninstall"]));
+    println!("{removed}");
+    result.unwrap();
+    assert_eq!(status(), before);
+    let nothing = succeed(service(&data_dir, &["uninstall"]));
+    assert!(nothing.contains("There is no service"), "{nothing}");
+}

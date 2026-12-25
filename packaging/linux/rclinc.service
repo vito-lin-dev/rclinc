@@ -1,4 +1,4 @@
-# Template. README.md in this directory fills in __PROGRAM__.
+# Written by `rclinc service install`.
 [Unit]
 Description=Share the text clipboard between your own computers
 # Runs only while there is a graphical session, because it needs the clipboard,
@@ -7,7 +7,8 @@ PartOf=graphical-session.target
 After=graphical-session-pre.target
 
 [Service]
-ExecStart="__PROGRAM__" daemon
+ExecStart="__PROGRAM__" --data-dir "__DATA_DIR__" daemon
+StandardError=append:__DATA_DIR__/daemon.log
 Restart=on-failure
 RestartSec=10
 

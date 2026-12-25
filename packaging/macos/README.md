@@ -1,48 +1,32 @@
 # Starting rclinc at login on macOS
 
-`local.rclinc.daemon.plist` is a template for a launchd agent. An agent runs as
-your user, from login to logout.
-
-**State: loaded on macOS 27.2.1.** The daemon runs, reaches the clipboard and
-connects to another device. Not tried yet: whether it starts after logging out and
-in again, and whether it comes back after a crash. `docs/VERIFY.md`, part 6,
-describes how to try both.
-
-## Install
-
-`rclinc` has to be in your `PATH`, and the group should be set up already, because
-the daemon asks for access to the clipboard and the network when it runs for the
-first time. Stop a daemon that is still running.
-
-Create the data directory and the directory for agents, if they do not exist:
-
 ```bash
-rclinc id && mkdir -p ~/Library/LaunchAgents
+rclinc service install
 ```
 
-Fill in the template. The paths must be absolute; launchd does not know `~`. The
-command assumes the default data directory and paths without the characters
-`|`, `&`, `<` and `>`:
+does everything described here. `rclinc service install --dry-run` only shows it, and
+`rclinc service uninstall` removes it.
 
-```bash
-sed -e "s|__PROGRAM__|$(command -v rclinc)|g" -e "s|__DATA_DIR__|$HOME/Library/Application Support/rclinc|g" packaging/macos/local.rclinc.daemon.plist > ~/Library/LaunchAgents/local.rclinc.daemon.plist
-```
+It writes a launchd agent to `~/Library/LaunchAgents/local.rclinc.daemon.plist`. An agent
+runs as your user, from login to logout.
+[`local.rclinc.daemon.plist`](local.rclinc.daemon.plist) is the same file with
+placeholders, for those who prefer to do it by hand. A test makes sure that both stay the
+same.
 
-Check the result, then load it, which also starts the daemon:
+**State:** an agent filled in by hand has been loaded on macOS 27.2.1. The command has not
+been tried on a real computer. Not tried yet either: whether the daemon starts after
+logging out and in again, and whether it comes back after a crash. `docs/VERIFY.md`
+describes how to try it.
 
-```bash
-plutil -lint ~/Library/LaunchAgents/local.rclinc.daemon.plist
-```
+## Before
 
-```bash
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.rclinc.daemon.plist
-```
+Set the group up first, because the daemon may ask for access to the clipboard and the
+network when it runs for the first time. Stop a daemon that is still running.
 
-`rclinc status` now shows `daemon     running`.
+## After
 
-Then open System Settings, Privacy & Security, Local Network, and make sure that
-`rclinc` is turned on. Programs started from Terminal have this permission
-automatically, agents do not
+Open System Settings, Privacy & Security, Local Network, and make sure that `rclinc` is
+turned on. Programs started from Terminal have this permission automatically, agents do not
 ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
 If you had to turn it on, restart the daemon as described below.
 
@@ -50,6 +34,11 @@ A few lines `error sending mDNS: No route to host` in the log right after the fi
 start were seen even though the permission was on in the end. If they keep coming,
 check the permission. It may be lost when you install a new build, because macOS
 recognises programs by their signature.
+
+## If you have filled in the template before
+
+`rclinc service install` notices that and changes nothing. Add `--replace` to use its own
+version.
 
 ## Everyday use
 
@@ -65,16 +54,6 @@ it gets too long.
 
 If the daemon ends with an error, launchd starts it again, by default at most once
 every 10 seconds.
-
-## Remove
-
-```bash
-launchctl bootout gui/$(id -u)/local.rclinc.daemon
-```
-
-```bash
-rm ~/Library/LaunchAgents/local.rclinc.daemon.plist
-```
 
 ## Sources
 

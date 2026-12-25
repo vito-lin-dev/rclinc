@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
+default-run = "rclinc"
 
 [lints]
 workspace = true
@@ -12,6 +13,10 @@ workspace = true
 [[bin]]
 name = "rclinc"
 path = "src/main.rs"
+
+[[bin]]
+name = "rclinc-background"
+path = "src/bin/rclinc-background.rs"
 
 [dependencies]
 anyhow.workspace = true

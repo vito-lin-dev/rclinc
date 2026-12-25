@@ -1,0 +1,16 @@
+# Written by `rclinc service install`.
+[Unit]
+Description=Share the text clipboard between your own computers
+# Runs only while there is a graphical session, because it needs the clipboard,
+# and only after its environment is set up.
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+ExecStart="{program}" --data-dir "{data_dir}" daemon
+StandardError=append:{log}
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

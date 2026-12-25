@@ -4,7 +4,9 @@ pub mod access;
 
 use std::{
     io,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::Path,
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -16,11 +18,47 @@ use interprocess::{
     os::windows::local_socket::ListenerOptionsExt,
 };
 use sha2::{Digest, Sha256};
+use windows_sys::Win32::{
+    Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
+    System::Threading::CREATE_NO_WINDOW,
+};
+
+use crate::service::Manager;
 
 pub use access::create_private_file;
 
 /// How long to wait for the pipe of a daemon that has just stopped.
 const PATIENCE: Duration = Duration::from_secs(2);
+
+/// What starts programs at login.
+pub fn service_manager() -> io::Result<Manager> {
+    Ok(Manager::RunKey)
+}
+
+/// Starts a program that goes on when this one has ended.
+pub fn start_in_background(program: &Path, arguments: &[String]) -> io::Result<()> {
+    // Otherwise the new program would also get our own output. Whoever reads that, for
+    // example a script, would wait for its end as long as the new program runs.
+    let own = [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ];
+    for handle in own.into_iter().filter(|handle| !handle.is_null()) {
+        // SAFETY: the standard handles stay open as long as the process runs, and the
+        // call only changes a flag. A failure leaves everything as it was.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
+    let mut command = Command::new(program);
+    command.args(arguments).stdin(Stdio::null());
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command.spawn().map(drop)
+}
+
+/// Keeps Windows from opening a window for a console program.
+pub fn without_window(command: &mut Command) {
+    command.creation_flags(CREATE_NO_WINDOW);
+}
 
 /// A connection between command line and daemon.
 pub type ControlStream = Stream;

@@ -25,6 +25,7 @@ use crate::{
     daemon::{answer_offline, now},
     json,
     logging::LogSettings,
+    service,
 };
 
 /// Share the text clipboard between your own computers.
@@ -123,6 +124,13 @@ enum Subcommands {
     },
     /// End a pause.
     Resume,
+    /// Start the daemon whenever you log in.
+    ///
+    /// This needs no administrator rights.
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
     /// Show recent events.
     Events {
         /// Print one JSON object instead, as described in docs/JSON.md.
@@ -183,6 +191,34 @@ enum PairCommand {
     },
 }
 
+#[derive(Debug, Subcommand)]
+enum ServiceCommand {
+    /// Set it up and start the daemon now.
+    Install {
+        /// The program to start, instead of this one.
+        #[arg(long, value_name = "PATH")]
+        binary: Option<PathBuf>,
+        /// Replace a service that exists already.
+        #[arg(long)]
+        replace: bool,
+        /// Only show which files would be written and which commands run.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Stop the daemon and no longer start it.
+    Uninstall {
+        /// Only show which files would be removed and which commands run.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Show whether it is set up and whether the daemon is running.
+    Status {
+        /// Only show what would be looked at.
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
 /// The version of the program and of both protocols, which other devices must share.
 fn version() -> String {
     let alpn = |alpn| String::from_utf8_lossy(alpn);
@@ -227,6 +263,7 @@ pub fn main() -> anyhow::Result<()> {
             Subcommands::Pair {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
+            Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
             command => {
                 let json = matches!(
                     command,
@@ -245,7 +282,26 @@ pub fn main() -> anyhow::Result<()> {
     })
 }
 
-/// Translates everything that is a single request, which `daemon` and
+async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<String> {
+    match command {
+        ServiceCommand::Install {
+            binary,
+            replace,
+            dry_run,
+        } => {
+            let options = service::Install {
+                binary,
+                replace,
+                dry_run,
+            };
+            service::install(data_dir, options).await
+        }
+        ServiceCommand::Uninstall { dry_run } => service::uninstall(data_dir, dry_run).await,
+        ServiceCommand::Status { dry_run } => service::status(data_dir, dry_run).await,
+    }
+}
+
+/// Translates everything that is a single request, which `daemon`, `service` and
 /// `pair start` are not.
 fn into_request(command: Subcommands) -> anyhow::Result<Request> {
     Ok(match command {
@@ -253,7 +309,9 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
             name: name.map(|name| name.0),
         }),
         Subcommands::Id { addr: true } => Request::Addresses,
-        Subcommands::Daemon | Subcommands::Id { addr: false } => Request::Id,
+        Subcommands::Daemon | Subcommands::Service { .. } | Subcommands::Id { addr: false } => {
+            Request::Id
+        }
         Subcommands::Status { .. } => Request::Status,
         Subcommands::Peers { command: None, .. } => Request::Peers,
         Subcommands::Peers {

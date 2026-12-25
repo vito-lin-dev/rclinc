@@ -211,6 +211,10 @@ impl Running {
                         self.start_joining(code, peer, sender);
                         Ok(())
                     }
+                    Request::Stop => {
+                        let _ = sender.send(Response::Done);
+                        break Ok(());
+                    }
                     Request::Command(Command::Resume) if pause.is_some() => {
                         self.start_resuming(Some(sender));
                         Ok(())
@@ -548,7 +552,8 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         | Request::PairStart
         | Request::PairStatus
         | Request::PairStop
-        | Request::PairJoin { .. } => {
+        | Request::PairJoin { .. }
+        | Request::Stop => {
             Response::Failed("the daemon is not running; start it with `rclinc daemon`".to_owned())
         }
     }
