@@ -484,3 +484,10 @@ corrected, each with a test that failed before:
 - `reset` on Windows could start a daemon that had not been running.
 - After a pairing that broke off at the end, the next one told a name the group does not know,
   and a device that founded a group in the meantime could change its name.
+
+The first push of these failed on Linux and Windows: the test of the real service, which only
+runs on the CI, still expected the complete log.
+
+## F7 Report
+
+- `docs/REPORT-fixes.md` and the numbers in `docs/TEST-COVERAGE.md`.
