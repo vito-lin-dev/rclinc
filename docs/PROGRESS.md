@@ -410,3 +410,11 @@ handled:
   notifications, and updating with a backup and the way back. Nobody has gone through them.
 - `docs/RELEASING.md` leads the owner through the first release.
 - README, `docs/TEST-COVERAGE.md` and `docs/REPORT-phase4.md` follow the last CI run.
+
+## F0 Baseline of the corrections before the release
+
+- Branch `fix/pre-release`, made from `aea7850`, the head of `main`.
+- `scripts/check.sh` passes there on the development machine: 302 tests passed, 9 ignored.
+- CI: 302 passed and 9 ignored on macOS, 299 and 11 on Linux, 282 and 9 on Windows, in run
+  51775851131 of the same commit on `phase-4`. In run 51959429667 on `main`, the job with the
+  tests on macOS was cancelled before its first step; everything else passed.
