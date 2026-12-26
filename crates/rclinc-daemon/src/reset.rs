@@ -37,7 +37,7 @@ pub(crate) struct Reset {
 impl Reset {
     /// Looks at the device in `data_dir`. Returns nothing if there is none. `is_default`
     /// tells whether a daemon uses this directory unless it is told otherwise.
-    pub(crate) fn plan(data_dir: &Path, is_default: bool) -> anyhow::Result<Option<Self>> {
+    pub(crate) async fn plan(data_dir: &Path, is_default: bool) -> anyhow::Result<Option<Self>> {
         let files = match DataDir::identity_files(data_dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             files => files.with_context(|| format!("cannot read {}", data_dir.display()))?,
@@ -51,7 +51,7 @@ impl Reset {
             id,
             name,
             files,
-            service: service::running(data_dir, is_default)?,
+            service: service::running(data_dir, is_default).await?,
         }))
     }
 
@@ -106,10 +106,14 @@ impl Reset {
                 });
             }
         };
-        let deleted = delete(&self.files, |path| {
+        // The daemon may have saved its first state since the plan was made.
+        let files = DataDir::identity_files(&self.data_dir)
+            .with_context(|| format!("cannot read {}", self.data_dir.display()));
+        let remove = |path: &Path| {
             fs::remove_file(path)?;
             platform::sync_directory(&self.data_dir)
-        });
+        };
+        let deleted = files.and_then(|files| delete(&files, remove));
         if let (Err(_), Some(_)) = (&deleted, &self.service) {
             return deleted.map(|()| String::new()).context(
                 "the service has been stopped; it starts again when `rclinc reset` is complete",
@@ -264,7 +268,27 @@ mod tests {
             .collect();
         let left = names(&left);
         assert_eq!(left, ["config.toml", "lock", "state.txt"]);
-        assert!(Reset::plan(directory.path(), false).unwrap().is_none());
+        assert!(
+            Reset::plan(directory.path(), false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn files_that_appear_before_the_daemon_ends_go_as_well() {
+        let directory = tempfile::tempdir().unwrap();
+        let data_dir = DataDir::open(directory.path()).unwrap().unwrap();
+        let key = data_dir.load_or_create_key().unwrap();
+        let reset = plan(directory.path());
+        // The daemon saves its first state while the user is still being asked.
+        let state = data_dir.load_state(&key).unwrap();
+        data_dir.save_state(&state).unwrap();
+        drop(data_dir);
+        reset.carry_out(Duration::from_secs(1)).await.unwrap();
+        assert!(!directory.path().join("identity.key").exists());
+        assert!(!directory.path().join("state").exists());
     }
 
     #[tokio::test]

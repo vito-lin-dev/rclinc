@@ -335,7 +335,7 @@ pub fn main() -> anyhow::Result<()> {
             Subcommands::Doctor { json, redact, .. } => diagnose(&data_dir, json, redact).await,
             Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
             Subcommands::Reset { yes, dry_run } => {
-                let reset = Reset::plan(&data_dir, is_default)?;
+                let reset = Reset::plan(&data_dir, is_default).await?;
                 start_over(reset, yes, dry_run).await
             }
             command => {

@@ -253,13 +253,16 @@ impl Service {
 
     /// Whether to stop and start the service for work on our data directory, also if
     /// [`Self::is_ours`] cannot tell. `is_default` says whether a daemon uses this directory
-    /// unless it is told otherwise.
+    /// unless it is told otherwise, `is_running` whether one runs there now.
     ///
     /// Stopping the service of another directory would be worse than overlooking ours, whose
     /// daemon ends when it is asked. On Windows, only the daemon of our directory is stopped
-    /// anyway, and paths with other letters are never recognised.
-    pub fn is_probably_ours(&self, definition: &str, is_default: bool) -> bool {
-        let is_harmless = is_default || self.manager == Manager::RunKey;
+    /// and started anyway, and paths with other letters are never recognised.
+    pub fn is_probably_ours(&self, definition: &str, is_default: bool, is_running: bool) -> bool {
+        let is_harmless = match self.manager {
+            Manager::RunKey => is_running,
+            _ => is_default && !definition.contains("--data-dir"),
+        };
         self.is_ours(definition).unwrap_or(is_harmless)
     }
 
@@ -632,10 +635,36 @@ mod tests {
         ] {
             let on_windows = manager == Manager::RunKey;
             let service = service(manager, "/bin/rclinc", "/資料");
-            assert!(!service.is_probably_ours(of_another, true));
-            assert!(!service.is_probably_ours(of_another, false));
-            assert!(service.is_probably_ours(unclear, true));
-            assert_eq!(service.is_probably_ours(unclear, false), on_windows);
+            for is_running in [true, false] {
+                assert!(!service.is_probably_ours(of_another, true, is_running));
+                assert!(!service.is_probably_ours(of_another, false, is_running));
+                // On Windows, starting a daemon that did not run would be wrong, too.
+                let harmless = !on_windows || is_running;
+                assert_eq!(
+                    service.is_probably_ours(unclear, true, is_running),
+                    harmless
+                );
+                let harmless = on_windows && is_running;
+                assert_eq!(
+                    service.is_probably_ours(unclear, false, is_running),
+                    harmless
+                );
+            }
+        }
+        // By hand, in ways that name a directory without telling us which one.
+        for (manager, by_hand) in [
+            (launchd(), "<string>--data-dir=/other</string>"),
+            (
+                Manager::Systemd,
+                "ExecStart=rclinc --data-dir /other daemon",
+            ),
+            (
+                Manager::Systemd,
+                "ExecStart=rclinc --data-dir \"%h/x\" daemon",
+            ),
+        ] {
+            let service = service(manager, "/bin/rclinc", "/data");
+            assert!(!service.is_probably_ours(by_hand, true, true), "{by_hand}");
         }
     }
 

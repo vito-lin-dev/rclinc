@@ -221,11 +221,14 @@ pub(crate) struct Running {
     definition: String,
 }
 
-/// Finds it, if there is one. For `is_default`, see [`Service::is_probably_ours`].
-pub(crate) fn running(data_dir: &Path, is_default: bool) -> anyhow::Result<Option<Running>> {
+/// Finds it, if there is one. For
+/// `is_default`, see [`Service::is_probably_ours`].
+pub(crate) async fn running(data_dir: &Path, is_default: bool) -> anyhow::Result<Option<Running>> {
     let service = describe(data_dir, own_program()?)?;
     let definition = definition(&service)?;
-    let definition = definition.filter(|text| service.is_probably_ours(text, is_default));
+    let is_running = is_running(data_dir).await;
+    let definition =
+        definition.filter(|text| service.is_probably_ours(text, is_default, is_running));
     Ok(definition.map(|definition| Running {
         service,
         definition,
