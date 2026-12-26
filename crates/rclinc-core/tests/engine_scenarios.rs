@@ -373,6 +373,17 @@ fn joining_requires_having_been_added() {
 }
 
 #[test]
+fn the_name_of_a_member_stays_what_the_others_know() {
+    let mut world = World::new(1);
+    world.nodes[0].engine.set_name(name(5));
+    assert_eq!(world.nodes[0].engine.name(), &name(5));
+    world.command(0, Command::Init { name: None }).unwrap();
+    // An attempt to join may end after the device has founded a group.
+    world.nodes[0].engine.set_name(name(6));
+    assert_eq!(world.nodes[0].engine.name(), &name(5));
+}
+
+#[test]
 fn commands_are_refused_in_the_wrong_state() {
     let mut world = World::group(2);
     let (own, other) = (world.id(0), world.id(1));

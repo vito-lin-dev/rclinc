@@ -325,7 +325,8 @@ impl Running {
                 self.perform(actions)?;
                 true
             }
-            // For instance because an earlier attempt broke off at the very end.
+            // For instance because an earlier attempt broke off at the very end. The group
+            // keeps the name from then.
             Err(CommandError::AlreadyMember) => true,
             Err(error) => {
                 tracing::warn!(device = %device.short(), "cannot add the paired device: {error}");
@@ -333,6 +334,8 @@ impl Running {
             }
         };
         if admitted {
+            let member = self.engine.membership().joined(&device);
+            let name = member.map_or(name, |member| member.name.clone());
             self.finish_sponsoring(PairingReport::Paired { device, name });
         }
         self.network.admit(device, admitted);

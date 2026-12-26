@@ -367,9 +367,12 @@ impl Engine {
     }
 
     /// Changes the name of this device, which the other members only learn from the one
-    /// that lets it in. So this belongs right before [`Command::Join`], which also saves it.
+    /// that lets it in. So this belongs right before [`Command::Join`], which also saves it,
+    /// and does nothing once the device is in a group.
     pub fn set_name(&mut self, name: DeviceName) {
-        self.name = name;
+        if matches!(self.status(), GroupStatus::Uninitialized { .. }) {
+            self.name = name;
+        }
     }
 
     /// The shared history.

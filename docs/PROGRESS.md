@@ -472,3 +472,15 @@ handled:
   a company manages.
 - Commands and messages quoted in part 15 were run with two isolated daemons, except those
   marked there, which need a second device or a network without internet access.
+
+## Review after F6
+
+A review of the whole change by a second pair of eyes found five smaller mistakes. All are
+corrected, each with a test that failed before:
+
+- A log of any size, as versions without a limit leave it, was copied completely.
+- `reset` left a state behind that the daemon saved while the user was being asked.
+- `reset` in the default directory could stop a service by hand that names another one.
+- `reset` on Windows could start a daemon that had not been running.
+- After a pairing that broke off at the end, the next one told a name the group does not know,
+  and a device that founded a group in the meantime could change its name.

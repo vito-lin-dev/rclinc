@@ -128,3 +128,24 @@ async fn pairing_needs_a_member_on_one_side_and_a_stranger_on_the_other() {
     assert_eq!(a.id().await, a_id);
     tokio::join!(a.stop(), b.stop());
 }
+
+#[tokio::test]
+async fn the_sponsor_tells_the_name_that_the_group_knows() {
+    let (mut a, mut b) = member_and_stranger().await;
+    let (a_id, b_id) = (a.id().await, b.id().await);
+    // As after an attempt that broke off at the very end.
+    let device = b_id.into();
+    let known = name("first name");
+    a.command(Command::AddMember {
+        device,
+        name: known.clone(),
+    })
+    .await;
+    let code = a.open_pairing().await;
+    let (peer, name) = (Some(a_id.into()), Some(name("second name")));
+    let response = b.request(Request::PairJoin { code, peer, name }).await;
+    assert_eq!(response, Response::Paired(a_id));
+    let (device, name) = (b_id, known);
+    assert_eq!(a.pairing().await, PairingReport::Paired { device, name });
+    tokio::join!(a.stop(), b.stop());
+}
