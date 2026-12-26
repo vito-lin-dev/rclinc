@@ -9,7 +9,12 @@
 use anyhow::bail;
 use tracing::{Level, Metadata, Subscriber};
 use tracing_subscriber::{
-    EnvFilter, filter::filter_fn, fmt::MakeWriter, layer::SubscriberExt, registry::LookupSpan,
+    EnvFilter, Layer,
+    filter::{FilterExt, filter_fn},
+    fmt::{self, MakeWriter},
+    layer::SubscriberExt,
+    registry,
+    registry::LookupSpan,
 };
 
 use crate::Repetitions;
@@ -84,15 +89,10 @@ impl LogSettings {
             true => Level::DEBUG,
             false => Level::INFO,
         };
-        tracing_subscriber::fmt()
-            .with_env_filter(rules)
-            .with_writer(writer)
-            .with_ansi(with_colours)
-            .finish()
-            .with(filter_fn(move |metadata| {
-                is_ours(metadata) || *metadata.level() <= highest
-            }))
-            .with(repetitions)
+        let limit = filter_fn(move |metadata| is_ours(metadata) || *metadata.level() <= highest);
+        // Only for the log. Others may look at what does not get into it.
+        let lines = fmt::layer().with_writer(writer).with_ansi(with_colours);
+        registry().with(lines.with_filter(rules.and(limit).and(repetitions)))
     }
 
     /// What every log file has to start with.

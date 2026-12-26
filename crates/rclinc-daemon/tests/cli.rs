@@ -467,12 +467,13 @@ async fn the_doctor_looks_at_a_real_daemon() {
         "ok    settings ",
         "ok    clipboard ",
         "ok    sync ",
+        "ok    dns        the public DNS service is not used\n",
         "ok    firewall   ",
         "ok    clock ",
     ] {
         assert!(report.contains(line), "{line}: {report}");
     }
-    let member = format!("ok    members    {name} ({id}) is connected directly\n");
+    let member = format!("ok    members    {name} ({id}) is connected directly, 127.0.0.1:");
     assert!(report.contains(&member), "{report}");
     assert!(report.contains("listening on 127.0.0.1:"), "{report}");
 
@@ -482,7 +483,7 @@ async fn the_doctor_looks_at_a_real_daemon() {
         assert!(report.contains(secret), "{secret}: {report}");
         assert!(!redacted.contains(secret), "{secret}: {redacted}");
     }
-    let member = "ok    members    <name-1> (<device-1>) is connected directly\n";
+    let member = "ok    members    <name-1> (<device-1>) is connected directly, <address-1>:";
     assert!(redacted.contains(member), "{redacted}");
 
     a.stop().await;

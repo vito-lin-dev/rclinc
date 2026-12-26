@@ -33,7 +33,7 @@ async fn device() -> Device {
         dns: false,
         relay: RelayChoice::Disabled,
         bind: Some("127.0.0.1:0".parse().unwrap()),
-        known_addresses: None,
+        ..NetConfig::default()
     })
     .await
 }

@@ -44,6 +44,8 @@ pub struct StatusReport {
     pub direction: Direction,
     /// The pause in progress.
     pub pause: Option<Pause>,
+    /// Whether a public service that is turned on cannot be reached.
+    pub public_blocked: bool,
 }
 
 /// What the daemon knows about its own condition.
@@ -59,6 +61,8 @@ pub struct Diagnosis {
     pub mdns: bool,
     /// Whether it uses the public DNS service.
     pub dns: bool,
+    /// Whether it could register there, if that is known.
+    pub dns_reached: Option<bool>,
     /// Whether it may use relays.
     pub relay: bool,
     /// The relays in use.
@@ -162,10 +166,12 @@ pub struct PeerReport {
 }
 
 /// How data travels to a member.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PathReport {
     /// Through a relay instead of directly.
     pub relayed: bool,
+    /// Address and port of the member, or the host name of the relay.
+    pub remote: String,
     /// Estimated time to the member and back.
     pub rtt: Duration,
 }
@@ -174,6 +180,7 @@ impl From<PeerPath> for PathReport {
     fn from(path: PeerPath) -> Self {
         Self {
             relayed: path.kind == PathKind::Relay,
+            remote: path.remote,
             rtt: path.rtt,
         }
     }
@@ -228,6 +235,7 @@ pub(crate) fn status(
         ignored: counters.ignored,
         direction: engine.direction(),
         pause: engine.pause(),
+        public_blocked: false,
     }
 }
 

@@ -510,3 +510,18 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   the first message.
 - **After the log has started over, its first line is again the warning** about debug messages
   of other libraries, if there may be any.
+- **Whether the public DNS service can be reached is read from the log messages of iroh.** Its
+  `PkarrPublisher` registers in the background and offers no way to ask for the result. A
+  layer in our subscriber sees "Failed to publish to pkarr" and "Published endpoint info to
+  pkarr", even if they are not in the log, and keeps nothing but which one it was. A test
+  with the real publisher and a server on this computer fails if the words change.
+- **Three failures in a row count as blocked.** iroh waits one second longer after each, so
+  this takes at least three seconds. A relay is only missed by `status` 30 seconds after the
+  start of the daemon.
+- **The missing relay stays part of the check `network`**, now with the same advice as the new
+  check `dns`, instead of a second warning about the same thing.
+- **`doctor` and `status` show where a connection leads** (D68), with an IPv4 address inside an
+  IPv6 one written as IPv4. `status` has no `--redact`, so `doctor --redact` is what to pass
+  on to others.
+- **The answers of the daemon have new fields.** As after F2, a program and a daemon of
+  different builds do not understand each other until the daemon has been restarted.

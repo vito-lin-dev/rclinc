@@ -34,11 +34,12 @@ async fn start(n: u8, url: &RelayUrl, lookup: Option<&MemoryLookup>) -> Node {
     Node::with_network(n, network, events)
 }
 
-async fn synchronise(mut a: Node, mut b: Node) {
+async fn synchronise(mut a: Node, mut b: Node, url: &RelayUrl) {
     join(&mut a, &mut b).await;
     for (node, peer) in [(&a, &b), (&b, &a)] {
         let path = node.network.path(peer.engine.id()).unwrap();
         assert_eq!(path.kind, PathKind::Relay);
+        assert_eq!(Some(path.remote.as_str()), url.host_str());
     }
     a.command(Command::Push(ClipText::new("through the relay")));
     drive(&mut a, &mut b, |_, b| b.clipboard == ["through the relay"]).await;
@@ -54,7 +55,7 @@ async fn devices_synchronise_through_a_relay() {
     let lookup = MemoryLookup::new();
     let a = start(1, &url, Some(&lookup)).await;
     let b = start(2, &url, Some(&lookup)).await;
-    synchronise(a, b).await;
+    synchronise(a, b, &url).await;
 }
 
 /// No mDNS, no DNS, no addresses: only the ids and the relay all members share.
@@ -62,7 +63,7 @@ async fn devices_synchronise_through_a_relay() {
 async fn a_shared_relay_is_enough_to_find_each_other() {
     let (_, url, _relay) = run_relay_server().await.unwrap();
     let (a, b) = (start(1, &url, None).await, start(2, &url, None).await);
-    synchronise(a, b).await;
+    synchronise(a, b, &url).await;
 }
 
 #[tokio::test]

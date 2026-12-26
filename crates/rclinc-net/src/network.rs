@@ -26,7 +26,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::{
-    NetConfig, NetError,
+    NetConfig, NetError, PublicDns,
     config::start_mdns,
     connection::{self, End},
     gate::{Gate, GateHook},
@@ -115,6 +115,8 @@ pub struct Network {
     nearby: Option<Nearby>,
     /// Self-hosted relays, where the other members are as well.
     relays: Vec<RelayUrl>,
+    /// Only if it is used.
+    public_dns: Option<PublicDns>,
 }
 
 impl Network {
@@ -180,6 +182,7 @@ impl Network {
             sponsor,
             nearby,
             relays: config.relay.own().to_vec(),
+            public_dns: config.dns.then(|| config.public_dns.clone()),
         };
         Ok((network, events))
     }
@@ -206,6 +209,12 @@ impl Network {
         let mut all: Vec<_> = all.into_iter().collect();
         all.retain(|address| !address.ip().is_unspecified());
         all
+    }
+
+    /// Whether this device could register with the public DNS service. `None` if it does not
+    /// use it, or as long as that is not clear. Never contacts it to find out.
+    pub fn public_dns(&self) -> Option<bool> {
+        self.public_dns.as_ref()?.is_reached()
     }
 
     /// The relays this device is reachable through, and whether it is connected to them.

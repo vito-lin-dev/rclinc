@@ -454,3 +454,11 @@ handled:
 - `service status` and `doctor` mention the limit.
 - A test with the real program lets a log become full while texts pass through, once opened
   for appending and once not (S2). The real service on each system starts with a full log.
+
+## F5 Diagnosis and addresses
+
+- `status`, `peers` and `doctor` show the address of the path in use, in JSON as
+  `path_address`. `doctor --redact` hides it.
+- The new check `dns` of `doctor` warns if this device cannot register with the public DNS
+  service, and says what to do. `status` then points to `doctor`.
+- Neither contacts anything: they repeat what the daemon has learned from iroh.

@@ -53,6 +53,9 @@ pub struct DaemonSetup {
     pub notifier: Box<dyn Notifier>,
 }
 
+/// How long a daemon may take to connect to a relay.
+const RELAY_PATIENCE: Duration = Duration::from_secs(30);
+
 /// Handle to a running daemon. Dropping it without [`Daemon::stop`] stops the
 /// daemon as well, but does not wait for it.
 #[derive(Debug)]
@@ -108,6 +111,7 @@ impl Daemon {
             sponsoring: None,
             joins: JoinSet::new(),
             peers: Peers::default(),
+            started: Instant::now(),
         };
         tracing::info!(id = %running.engine.id(), "daemon started");
         let task = tokio::spawn(async move {
@@ -172,6 +176,7 @@ struct Running {
     network: Network,
     /// What the network was started with.
     settings: NetConfig,
+    started: Instant,
     clipboard: Box<dyn ClipboardBackend>,
     to_self: mpsc::UnboundedSender<FromClipboard>,
     resuming: Option<Resuming>,
@@ -526,7 +531,19 @@ impl Running {
         let path_to = |peer| self.network.path(peer);
         let mut status = report::status(&self.engine, Some(clipboard), path_to);
         status.notifications = Some(self.notifier.status().into());
+        status.public_blocked = self.network.public_dns() == Some(false) || self.lacks_relay();
         status
+    }
+
+    /// Whether a relay should be connected but is not. It takes a moment after the start.
+    fn lacks_relay(&self) -> bool {
+        self.settings.relay != RelayChoice::Disabled
+            && self.started.elapsed() >= RELAY_PATIENCE
+            && !self
+                .network
+                .relays()
+                .iter()
+                .any(|(_, connected)| *connected)
     }
 
     fn diagnosis(&self) -> Diagnosis {
@@ -537,6 +554,7 @@ impl Running {
             addresses: self.network.addresses(),
             mdns: self.settings.mdns,
             dns: self.settings.dns,
+            dns_reached: self.network.public_dns(),
             relay: self.settings.relay != RelayChoice::Disabled,
             relays: relays
                 .map(|(url, connected)| RelayReport { url, connected })

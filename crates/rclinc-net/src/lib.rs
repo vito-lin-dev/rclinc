@@ -12,6 +12,7 @@ mod gate;
 mod network;
 mod pairing;
 mod path;
+mod publishing;
 mod registry;
 #[cfg(test)]
 mod relay_test;
@@ -25,3 +26,4 @@ pub use iroh::{EndpointAddr, RelayUrl, address_lookup::memory::MemoryLookup};
 pub use network::{NetEvent, Network, Peers, generate_key};
 pub use pairing::JoinError;
 pub use path::{PathKind, PeerPath};
+pub use publishing::PublicDns;

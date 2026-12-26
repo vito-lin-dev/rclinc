@@ -14,7 +14,7 @@ use rclinc_net::{NetConfig, RelayChoice};
 
 use crate::{
     Config,
-    control::{Diagnosis, GroupReport, PeerReport, StatusReport},
+    control::{Diagnosis, GroupReport, PathReport, PeerReport, StatusReport},
 };
 
 /// How bad it is.
@@ -121,12 +121,25 @@ impl Words {
         format!("<address-{}>", number(&mut self.addresses, ip))
     }
 
-    /// Relays of one's own often have the name of their owner.
-    fn relay(&mut self, url: &str) -> String {
+    /// Relays of one's own often have the name of their owner. Takes the URL or only the
+    /// name of the host.
+    fn relay(&mut self, relay: &str) -> String {
         if self.redact {
-            return format!("<relay-{}>", number(&mut self.relays, url.to_owned()));
+            let host = relay.split_once("://").map_or(relay, |(_, rest)| rest);
+            let host = host.split('/').next().unwrap_or(host);
+            let port = host.rfind(':').filter(|at| !host[*at..].contains(']'));
+            let host = port.map_or(host, |at| &host[..at]).to_owned();
+            return format!("<relay-{}>", number(&mut self.relays, host));
         }
-        url.to_owned()
+        relay.to_owned()
+    }
+
+    /// Where a path leads.
+    fn remote(&mut self, path: &PathReport) -> String {
+        match path.remote.parse() {
+            Ok(address) if !path.relayed => self.address(address),
+            _ => self.relay(&path.remote),
+        }
     }
 
     /// A text from elsewhere, for example an error of the system.
@@ -212,6 +225,7 @@ pub(crate) fn examine(facts: &Facts, words: &mut Words) -> Vec<Finding> {
         findings.extend(check_extension(daemon));
         findings.push(check_sync(&daemon.status));
         findings.push(check_network(daemon, words));
+        findings.push(check_dns(daemon));
         findings.extend(check_members(&daemon.status, words));
         findings.push(check_firewall(&facts.firewall, &daemon.status, words));
         findings.push(check_clock(daemon));
@@ -475,11 +489,41 @@ fn check_network(daemon: &Diagnosis, words: &mut Words) -> Finding {
         return fail("network", text, advice);
     }
     if daemon.relay && connected.is_none() {
-        let advice = "Devices in other networks may not be reachable. Look at the internet \
-                      connection, or whether something blocks the relay.";
-        return warn("network", text, advice);
+        let text = format!("{text}. {BLOCKED}");
+        return warn("network", text, PUBLIC_ADVICE);
     }
     ok("network", text)
+}
+
+/// What it means if a public service cannot be reached.
+const BLOCKED: &str = "Perhaps there is no internet connection, or a firewall or security \
+                       software blocks it. Devices in the same local network still find each \
+                       other, but those in other networks may not find this one";
+
+/// From the simplest case to the one that others have to decide.
+const PUBLIC_ADVICE: &str = "If your devices are always in the same local network, turn off \
+                             `discovery.dns` and the relay in `config.toml`. Otherwise use a \
+                             relay of your own, or tell where the others are with `rclinc peers \
+                             set-addr`. On a computer of a company, ask its IT department first.";
+
+/// Only repeats what the daemon knows. Trying it here could set off an alarm once more.
+fn check_dns(daemon: &Diagnosis) -> Finding {
+    match (daemon.dns, daemon.dns_reached) {
+        (false, _) => ok("dns", "the public DNS service is not used"),
+        (true, Some(true)) => ok(
+            "dns",
+            "this device is registered with the public DNS service",
+        ),
+        (true, None) => ok(
+            "dns",
+            "not known yet whether the public DNS service can be reached",
+        ),
+        (true, Some(false)) => warn(
+            "dns",
+            format!("this computer CANNOT REACH the public DNS service. {BLOCKED}"),
+            PUBLIC_ADVICE,
+        ),
+    }
 }
 
 fn check_members(status: &StatusReport, words: &mut Words) -> Vec<Finding> {
@@ -521,10 +565,12 @@ fn check_member(peer: &PeerReport, words: &mut Words) -> Finding {
         words.device(peer.id)
     );
     if peer.online == Some(true) {
-        let way = match peer.path {
-            Some(path) if path.relayed => "connected through a relay",
-            Some(_) => "connected directly",
-            None => "connected",
+        let way = match &peer.path {
+            Some(path) if path.relayed => {
+                format!("connected through a relay, {}", words.remote(path))
+            }
+            Some(path) => format!("connected directly, {}", words.remote(path)),
+            None => "connected".to_owned(),
         };
         return ok("members", format!("{who} is {way}"));
     }
@@ -545,7 +591,7 @@ fn check_member(peer: &PeerReport, words: &mut Words) -> Finding {
 
 /// Nothing here claims that a firewall blocks something, because no system says so.
 fn check_firewall(firewall: &Firewall, status: &StatusReport, words: &mut Words) -> Finding {
-    let direct = |peer: &PeerReport| peer.path.is_some_and(|path| !path.relayed);
+    let direct = |peer: &PeerReport| peer.path.as_ref().is_some_and(|path| !path.relayed);
     match firewall {
         Firewall::Off => ok("firewall", "the firewall of the system is off"),
         Firewall::Unknown(_) if !status.peers.is_empty() && status.peers.iter().all(direct) => {
@@ -616,7 +662,7 @@ mod tests {
     use rclinc_core::{DeviceName, Pause};
 
     use super::*;
-    use crate::control::{ClipboardReport, PathReport, RelayReport};
+    use crate::control::{ClipboardReport, RelayReport};
 
     const NAME: &str = "Büro \"PC\"";
     const HOME: &str = "/home/someone";
@@ -634,6 +680,10 @@ mod tests {
             online: Some(relayed.is_some()),
             path: relayed.map(|relayed| PathReport {
                 relayed,
+                remote: match relayed {
+                    true => "relay.someone.example".to_owned(),
+                    false => format!("192.0.2.77:{byte}"),
+                },
                 rtt: Duration::from_millis(1),
             }),
             address: None,
@@ -663,10 +713,12 @@ mod tests {
                 ignored: 0,
                 direction: Direction::Both,
                 pause: None,
+                public_blocked: false,
             },
             addresses: vec!["192.0.2.1:7420".parse().unwrap()],
             mdns: true,
             dns: true,
+            dns_reached: Some(true),
             relay: true,
             relays: vec![RelayReport {
                 url: "https://relay.someone.example/".to_owned(),
@@ -735,6 +787,7 @@ mod tests {
             "extension",
             "sync",
             "network",
+            "dns",
             "members",
             "firewall",
             "clock",
@@ -896,6 +949,7 @@ mod tests {
                 }
             });
             expect(&facts, "network", Warn, "relay NOT CONNECTED");
+            expect(&facts, "network", Warn, "ask its IT department");
         }
         let quiet = |daemon: &mut Diagnosis| {
             (daemon.mdns, daemon.dns, daemon.relay) = (false, false, false);
@@ -911,6 +965,43 @@ mod tests {
     }
 
     #[test]
+    fn the_public_dns_service_has_to_be_reached_if_it_is_used() {
+        let with =
+            |dns, reached| running(|daemon| (daemon.dns, daemon.dns_reached) = (dns, reached));
+        expect(&with(true, Some(true)), "dns", Good, "is registered");
+        expect(&with(true, None), "dns", Good, "not known yet");
+        expect(&with(false, None), "dns", Good, "is not used");
+        let blocked = with(true, Some(false));
+        let (_, text) = look(&blocked, "dns");
+        // In this order.
+        let mut rest = text.as_str();
+        for part in [
+            "CANNOT REACH the public DNS service",
+            "firewall or security software",
+            "same local network still find each other",
+            "in other networks may not find this one",
+            "`discovery.dns` and the relay",
+            "relay of your own",
+            "`rclinc peers set-addr`",
+            "ask its IT department",
+        ] {
+            let at = rest.find(part);
+            assert!(at.is_some(), "{part}: {text}");
+            rest = &rest[at.unwrap()..];
+        }
+        expect(&blocked, "dns", Warn, "");
+
+        // Neither is wanted, so neither is missed.
+        let quiet = running(|daemon| {
+            (daemon.dns, daemon.dns_reached, daemon.relay) = (false, None, false);
+            daemon.relays.clear();
+        });
+        for check in ["network", "dns"] {
+            expect(&quiet, check, Good, "");
+        }
+    }
+
+    #[test]
     fn every_member_is_judged() {
         let facts = running(|daemon| {
             let mut hinted = peer(5, None);
@@ -921,8 +1012,8 @@ mod tests {
         let (levels, text) = look(&facts, "members");
         assert_eq!(levels, [Good, Good, Warn, Warn]);
         for part in [
-            "is connected directly",
-            "is connected through a relay",
+            "is connected directly, 192.0.2.77:2\n",
+            "is connected through a relay, relay.someone.example\n",
             "is offline, and no address is set",
             "is offline; set address 192.0.2.5:1",
         ] {
@@ -1023,7 +1114,7 @@ mod tests {
             let (mut near, mut far) = (peer(3, None), peer(4, None));
             near.address = Some("192.0.2.1:9999".parse().unwrap());
             far.address = Some("[2001:db8::7]:1".parse().unwrap());
-            daemon.status.peers = vec![near, far, peer(3, Some(true))];
+            daemon.status.peers = vec![near, far, peer(3, Some(true)), peer(3, Some(false))];
             let clipboard = daemon.status.clipboard.as_mut().unwrap();
             clipboard.degraded = Some(format!(
                 "cannot open {HOME}/x: refused by 192.0.2.1:80, 2001:db8::7. ({})",
@@ -1040,6 +1131,7 @@ mod tests {
             "192.0.2.1",
             "2001:db8",
             "someone",
+            "192.0.2.77",
             &id(3).short(),
             &id(4).short(),
         ] {
@@ -1058,8 +1150,10 @@ mod tests {
             ),
             ("listening on <address-1>:7420, <address-2>:7420", 1),
             ("by <address-1>:80, <address-2>. (<device-1>)", 1),
-            ("<device-1>", 3),
-            ("<name-1>", 3),
+            ("<device-1>", 4),
+            ("<name-1>", 4),
+            ("connected directly, <address-3>:3", 1),
+            ("connected through a relay, <relay-1>", 1),
             ("<home>/", 2),
             ("connected to <relay-1>", 1),
         ] {

@@ -22,7 +22,10 @@ use rclinc_core::{
     ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
     PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, parse_address,
 };
-use tracing_subscriber::{fmt::writer::BoxMakeWriter, util::SubscriberInitExt};
+use rclinc_net::{NetConfig, PublicDns};
+use tracing_subscriber::{
+    fmt::writer::BoxMakeWriter, layer::SubscriberExt, util::SubscriberInitExt,
+};
 
 use crate::{
     Daemon, DaemonSetup, DataDir,
@@ -308,8 +311,9 @@ pub fn main() -> anyhow::Result<()> {
         BoxMakeWriter::new(io::stderr)
     };
     let with_colours = io::stderr().is_terminal();
-    log.subscriber(writer, with_colours, repetitions.clone())
-        .init();
+    let public_dns = PublicDns::default();
+    let subscriber = log.subscriber(writer, with_colours, repetitions.clone());
+    subscriber.with(public_dns.layer()).init();
     log.warn();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     if let Some(repetitions) = repetitions.clone() {
@@ -322,7 +326,7 @@ pub fn main() -> anyhow::Result<()> {
     }
     let result = runtime.block_on(async {
         match cli.command {
-            Subcommands::Daemon => run_daemon(&data_dir).await,
+            Subcommands::Daemon => run_daemon(&data_dir, public_dns).await,
             Subcommands::Pair {
                 command: PairCommand::Start,
             } => sponsor(&data_dir).await,
@@ -696,7 +700,7 @@ impl<W: Write> Drop for Countdown<W> {
     }
 }
 
-async fn run_daemon(path: &Path) -> anyhow::Result<()> {
+async fn run_daemon(path: &Path, public_dns: PublicDns) -> anyhow::Result<()> {
     let Ok(data_dir) = DataDir::open_patiently(path).await? else {
         bail!("a daemon is already running for {}", path.display());
     };
@@ -705,7 +709,10 @@ async fn run_daemon(path: &Path) -> anyhow::Result<()> {
     let setup = DaemonSetup {
         data_dir,
         clipboard: Box::new(move |on_change| rclinc_clipboard::open(&options, &on_change)),
-        network: config.network()?,
+        network: NetConfig {
+            public_dns,
+            ..config.network()?
+        },
         direction: config.sync.direction,
         notifier: config.notifier(),
     };
@@ -826,6 +833,12 @@ fn format_status(status: &StatusReport, now: u64) -> String {
             format!(", PAUSED for another {left}")
         }
     };
+    let public = if status.public_blocked {
+        "public     NOT REACHABLE, so devices in other networks may not find this one; see \
+         `rclinc doctor`\n"
+    } else {
+        ""
+    };
     let peers = status.peers.iter();
     let peers: String = peers
         .map(|peer| format!("member     {}  {}\n", peer.name, format_connection(peer)))
@@ -835,6 +848,7 @@ fn format_status(status: &StatusReport, now: u64) -> String {
          daemon     {daemon}\n\
          group      {group}\n\
          {peers}\
+         {public}\
          clipboard  {clipboard}\n\
          notify     {notify}\n\
          sync       {direction}{pause}\n\
@@ -871,13 +885,14 @@ fn format_peer(peer: &PeerReport) -> String {
 
 /// Whether and how a member is connected.
 fn format_connection(peer: &PeerReport) -> String {
-    match (peer.online, peer.path) {
+    match (peer.online, &peer.path) {
         (None, _) => "this device".to_owned(),
         (Some(false), _) => "offline".to_owned(),
         (Some(true), None) => "online".to_owned(),
         (Some(true), Some(path)) => {
             let kind = if path.relayed { "relay" } else { "direct" };
-            format!("online ({kind}, {:.1} ms)", path.rtt.as_secs_f64() * 1000.0)
+            let milliseconds = path.rtt.as_secs_f64() * 1000.0;
+            format!("online ({kind}, {}, {milliseconds:.1} ms)", path.remote)
         }
     }
 }
@@ -999,6 +1014,12 @@ mod tests {
             online: Some(online),
             path: path.map(|(relayed, micros)| PathReport {
                 relayed,
+                remote: if relayed {
+                    "relay.example"
+                } else {
+                    "192.0.2.8:7420"
+                }
+                .to_owned(),
                 rtt: Duration::from_micros(micros),
             }),
             address: (label == "far").then(|| "192.0.2.7:7420".parse().unwrap()),
@@ -1011,7 +1032,7 @@ mod tests {
         ];
         assert!(format_peer(&peers[1]).ends_with("  set address 192.0.2.7:7420\n"));
         assert!(!format_peer(&peers[0]).contains("address"));
-        assert!(format_peer(&peers[1]).contains("  far  online (relay, 85.0 ms)  "));
+        assert!(format_peer(&peers[1]).contains("  far  online (relay, relay.example, 85.0 ms)  "));
         let mut status = StatusReport {
             id: DeviceId::from_bytes([2; 32]),
             name: name("here"),
@@ -1029,12 +1050,20 @@ mod tests {
             ignored: 0,
             direction: Direction::Both,
             pause: None,
+            public_blocked: false,
         };
         let text = format_status(&status, 0);
+        assert!(!text.contains("public"));
+        status.public_blocked = true;
+        let blocked = format_status(&status, 0);
+        let line = "\npublic     NOT REACHABLE, so devices in other networks may not find this \
+                    one; see `rclinc doctor`\n";
+        assert_eq!(blocked.replacen(line, "\n", 1), text);
+        status.public_blocked = false;
         let expected = "\
             group      5 members, 3 of them connected\n\
-            member     near  online (direct, 1.2 ms)\n\
-            member     far  online (relay, 85.0 ms)\n\
+            member     near  online (direct, 192.0.2.8:7420, 1.2 ms)\n\
+            member     far  online (relay, relay.example, 85.0 ms)\n\
             member     switching  online\n\
             member     away  offline\n\
             clipboard  -\n\

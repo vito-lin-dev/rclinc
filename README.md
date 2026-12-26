@@ -185,7 +185,8 @@ nothing is sent, and `copy` then only writes to the clipboard here.
 `doctor` changes nothing, and ends with exit code 1 if a check fails. Its output never
 contains texts from the clipboard. With `--redact` it also hides ids, names, addresses and
 your home directory, so you can put it into a public bug report. Look through it before you
-do: it cannot recognise everything that is private to you.
+do: it cannot recognise everything that is private to you. `status` and `peers` show
+addresses, too, and have no such option.
 
 `status`, `peers`, `history`, `events` and `doctor` print JSON with `--json`, for scripts. The
 fields are described in [docs/JSON.md](docs/JSON.md); they are stable, unlike the text

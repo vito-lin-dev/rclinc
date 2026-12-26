@@ -57,6 +57,8 @@ async fn two_endpoints_join_and_exchange_items() {
     for (node, peer) in [(&a, &b), (&b, &a)] {
         let path = node.network.path(peer.engine.id()).unwrap();
         assert_eq!(path.kind, PathKind::Direct);
+        let there = peer.network.addresses();
+        assert_eq!(path.remote, there[0].to_string());
         assert!(path.rtt < PATIENCE);
         assert_eq!(node.network.path(key(9).id()), None);
     }

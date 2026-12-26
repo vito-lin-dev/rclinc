@@ -6,8 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tracing::{Event, Subscriber, callsite::Identifier};
-use tracing_subscriber::{Layer, layer::Context};
+use tracing::{Event, Metadata, Subscriber, callsite::Identifier};
+use tracing_subscriber::layer::{Context, Filter};
 
 use crate::logging::is_ours;
 
@@ -113,9 +113,13 @@ impl Repetitions {
     }
 }
 
-impl<S: Subscriber> Layer<S> for Repetitions {
+impl<S: Subscriber> Filter<S> for Repetitions {
+    fn enabled(&self, _metadata: &Metadata<'_>, _context: &Context<'_, S>) -> bool {
+        true
+    }
+
     /// Only asked about messages that the rules for the log let through.
-    fn event_enabled(&self, event: &Event<'_>, _context: Context<'_, S>) -> bool {
+    fn event_enabled(&self, event: &Event<'_>, _context: &Context<'_, S>) -> bool {
         let metadata = event.metadata();
         is_ours(metadata) || self.admit(metadata.callsite(), metadata.target())
     }

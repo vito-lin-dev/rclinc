@@ -98,6 +98,7 @@ fn status(report: &StatusReport) -> Value {
 }
 
 fn peer(peer: &PeerReport) -> Value {
+    let path = peer.path.as_ref();
     json!({
         "id": peer.id.to_string(),
         "name": peer.name.as_str(),
@@ -105,8 +106,9 @@ fn peer(peer: &PeerReport) -> Value {
         "introducer_revoked": peer.introducer_revoked,
         "this_device": peer.online.is_none(),
         "online": peer.online,
-        "path": peer.path.map(|path| if path.relayed { "relay" } else { "direct" }),
-        "rtt_ms": peer.path.map(|path| milliseconds(path.rtt)),
+        "path": path.map(|path| if path.relayed { "relay" } else { "direct" }),
+        "path_address": path.map(|path| &path.remote),
+        "rtt_ms": path.map(|path| milliseconds(path.rtt)),
         "address": peer.address.map(|address| address.to_string()),
     })
 }
@@ -171,6 +173,12 @@ mod tests {
         };
         let path = |relayed, micros| PathReport {
             relayed,
+            remote: if relayed {
+                "relay.example"
+            } else {
+                "192.0.2.9:7420"
+            }
+            .to_owned(),
             rtt: Duration::from_micros(micros),
         };
         vec![
@@ -202,6 +210,7 @@ mod tests {
             ignored: 15,
             direction: Direction::SendOnly,
             pause: Some(Pause { until: Some(16) }),
+            public_blocked: false,
         }
     }
 
@@ -313,6 +322,7 @@ mod tests {
             "this_device": false,
             "online": true,
             "path": "direct",
+            "path_address": "192.0.2.9:7420",
             "rtt_ms": 1,
             "address": "192.0.2.7:7420",
         });

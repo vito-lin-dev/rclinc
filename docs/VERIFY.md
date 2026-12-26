@@ -177,7 +177,7 @@ RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug rclinc daemon 2> rclinc-debug.log
 
    ```text
    group      2 members, 1 of them connected
-   member     mac-b  online (direct, 0.4 ms)
+   member     mac-b  online (direct, 192.0.2.7:7420, 0.4 ms)
    ```
 
 7. 複製會同步出去。macOS 後端每半秒檢查一次，所以等兩秒：
@@ -305,7 +305,7 @@ RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug rclinc daemon 2> rclinc-debug.log
    rclinc status
    ```
 
-   預期：`2 members, 1 of them connected`，而且對方那一行是 `online (direct, … ms)`。這裡關閉了 relay，所以不應該出現 `relay`。
+   預期：`2 members, 1 of them connected`，而且對方那一行是 `online (direct, <IP>:<port>, … ms)`。這裡關閉了 relay，所以不應該出現 `relay`。
 
 6. 在每一台複製一段文字，到另一台貼上。
 
@@ -357,7 +357,7 @@ RCLINC_LOG=debug RCLINC_LOG_DEPENDENCIES=debug rclinc daemon 2> rclinc-debug.log
    rclinc status
    ```
 
-   預期：先是 `online (relay, … ms)`，稍後變成 `online (direct, … ms)`。有些網路組合無法直接連線，會一直是 `relay`，這不是錯誤。**請記下兩次的結果與兩端的網路種類。**
+   預期：先是 `online (relay, <relay 的主機名稱>, … ms)`，稍後變成 `online (direct, <IP>:<port>, … ms)`。有些網路組合無法直接連線，會一直是 `relay`，這不是錯誤。**請記下兩次的結果與兩端的網路種類。**
 
 4. 在每一台複製一段文字，到另一台貼上。`relay` 與 `direct` 的時候各試一次。
 
@@ -586,7 +586,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
    rclinc peers
    ```
 
-   預期：第一台那一行是 `online (direct, … ms)`，結尾是 `set address <IP>:7420`。
+   預期：第一台那一行是 `online (direct, <IP>:<port>, … ms)`，結尾是 `set address <IP>:7420`。
 
 8. 在每一台複製一段文字，到另一台貼上。
 

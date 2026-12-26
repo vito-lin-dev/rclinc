@@ -13,7 +13,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 use tokio_stream::StreamExt;
 
-use crate::pairing::Nearby;
+use crate::{PublicDns, pairing::Nearby};
 
 /// Name under which devices announce themselves on the local network.
 const MDNS_SERVICE: &str = "rclinc";
@@ -55,6 +55,10 @@ pub struct NetConfig {
     pub mdns: bool,
     /// Publish and look up addresses through number 0's DNS service.
     pub dns: bool,
+    /// Another server for that, for tests. There is no setting for it.
+    pub dns_server: Option<String>,
+    /// Where [`Network::public_dns`](crate::Network::public_dns) gets its knowledge from.
+    pub public_dns: PublicDns,
     /// Relays to fall back to.
     pub relay: RelayChoice,
     /// Bind only this address instead of all interfaces.
@@ -68,6 +72,8 @@ impl Default for NetConfig {
         Self {
             mdns: true,
             dns: true,
+            dns_server: None,
+            public_dns: PublicDns::default(),
             relay: RelayChoice::Default,
             bind: None,
             known_addresses: None,
@@ -82,6 +88,8 @@ impl NetConfig {
         Self {
             mdns: false,
             dns: false,
+            dns_server: None,
+            public_dns: PublicDns::default(),
             relay: RelayChoice::Disabled,
             bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
             known_addresses: Some(known_addresses),
@@ -93,11 +101,20 @@ impl NetConfig {
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&key.to_bytes()))
             .relay_mode(self.relay.mode());
-        if self.dns {
-            builder = builder
-                .address_lookup(PkarrPublisher::n0_dns())
-                .address_lookup(PkarrResolver::n0_dns())
-                .address_lookup(DnsAddressLookup::n0_dns());
+        match &self.dns_server {
+            _ if !self.dns => {}
+            Some(server) => {
+                let wrong = |error| NetError::Start(format!("{server}: {error}"));
+                builder = builder
+                    .address_lookup(PkarrPublisher::builder(server.parse().map_err(wrong)?))
+                    .address_lookup(PkarrResolver::builder(server.parse().map_err(wrong)?));
+            }
+            None => {
+                builder = builder
+                    .address_lookup(PkarrPublisher::n0_dns())
+                    .address_lookup(PkarrResolver::n0_dns())
+                    .address_lookup(DnsAddressLookup::n0_dns());
+            }
         }
         if let Some(known) = &self.known_addresses {
             builder = builder.address_lookup(known.clone());

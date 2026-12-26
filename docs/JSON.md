@@ -73,6 +73,7 @@ does not. Each member:
 | `this_device` | boolean | Whether it is this device |
 | `online` | boolean or null | Whether we are synchronised with it now; `null` for this device |
 | `path` | string or null | `direct` or `relay`; `null` while offline or not known yet |
+| `path_address` | string or null | Where that path leads: address and port of the member, or the host name of the relay |
 | `rtt_ms` | number or null | Time to the member and back, rounded down, so it can be 0 |
 | `address` | string or null | The address set by hand, `<ip>:<port>` or `[<ip>]:<port>` |
 
@@ -120,7 +121,7 @@ the command then ends with exit code 1. Each check:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `checks` | array | All results. Without a daemon, those that need one are missing |
-| `check` | string | `version`, `daemon`, `key`, `control`, `settings`, `clipboard`, `extension`, `sync`, `network`, `members`, `firewall` or `clock`. There is one `members` for each other member |
+| `check` | string | `version`, `daemon`, `key`, `control`, `settings`, `clipboard`, `extension`, `sync`, `network`, `dns`, `members`, `firewall` or `clock`. There is one `members` for each other member |
 | `level` | string | `ok`, `warn` or `fail` |
 | `text` | string | What was found, for people |
 | `advice` | string or null | What to do about it, for people; `null` if it is `ok` |
