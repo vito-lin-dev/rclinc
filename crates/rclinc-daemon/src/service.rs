@@ -221,13 +221,11 @@ pub(crate) struct Running {
     definition: String,
 }
 
-/// Finds it, if there is one. `is_default` tells whether a daemon uses `data_dir` unless it
-/// is told otherwise. Only then can a definition that says nothing clear be meant: stopping
-/// the wrong service would be worse than overlooking one, whose daemon ends when asked.
+/// Finds it, if there is one. For `is_default`, see [`Service::is_probably_ours`].
 pub(crate) fn running(data_dir: &Path, is_default: bool) -> anyhow::Result<Option<Running>> {
     let service = describe(data_dir, own_program()?)?;
     let definition = definition(&service)?;
-    let definition = definition.filter(|text| service.is_ours(text).unwrap_or(is_default));
+    let definition = definition.filter(|text| service.is_probably_ours(text, is_default));
     Ok(definition.map(|definition| Running {
         service,
         definition,

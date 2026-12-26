@@ -251,6 +251,18 @@ impl Service {
         }
     }
 
+    /// Whether to stop and start the service for work on our data directory, also if
+    /// [`Self::is_ours`] cannot tell. `is_default` says whether a daemon uses this directory
+    /// unless it is told otherwise.
+    ///
+    /// Stopping the service of another directory would be worse than overlooking ours, whose
+    /// daemon ends when it is asked. On Windows, only the daemon of our directory is stopped
+    /// anyway, and paths with other letters are never recognised.
+    pub fn is_probably_ours(&self, definition: &str, is_default: bool) -> bool {
+        let is_harmless = is_default || self.manager == Manager::RunKey;
+        self.is_ours(definition).unwrap_or(is_harmless)
+    }
+
     /// Succeeds as long as the manager knows the service. Only launchd needs time to
     /// forget it, and refuses to load it again before that.
     pub fn loaded(&self) -> Option<CommandLine> {
@@ -604,6 +616,26 @@ mod tests {
         for unclear in ["\"C:\\\u{fffd}\\x.exe\" \"/data\"", ""] {
             let steps = windows.start(unclear).unwrap();
             assert_eq!(steps, [Step::Start(command(&own, &["/data"]))]);
+        }
+    }
+
+    #[test]
+    fn an_unclear_service_is_only_stopped_if_that_does_no_harm() {
+        let unclear = "\"C:\\rclinc-background.exe\" \"C:\\\u{fffd}\u{fffd}\"";
+        for (manager, of_another) in [
+            (
+                launchd(),
+                "<string>--data-dir</string><string>/other</string>",
+            ),
+            (Manager::Systemd, "--data-dir \"/other\""),
+            (Manager::RunKey, "\"C:\\rclinc-background.exe\" \"/other\""),
+        ] {
+            let on_windows = manager == Manager::RunKey;
+            let service = service(manager, "/bin/rclinc", "/資料");
+            assert!(!service.is_probably_ours(of_another, true));
+            assert!(!service.is_probably_ours(of_another, false));
+            assert!(service.is_probably_ours(unclear, true));
+            assert_eq!(service.is_probably_ours(unclear, false), on_windows);
         }
     }
 

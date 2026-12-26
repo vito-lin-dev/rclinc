@@ -486,7 +486,10 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   is the one next to the program if its path has letters that `reg` does not print reliably.
 - **`reset` leaves a service alone whose data directory it cannot recognise**, unless it is
   about the default directory. Its daemon is then asked to end like one started by hand; if
-  the service starts it again at once, the files are locked and nothing is deleted.
+  the service starts it again at once, the files are locked and nothing is deleted. On
+  Windows it is used nevertheless: `reg` does not print a path with other letters reliably,
+  so such a service is never recognised, and only the daemon of the named directory is
+  stopped there in any case.
 - **The daemon empties the log instead of opening it itself** (D67). The service opens it, so
   that errors before the daemon runs and crashes end up in it as well. For systemd, `append:`
   is documented to open the file in append mode, and Windows only lets a handle with
