@@ -8,6 +8,8 @@
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod gnome;
+#[cfg(any(windows, test))]
+mod line_breaks;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

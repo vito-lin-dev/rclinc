@@ -398,6 +398,7 @@ which is UDP port 5353.
 - Only plain text up to 1 MiB is shared. Images and files are ignored.
 - What was in the clipboard before the daemon started is not shared.
 - **Windows:** of several texts copied within a tenth of a second, only the last one is shared.
+  Line breaks (`\r\n`) are converted to those of the other systems (`\n`), and back.
 - `rclinc status` shows `degraded` and a reason if a backend works only partially.
 - **Linux:** the text disappears from the clipboard when the daemon stops, because
   on Linux the program that provided a text also has to hand it out.

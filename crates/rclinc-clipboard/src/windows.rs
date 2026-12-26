@@ -35,6 +35,7 @@ use windows_sys::Win32::{
 
 use crate::{
     BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError,
+    line_breaks::{OwnWrite, meaning},
     testing::Marking,
 };
 
@@ -170,8 +171,9 @@ struct Listener {
     window: HWND,
     formats: Formats,
     exclude_from_history: bool,
-    /// Our last write and the sequence number it led to.
-    own_write: Option<(u32, ClipText)>,
+    /// Our last write and the sequence number it led to, as long as nothing else has been
+    /// copied since.
+    own_write: Option<(u32, OwnWrite)>,
     /// When the first change happened that we have not read yet.
     unread_since: Option<Instant>,
 }
@@ -234,6 +236,21 @@ pub(crate) fn copy_like_others(text: &str, marking: Marking) -> Result<(), Strin
         clipboard.set(TEXT_FORMAT, &bytes)
     };
     let result = copy();
+    // SAFETY: the window belongs to this thread and is not used afterwards.
+    unsafe { DestroyWindow(window) };
+    result
+}
+
+/// Pastes the way other programs do.
+pub(crate) fn paste_like_others() -> Result<String, String> {
+    let window = create_window()?;
+    let paste = || {
+        let bytes = OpenedClipboard::open(window)?.data(TEXT_FORMAT);
+        bytes
+            .map(|bytes| decode_text(&bytes))
+            .ok_or("there is no text".to_owned())
+    };
+    let result = paste();
     // SAFETY: the window belongs to this thread and is not used afterwards.
     unsafe { DestroyWindow(window) };
     result
@@ -363,9 +380,12 @@ impl Listener {
         let clipboard = OpenedClipboard::open(self.window)?;
         // SAFETY: the function has no preconditions.
         let sequence = unsafe { GetClipboardSequenceNumber() };
-        if let Some((own, text)) = self.own_write.take()
-            && own == sequence
+        let own_write = self.own_write.take();
+        if let Some((own, write)) = &own_write
+            && *own == sequence
         {
+            let text = write.text().clone();
+            self.own_write = own_write;
             return Ok(Some(ClipboardChange {
                 text,
                 sensitivity: Sensitivity::NotSensitive,
@@ -386,14 +406,19 @@ impl Listener {
         let bytes = clipboard
             .data(TEXT_FORMAT)
             .ok_or("cannot read the clipboard text")?;
+        let read = ClipText::new(decode_text(&bytes));
+        // The same content again, for example from a clipboard manager, is no new copy.
+        self.own_write = own_write.filter(|(_, own)| own.is(read.as_str()));
+        let own = self.own_write.as_ref().map(|(_, own)| own);
         Ok(Some(ClipboardChange {
-            text: ClipText::new(decode_text(&bytes)),
+            text: meaning(read, own),
             sensitivity: Sensitivity::NotSensitive,
         }))
     }
 
     fn write(&mut self, text: &ClipText) -> Result<(), String> {
-        let units = wide(text.as_str());
+        let own = OwnWrite::new(text);
+        let units = wide(own.on_clipboard());
         let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_ne_bytes()).collect();
         let clipboard = OpenedClipboard::open(self.window)?;
         clipboard.empty()?;
@@ -406,7 +431,7 @@ impl Listener {
         drop(clipboard);
         // SAFETY: the function has no preconditions.
         let sequence = unsafe { GetClipboardSequenceNumber() };
-        self.own_write = Some((sequence, text.clone()));
+        self.own_write = Some((sequence, own));
         Ok(())
     }
 }

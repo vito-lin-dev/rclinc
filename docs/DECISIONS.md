@@ -535,3 +535,13 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   are now one change, so a marked text no longer counts twice as `sensitive`. The price is
   that of several texts copied within 100 ms only the last one is shared. What the daemon
   asks for meanwhile waits until the change has been read, so the order stays the same.
+- **On Windows, line breaks are converted at the clipboard.** A `\r\n` read there becomes `\n`,
+  and a `\n` written there becomes `\r\n` unless a `\r` precedes it already. A lone `\r`
+  stays. Texts copied on Windows used to arrive elsewhere with a `\r` at the end of each line,
+  and older programs on Windows showed those of others in a single line. Neither the protocol
+  nor the other platforms change, and `rclinc push` still sends exactly what it gets.
+- **A text that comes back from the clipboard of Windows as we have written it is still the
+  original text**, not one with other line breaks. Otherwise a text from another device that
+  contains `\r\n` would pass for a new copy and be sent again. The sequence number tells our own
+  write from others. If something puts the same content there once more, which changes the
+  number, the content is compared. Only another text ends this.

@@ -163,3 +163,25 @@ fn a_change_is_reported_before_what_was_asked_for_after_it() {
     assert_eq!(clipboard.next().text.as_str(), "RCLINC_TEST_MARKER_second");
     assert_eq!(clipboard.next().text, own);
 }
+
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[cfg(windows)]
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn line_breaks_become_those_of_windows_and_back() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    let remote = "RCLINC_TEST_MARKER_1\n2\r\n3\r4";
+    let on_windows = "RCLINC_TEST_MARKER_1\r\n2\r\n3\r4";
+    clipboard.backend.write(&ClipText::new(remote)).unwrap();
+    assert_eq!(clipboard.next().text.as_str(), remote);
+    assert_eq!(rclinc_clipboard::testing::paste().unwrap(), on_windows);
+
+    // Something puts the same content there once more, for example a clipboard manager.
+    let _copied = copy(on_windows, Marking::None).unwrap();
+    assert_eq!(clipboard.next().text.as_str(), remote, "still that text");
+
+    let _copied = copy("RCLINC_TEST_MARKER_a\r\nb", Marking::None).unwrap();
+    assert_eq!(clipboard.next().text.as_str(), "RCLINC_TEST_MARKER_a\nb");
+}

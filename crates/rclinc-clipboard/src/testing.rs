@@ -36,6 +36,12 @@ pub fn copy(text: &str, marking: Marking) -> Result<Copied, String> {
     ));
 }
 
+/// The text on the clipboard, as another program gets it.
+#[cfg(windows)]
+pub fn paste() -> Result<String, String> {
+    crate::windows::paste_like_others()
+}
+
 /// Like [`copy`], but promises the text first and hands it over a moment later, as many
 /// programs do on Windows. Fails if somebody keeps the clipboard open in between.
 #[cfg(windows)]
