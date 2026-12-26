@@ -7,7 +7,7 @@
 use std::{
     ffi::OsString,
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     panic,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -96,7 +96,7 @@ impl Rotation {
         if length == 0 || length.saturating_add(bytes) <= self.too_long {
             return false;
         }
-        let done = rotate(&self.path).is_ok();
+        let done = rotate(&self.path, self.limit).is_ok();
         self.too_long = match done {
             true => self.limit,
             false => length.saturating_add(self.limit),
@@ -105,21 +105,33 @@ impl Rotation {
     }
 }
 
-/// Moves what is in the log to the old one, which is replaced.
-fn rotate(path: &Path) -> io::Result<()> {
+/// Moves the last `limit` bytes of the log to the old one, which is replaced. The log of a
+/// version that knew no limit may be much longer.
+fn rotate(path: &Path, limit: u64) -> io::Result<()> {
     let mut old = OsString::from(path);
     old.push(".1");
+    let old = PathBuf::from(old);
     match fs::remove_file(&old) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
         _ => {}
     }
-    // With the same permissions.
-    if let Err(error) = fs::copy(path, &old) {
+    if let Err(error) = copy_end(path, &old, limit) {
         let _ = fs::remove_file(&old);
         return Err(error);
     }
     File::options().write(true).open(path)?.set_len(0)?;
     platform::rewind_stderr(path)
+}
+
+/// Copies the last `limit` bytes to a new file with the same permissions.
+fn copy_end(path: &Path, new: &Path, limit: u64) -> io::Result<()> {
+    let mut log = File::open(path)?;
+    let metadata = log.metadata()?;
+    let mut copy = File::create_new(new)?;
+    copy.set_permissions(metadata.permissions())?;
+    log.seek(SeekFrom::Start(metadata.len().saturating_sub(limit)))?;
+    io::copy(&mut log.take(limit), &mut copy)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -153,6 +165,19 @@ mod tests {
         // A message that is too long on its own is still written.
         assert!(write("a rather long message"));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn only_the_end_of_a_log_from_before_the_limit_is_kept() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("daemon.log");
+        fs::write(&path, "written by an older version").unwrap();
+        assert!(Rotation::new(path.clone(), 10).make_room(0));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "");
+        let old = directory.path().join("daemon.log.1");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "er version");
+        let permissions = |path| fs::metadata(path).unwrap().permissions();
+        assert_eq!(permissions(&old), permissions(&path));
     }
 
     #[test]

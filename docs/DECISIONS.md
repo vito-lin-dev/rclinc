@@ -502,6 +502,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The log is also checked when the daemon starts**, because what a daemon writes that
   cannot start does not pass through the logging. This is the only file that a daemon may
   touch that then refuses its key and state (S23).
+- **Of a log that is longer than the limit, only the end is kept.** Versions without a limit
+  may leave one of any size, and a copy of all of it could fill the disk.
 - **If the log cannot be copied, it is not emptied**, and the next attempt comes after another
   5 MiB.
 - **The same source of a message is the same line of code, not the same module** (D67). Five

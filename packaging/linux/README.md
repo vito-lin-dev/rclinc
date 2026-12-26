@@ -46,7 +46,7 @@ systemctl --user restart rclinc.service
 ```
 
 `rclinc service status` shows where the log is. It contains device ids and names, but no
-texts. Nothing ever shortens it; delete it while the daemon is stopped if it gets too long.
+texts. It is limited to 5 MiB, and as much in `daemon.log.1`.
 
 If `rclinc status` shows `none` or `degraded` for the clipboard, the daemon does not know
 your display. Compare this with the same variables in a terminal:
