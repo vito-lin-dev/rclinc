@@ -78,6 +78,7 @@ Linux 與 Windows 取自 CI 執行編號 51972470819 的「Tests」步驟。那�
 | --- | --- | --- |
 | `a_written_text_is_reported_back`、`a_text_marked_by_another_program_is_sensitive`、`a_text_without_a_mark_is_not_sensitive` | 會覆蓋真實的剪貼簿 | 三個平台的 CI，每次推送都執行（「Real clipboard」步驟）。Linux 上是 Xvfb 裡的 X11 後端 |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 同上，只有 X11 會發生 | Linux 的 CI |
+| `a_program_that_copies_in_two_steps_is_not_disturbed`、`a_change_is_reported_before_what_was_asked_for_after_it`、`line_breaks_become_those_of_windows_and_back` | 同上，只在 Windows | Windows 的 CI，以及 Windows 11 ARM64 虛擬機（模擬執行 x64 版，不是實體電腦） |
 | `the_service_starts_and_stops_the_daemon` | 會改變這台電腦登入時啟動的程式 | 三個平台的 CI，每次推送都執行（「Real service」步驟） |
 | `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 會取代桌面接收通知 | Linux 的 CI，在獨立的 D-Bus 上（「Notifications」步驟） |
 | `a_wrong_address_can_be_corrected`、`a_wrong_address_does_not_keep_a_device_from_being_found` | 各要一分多鐘 | 開發機（macOS） |
@@ -103,7 +104,7 @@ GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行�
 | S8 | 私鑰受到保護 | 有 | 有 | 有 | Unix 檢查檔案權限 0600；Windows 檢查存取控制清單只有目前的使用者 |
 | S9 | 配對視窗與短碼 | 有 | 有 | 有 | |
 | S10 | D-Bus 介面不能讀取剪貼簿 | 有 | 有 | 不適用 | 只用於 GNOME。以點對點連線測試，不是真實的 session bus |
-| S11 | 控制通道只限同一個使用者 | 有 | 有 | 有 | Unix 檢查 socket 與目錄的權限；Windows 檢查 named pipe 的存取控制清單。都沒有以第二個帳號實測 |
+| S11 | 控制通道只限同一個使用者 | 有 | 有 | 有 | Unix 檢查 socket 與目錄的權限；Windows 檢查 named pipe 的存取控制清單。Windows 另外在虛擬機中以第二個帳號實測過，macOS 與 Linux 沒有 |
 | S12 | 竄改的成員紀錄整筆丟棄 | 有 | 有 | 有 | |
 | S13 | 盡力把文字所在的記憶體歸零 | 沒有 | 沒有 | 沒有 | 規格指定以程式碼審查確認 |
 | S14 | 時間戳不重複使用，先儲存再送出 | 有 | 有 | 有 | |

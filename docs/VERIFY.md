@@ -24,6 +24,31 @@
 
 ## 目前的實測結果
 
+### 2026-12-27：Windows 虛擬機
+
+**這是虛擬機，不是實體 Windows 電腦。** Mac（Apple silicon）上的 UTM 執行 Windows 11 專業版 26H2（ARM64），以模擬方式執行 x64 的 release 版，版本是 `0d18c75`。另一台裝置是同一台 Mac 上的隔離 daemon，使用獨立的資料目錄，`backend = "none"`，所以 Mac 端的文字以 `rclinc push` 送出、以 `rclinc history --show` 查看，沒有經過 Mac 的剪貼簿。兩邊都關閉 mDNS、公用 DNS 與 relay。
+
+UTM 的剪貼簿共享由 VM 內的 `SPICE VDAgent` 服務負責。系統事件紀錄顯示，它在 2026-12-26 22:59 安裝，23:03 停用；第一次桌面剪貼簿測試是 23:52，所以先前的測試都不受影響。這次測試前再確認過：服務是停用的，rclinc 沒有執行時，在 Mac 複製的文字沒有出現在 VM，反方向也沒有。
+
+| 項目 | 結果 |
+| --- | --- |
+| rclinc 執行時其他程式能不能複製（`scripts/windows/clipboard-contention.ps1`，各 30 次） | 修正前（`aea7850`，debug 版）：`Set-Clipboard` 失敗 25 次，.NET 失敗 18 次。修正後：都是 0 次，與沒有 rclinc 時相同 |
+| `Set-Clipboard` 與 .NET 複製各 20 次 | 全部成功，每一筆都進入歷史並送到 Mac |
+| 敏感內容計數 | Windows 定義的三種標記各複製一次，`sensitive` 各加一（修正前會加二），歷史中沒有那些文字。以測試程式標記，不是真正的密碼管理工具 |
+| Windows 到 Mac，多行文字 | `\r\n` 變成 `\n`，單獨的 `\r`、中文、emoji 與 Tab 不變。Windows 自己的剪貼簿沒有被改動 |
+| Mac 到 Windows，多行文字 | `\n` 在剪貼簿上是 `\r\n`，原本就是 `\r\n` 的沒有變成 `\r\r\n` |
+| Mac 送出的文字本身含有 `\r\n` | 沒有回圈：兩邊各只有一筆，剪貼簿沒有再被寫入。在 Windows 把同樣的內容再複製一次，仍是同一筆 |
+| 記事本 | Ctrl+V 貼上多行文字，再以 Ctrl+C 複製，仍是同一筆；加上一行之後是新的一筆，存檔的換行是 `\r\n` |
+| 超過 1 MiB | 沒有同步，`too large` 加一 |
+| 配對與連線 | 以配對碼加 `--peer <ID>@<IP>:<埠>` 成功，`direct`，約 2 到 14 毫秒 |
+| 重新開機後自動啟動 | 成功。`rclinc service install` 之後重新開機，VM 自動登入，daemon 在開機約 20 秒後啟動並自己連回 Mac，兩個方向都能同步 |
+
+2026-12-26 在同一台 VM 上以修正前的版本 `aea7850` 測過，之後沒有重做：第二個一般帳號無法使用 daemon 的控制通道，也讀不到 `identity.key`。
+
+**公用網路會擋連入。** VM 的網路被 Windows 歸類為公用網路。Mac 主動連 Windows 會失敗，由 Windows 主動連 Mac 則成功。見 README 的「Firewall」。
+
+沒有測到：實體 Windows 電腦、原生 ARM64 版、x64 的 Windows、不同網路之間、經由 relay、mDNS、允許連入之後由對方撥入、瀏覽器與 Office、真正的密碼管理工具、Win+V 與 `exclude_from_history`、需要輸入密碼的登入、登出再登入。
+
 ### 2026-12-26
 
 由專案擁有者提供。一台 macOS 27.2.1（Apple silicon）與一台 GNOME Shell 46.0 的 Linux，兩台都以 `cargo install --rev aea7850` 安裝，也就是發佈前修正**之前**的版本。
@@ -46,7 +71,7 @@
 沒有通過或沒有測到：
 
 - **內容實際經由 relay 傳送：沒有觀察到。** 每一次都成功建立直連。
-- **Windows：仍然沒有實機結果。** 在一台公司管理的電腦上嘗試時，Symantec Endpoint Protection 切斷了對 `dns.iroh.link` 的連線，並顯示 `[SID: 29565] URL Reputation: Webpulse Bad Reputation Domain Request` 的警告。測試在配對之前停止，沒有同步過任何內容。
+- **Windows：仍然沒有實體電腦的結果。** 在一台公司管理的電腦上嘗試時，Symantec Endpoint Protection 切斷了對 `dns.iroh.link` 的連線，並顯示 `[SID: 29565] URL Reputation: Webpulse Bad Reputation Domain Request` 的警告。測試在配對之前停止，沒有同步過任何內容。
 
 ### 2026-12-25
 
@@ -75,7 +100,7 @@
 
 專案擁有者另外回報（macOS 27.2.1、Apple silicon、在本機編譯且沒有簽章的執行檔）：手動啟動與由 launchd 啟動時，都沒有出現防火牆或剪貼簿的詢問，重新編譯並更換執行檔之後也沒有；這台 Mac 與同一個區網的 Linux 可以雙向同步。**這不能說明兩件事：連線是由哪一方撥出的，以及從網路下載的執行檔會怎麼樣。**
 
-兩次都還沒有實測：強制結束後的自動重啟、經由 relay 傳送、X11、其他 Wayland 桌面、Windows、第 1 部分的隔離測試、第 7 部分、第 10 部分中 `cargo install` 以外的方式，以及第 8、9、11 到 14 部分中上面沒有列出的步驟。發佈前的修正（第 15 部分）還沒有在兩台機器之間試過。
+macOS 與 GNOME 的兩次都還沒有實測：強制結束後的自動重啟、經由 relay 傳送、X11、其他 Wayland 桌面、Windows（後來在虛擬機測過，見上面）、第 1 部分的隔離測試、第 7 部分、第 10 部分中 `cargo install` 以外的方式，以及第 8、9、11 到 14 部分中上面沒有列出的步驟。發佈前的修正（第 15 部分）還沒有在兩台機器之間試過。
 
 ## 失敗時要收集的資訊
 
@@ -473,7 +498,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 ### 後端
 
-1. 建置與測試。這在開發過程中沒有做過：
+1. 建置與測試。CI 每次都執行，也在虛擬機中做過（2026-12-26，`aea7850`），沒有在實體電腦上做過：
 
    ```powershell
    cargo build --release; cargo test --workspace
@@ -499,10 +524,30 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
    Set-Clipboard "verify: copied"; Start-Sleep 1; .\target\release\rclinc.exe history --show
    ```
 
-   預期：第一筆是 `verify: copied`。再從瀏覽器與 Office 各複製一段多行文字，確認換行正確。
-5. 從另一台已配對的裝置執行 `rclinc push`，然後 `Get-Clipboard` 顯示該文字，歷史中只有一筆。
+   預期：第一筆是 `verify: copied`。再從瀏覽器與 Office 各複製一段多行文字，在另一台貼上，確認換行正確。
+5. 從另一台已配對的裝置送出含有兩種換行的文字：
+
+   ```bash
+   printf 'verify: a\r\nb\nc' | rclinc push
+   ```
+
+   預期：在 Windows 執行 `Get-Clipboard` 顯示三行，貼到記事本也是三行；兩台的歷史中都只有一筆。
 6. 從密碼管理工具複製一組不重要的密碼。預期：`dropped` 的 `sensitive` 加一，歷史不變。
 7. 按 Win+V。預期：收到的文字預設會出現在 Windows 的剪貼簿歷史中。在 `config.toml` 的 `[windows]` 設定 `exclude_from_history = true` 並重新啟動後，新收到的文字不再出現。
+
+### 其他程式能不能正常複製
+
+先停止 rclinc。這支腳本會覆蓋剪貼簿，自己啟動使用暫存資料目錄的 daemon，結束時關閉：
+
+```powershell
+.\scripts\windows\clipboard-contention.ps1 .\target\release\rclinc.exe
+```
+
+預期：失敗次數都是 0，標記的文字算一次，不在歷史中。PowerShell 不允許執行腳本時，在前面加上 `powershell -ExecutionPolicy Bypass -File`。
+
+### 公用網路
+
+`Get-NetConnectionProfile` 的 `NetworkCategory` 是 `Public` 時，Windows 預設會擋住連入的封包，README 中只限 `Private` 的防火牆規則也不適用。這時只有 Windows 主動連到對方才能直連；兩台 Windows 都在公用網路時，彼此無法直連。自己家裡的網路可以在「設定 → 網路和網際網路」的網路內容改為「私人網路」，別人的網路請保持公用。
 
 ### 控制通道的權限
 

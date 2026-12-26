@@ -16,18 +16,18 @@ devices can be mixed.
 
 | Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows |
 | --- | --- | --- | --- | --- |
-| Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
-| Direct connection in the same local network | Real devices | Real devices | Only automated tests | Only automated tests |
-| Pairing with a code | Real devices | Real devices | Only automated tests | Only automated tests |
+| Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Virtual machine |
+| Direct connection in the same local network | Real devices | Real devices | Only automated tests | Virtual machine |
+| Pairing with a code | Real devices | Real devices | Only automated tests | Virtual machine, with `--peer` |
 | Connecting across networks | Real devices, never through a relay | Real devices, never through a relay | Only automated tests | Only automated tests |
-| Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
+| Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Virtual machine |
 | Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Revoking a device and pairing it again | Real devices | Real devices | Only automated tests | Only automated tests |
 | `pause` | Real devices | Real devices | Only automated tests | Only automated tests |
 | Addresses set by hand, `copy`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Own relay | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| `service install`, starting at login | Real devices | Real devices | Real service on CI | Real service on CI |
+| Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Virtual machine |
+| `service install`, starting at login | Real devices | Real devices | Real service on CI | Virtual machine |
 | `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests |
 | Desktop notifications | Real devices: the one of `doctor --notify` | Real devices: the one of `doctor --notify` | Real message bus on CI | Not available |
 | `reset`, `pair join --name`, starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
@@ -38,18 +38,21 @@ devices can be mixed.
   same local network, in one without internet access, and across two home networks. That was
   the version before the messages of `pair`, `doctor` and `status` were extended and the log
   got a limit.
-- **Windows has not been used on a real device yet.** One attempt, on a computer managed by
-  a company, ended before pairing: its security software cut the connection to iroh's public
-  DNS service.
+- **Virtual machine:** Windows 11 for ARM64 in UTM on a Mac, on 2026-12-26 and 2026-12-27, which
+  ran the x64 build by emulation. **This is not a physical Windows computer.** The clipboard
+  sharing of UTM was off. The only other device was the Mac it runs on, with a stand-in for
+  the clipboard there. Marked texts came from a test program, not from a password manager.
+- **Windows has not been used on a physical computer yet.** One attempt, on a computer managed
+  by a company, ended before pairing: its security software cut the connection to iroh's
+  public DNS service.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
   the test. On real devices, every connection was direct, so nobody has seen texts travel
   through a public relay.
-- **Real clipboard on CI:** the clipboard backend works with the real clipboard of a
-  virtual machine, with another program that copies marked and unmarked texts. Nobody
-  has used it on a desktop, with other devices or with a real password manager. For
-  X11, the test runs in a virtual screen (Xvfb). The backend for other Wayland
-  desktops only compiles; nobody has seen it work.
+- **Real clipboard on CI:** the backend for X11 works with the real clipboard of a
+  virtual screen (Xvfb), with another program that copies marked and unmarked texts. Nobody
+  has used it on a desktop, with other devices or with a real password manager. The backend
+  for other Wayland desktops only compiles; nobody has seen it work.
 - **Real service on CI:** the test sets up a real service on a virtual machine, sees that
   the system starts the daemon, and removes it again. Nobody has logged out and in there.
 - **Real message bus on CI:** the test takes the place of the desktop and receives the
@@ -328,8 +331,9 @@ its content moves to `daemon.log.1`, replacing the one before. If a library that
 repeats a message more than five times within a minute, a single line tells how many were
 left out.
 
-On macOS and GNOME, the daemon has come back after logging out and in again. On Windows and
-on other desktops, the command has only run on machines of the CI.
+On macOS and GNOME, the daemon has come back after logging out and in again, and on Windows
+after a restart of a virtual machine. On other desktops, the command has only run on machines
+of the CI.
 
 ## Firewall
 
@@ -377,6 +381,14 @@ which is UDP port 5353.
   New-NetFirewallRule -DisplayName "rclinc" -Direction Inbound -Program "C:\Tools\rclinc.exe" -Protocol UDP -Action Allow -Profile Private
   ```
 
+- **Windows, public networks:** the rule above only counts in networks that Windows treats as
+  private, and it may treat your own as public. Without a rule for them, nobody can dial this
+  device there. It can still dial others, so a direct connection comes about if the other
+  device accepts incoming packets, but not between two Windows computers that both block them.
+  `Get-NetConnectionProfile` shows the category. If the network is your own, choose
+  "Private network" in its properties, in Settings, Network & internet. Leave networks of
+  others public.
+
 - **Linux:** depends on the distribution. With the port from above,
   `sudo ufw allow 7420/udp` for ufw, or
   `sudo firewall-cmd --permanent --add-port=7420/udp` and
@@ -394,7 +406,7 @@ which is UDP port 5353.
 | `none` | no display | never | |
 
 - Whether sensitive content is really recognised has only been confirmed on macOS and
-  GNOME, see [What has been verified](#what-has-been-verified).
+  GNOME, and on Windows with a test program that marks it, see [What has been verified](#what-has-been-verified).
 - Only plain text up to 1 MiB is shared. Images and files are ignored.
 - What was in the clipboard before the daemon started is not shared.
 - **Windows:** of several texts copied within a tenth of a second, only the last one is shared.
@@ -455,8 +467,8 @@ The first version accepts these risks:
 - A pause ends by the clock of the computer. If that clock is changed, the pause ends
   earlier or later.
 - On Windows, tests confirm that the access lists of the control channel and of
-  `identity.key` name nobody but you. Nobody has tried yet to get in with a second
-  account, and administrators can always give themselves access.
+  `identity.key` name nobody but you, and a second account without special rights could
+  not get in. Administrators can always give themselves access.
 - Any member can revoke other members. A stolen device can throw out the others,
   which forces you to pair them again but does not leak data.
 - A member that is offline learns about a revocation only when it connects to

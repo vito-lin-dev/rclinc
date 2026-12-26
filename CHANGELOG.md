@@ -33,6 +33,7 @@ The first version with a number.
   of libraries that repeat within a minute become one line.
 - `status`, `peers` and `doctor` show the address a connection leads to, and warn if a
   firewall blocks the public DNS service or the relays.
+- Line breaks of Windows are converted to those of the other systems, and back.
 - `copy` texts from the history again, `pause`, one-way synchronisation, `--json`.
 
 For those who built rclinc from source before:
@@ -42,3 +43,5 @@ For those who built rclinc from source before:
 - Restart the daemon after the update. The program does not understand the answers of an
   older one.
 - `rclinc --version` also shows the versions of both protocols.
+- On Windows, a running daemon made other programs fail to copy, for example `Set-Clipboard`,
+  and counted a sensitive text twice. Both are corrected.

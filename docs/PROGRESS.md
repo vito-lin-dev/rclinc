@@ -491,3 +491,15 @@ runs on the CI, still expected the complete log.
 ## F7 Report
 
 - `docs/REPORT-fixes.md` and the numbers in `docs/TEST-COVERAGE.md`.
+
+## Windows, after F7
+
+- A daemon on Windows no longer keeps other programs from copying. It waits until they are
+  done instead of opening the clipboard in between.
+- Line breaks are converted in the backend for Windows, and only there. The conversion is in
+  a module without anything of Windows, so its tests run on every system.
+- `scripts/windows/clipboard-contention.ps1` shows whether a build disturbs other programs.
+  The script that tested the correction before it was committed is not kept: the tests in
+  `real_clipboard.rs` do the same on every push.
+- Tested with the release build in a virtual machine: Windows 11 for ARM64, which emulates
+  x64. No physical Windows computer has been used. `docs/VERIFY.md` has the results.
