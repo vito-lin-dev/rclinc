@@ -12,6 +12,8 @@ use tracing_subscriber::{
     EnvFilter, filter::filter_fn, fmt::MakeWriter, layer::SubscriberExt, registry::LookupSpan,
 };
 
+use crate::Repetitions;
+
 /// What to log unless the user says otherwise. iroh warns about every connection
 /// we refuse; those that matter are in our own events.
 const DEFAULT: &str = "warn,rclinc_daemon=info,rclinc_net=info,iroh::protocol=error";
@@ -23,7 +25,7 @@ const RULES: &str = "RCLINC_LOG";
 const DEPENDENCIES: &str = "RCLINC_LOG_DEPENDENCIES";
 
 /// The user has to know this before passing the log on.
-const WARNING: &str = "this log contains debug messages of other libraries, because \
+pub(crate) const WARNING: &str = "this log contains debug messages of other libraries, because \
                        RCLINC_LOG_DEPENDENCIES is set; check it before you share it";
 
 /// What the user wants to see in the log.
@@ -55,10 +57,12 @@ impl LogSettings {
     }
 
     /// Creates the log. Nothing that is left out here can be turned on elsewhere.
+    /// Without `repetitions`, repeated messages are not left out.
     pub fn subscriber<W>(
         &self,
         writer: W,
         with_colours: bool,
+        repetitions: Option<Repetitions>,
     ) -> impl Subscriber + for<'span> LookupSpan<'span> + Send + Sync + use<W>
     where
         W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
@@ -67,14 +71,18 @@ impl LogSettings {
         let mut rules = rules
             .and_then(|rules| EnvFilter::try_new(rules).ok())
             .unwrap_or_else(|| EnvFilter::new(DEFAULT));
-        let highest = if self.debug_dependencies {
-            // The warning must get through, whatever the rules say.
-            if let Ok(rule) = concat!(module_path!(), "=warn").parse() {
+        // Warnings about the log itself must get through, whatever the rules say.
+        for rule in [
+            concat!(module_path!(), "=warn"),
+            "rclinc_daemon::repetition=warn",
+        ] {
+            if let Ok(rule) = rule.parse() {
                 rules = rules.add_directive(rule);
             }
-            Level::DEBUG
-        } else {
-            Level::INFO
+        }
+        let highest = match self.debug_dependencies {
+            true => Level::DEBUG,
+            false => Level::INFO,
         };
         tracing_subscriber::fmt()
             .with_env_filter(rules)
@@ -84,6 +92,12 @@ impl LogSettings {
             .with(filter_fn(move |metadata| {
                 is_ours(metadata) || *metadata.level() <= highest
             }))
+            .with(repetitions)
+    }
+
+    /// What every log file has to start with.
+    pub(crate) fn heading(&self) -> Option<&'static str> {
+        self.debug_dependencies.then_some(WARNING)
     }
 
     /// Warns in the log and on standard error if it can contain more than usual.
@@ -95,7 +109,7 @@ impl LogSettings {
     }
 }
 
-fn is_ours(metadata: &Metadata<'_>) -> bool {
+pub(crate) fn is_ours(metadata: &Metadata<'_>) -> bool {
     metadata.target().starts_with("rclinc")
 }
 
@@ -104,9 +118,12 @@ mod tests {
     use std::{
         io::{self, Write},
         sync::{Arc, Mutex},
+        time::Duration,
     };
 
     use super::*;
+
+    const PERIOD: Duration = Duration::from_secs(60);
 
     #[derive(Clone, Default)]
     struct Memory(Arc<Mutex<Vec<u8>>>);
@@ -140,7 +157,7 @@ mod tests {
         };
         let memory = Memory::default();
         let writer = memory.clone();
-        let subscriber = settings.subscriber(move || writer.clone(), false);
+        let subscriber = settings.subscriber(move || writer.clone(), false, None);
         tracing::subscriber::with_default(subscriber, || {
             settings.warn();
             tracing::trace!(target: "noq_proto::connection", "foreign trace");
@@ -186,6 +203,85 @@ mod tests {
             assert!(first.contains("check it before you share it"), "{warned}");
             assert!(!log(rules, false).contains("share"));
         }
+    }
+
+    /// A clock that the test moves, and what is logged with it.
+    fn repeat(test: impl FnOnce(&Mutex<Duration>, &Repetitions)) -> Vec<String> {
+        let now = Arc::new(Mutex::new(Duration::ZERO));
+        let clock = now.clone();
+        let repetitions = Repetitions::new(move || *clock.lock().unwrap());
+        let settings = LogSettings {
+            rules: Some("info".to_owned()),
+            debug_dependencies: true,
+        };
+        let memory = Memory::default();
+        let writer = memory.clone();
+        let writer = move || writer.clone();
+        let subscriber = settings.subscriber(writer, false, Some(repetitions.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            settings.warn();
+            test(&now, &repetitions);
+        });
+        let bytes = memory.0.lock().unwrap().clone();
+        let text = String::from_utf8(bytes).unwrap();
+        text.lines().map(str::to_owned).collect()
+    }
+
+    fn count(lines: &[String], text: &str) -> usize {
+        lines.iter().filter(|line| line.contains(text)).count()
+    }
+
+    #[test]
+    fn repeated_messages_of_libraries_become_one_line() {
+        let lines = repeat(|now, repetitions| {
+            for second in 0..200 {
+                *now.lock().unwrap() = Duration::from_secs(second) * 6 / 10;
+                repetitions.report();
+                tracing::warn!(target: "iroh::pkarr", "no answer");
+                tracing::warn!(target: "rclinc_net::network", "ours");
+            }
+            tracing::warn!(target: "iroh::pkarr", "something else");
+            let so_far = Duration::from_secs(119);
+            *now.lock().unwrap() = so_far;
+            repetitions.report();
+            tracing::warn!(target: "rclinc_net::network", "before the end");
+            *now.lock().unwrap() = so_far + PERIOD;
+            repetitions.report();
+            repetitions.report();
+        });
+        assert!(lines[0].contains("check it before you share it"));
+        // Two minutes with a hundred each.
+        assert_eq!(count(&lines, "no answer"), 10);
+        let line = "left out 95 more messages like the last ones of iroh::pkarr";
+        assert_eq!(count(&lines, line), 2, "{lines:#?}");
+        assert_eq!(count(&lines, "left out"), 2);
+        assert!(count(&lines, "something else") == 1 && count(&lines, "ours") == 200);
+        let place = |text: &str| lines.iter().rposition(|line| line.contains(text));
+        assert!(place(line) > place("before the end"));
+        let first = lines
+            .iter()
+            .position(|line| line.contains(line_start(line)));
+        assert!(first < place("no answer"), "at the end of the first minute");
+    }
+
+    fn line_start(line: &str) -> &str {
+        &line[..20]
+    }
+
+    /// Even if nobody has asked for a report in between, and when the daemon ends.
+    #[test]
+    fn nothing_is_left_out_without_saying_so() {
+        let lines = repeat(|now, repetitions| {
+            for minute in 0..3 {
+                *now.lock().unwrap() = PERIOD * minute;
+                for _ in 0..7 {
+                    tracing::warn!(target: "iroh::pkarr", "no answer");
+                }
+            }
+            repetitions.report_all();
+        });
+        assert_eq!(count(&lines, "no answer"), 15);
+        assert_eq!(count(&lines, "left out 2 more messages"), 3);
     }
 
     #[test]

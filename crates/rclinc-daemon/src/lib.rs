@@ -17,11 +17,14 @@ pub mod logging;
 mod menu;
 mod notices;
 mod pick;
+mod repetition;
 mod report;
 mod reset;
+mod rotation;
 mod service;
 mod terminal;
 
 pub use config::Config;
 pub use daemon::{ClipboardFactory, Daemon, DaemonSetup};
 pub use data_dir::DataDir;
+pub use repetition::Repetitions;

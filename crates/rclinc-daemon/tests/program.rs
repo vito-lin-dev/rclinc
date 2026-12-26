@@ -12,11 +12,13 @@
 
 use std::{
     fs::{self, File},
+    io::{Seek, SeekFrom},
     path::Path,
     process::{Child, Command, Stdio},
     time::Duration,
 };
 
+use rclinc_clipboard::platform;
 use rclinc_daemon::DataDir;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -74,6 +76,22 @@ impl Device {
         fs::read_to_string(self.path().join("test.log")).unwrap()
     }
 
+    /// Starts the daemon like a service does: with its log as standard error, and with
+    /// everything it can say in it.
+    async fn start_with_log(&mut self, log: File) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
+        command.arg("--data-dir").arg(self.path()).arg("daemon");
+        command.env("RCLINC_LOG", "trace");
+        command.env("RCLINC_LOG_DEPENDENCIES", "debug");
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        self.daemon = Some(Process(command.stderr(log).spawn().unwrap()));
+        eventually("daemon start", PATIENCE, async || {
+            let output = self.try_run("status --json").await;
+            output.contains("\"daemon_running\":true")
+        })
+        .await;
+    }
+
     /// Starts the daemon and waits until it runs.
     async fn start(&mut self) {
         let log = File::create(self.path().join("test.log")).unwrap();
@@ -97,6 +115,17 @@ impl Device {
     /// Runs a command that must succeed and returns its output.
     async fn run(&self, arguments: &str) -> String {
         self.run_with_input(arguments, "").await
+    }
+
+    /// Runs a command that may fail, and returns its output without the errors.
+    async fn try_run(&self, arguments: &str) -> String {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_rclinc"));
+        command.arg("--data-dir").arg(self.path());
+        command.args(arguments.split_whitespace());
+        command.env_remove("RCLINC_LOG").kill_on_drop(true);
+        command.env_remove("RCLINC_LOG_DEPENDENCIES");
+        let output = timeout(PATIENCE, command.stdin(Stdio::null()).output());
+        String::from_utf8(output.await.unwrap().unwrap().stdout).unwrap()
     }
 
     async fn run_with_input(&self, arguments: &str, input: &str) -> String {
@@ -256,6 +285,68 @@ async fn one_device_works_and_leaves_no_process_behind() {
 async fn connected(a: &Device, b: &Device) {
     let connected = async || a.members().await == (2, 1) && b.members().await == (2, 1);
     eventually("connection", PATIENCE, connected).await;
+}
+
+/// The log becomes too long while texts pass through the daemon. It is opened by somebody
+/// else, once for appending and once not, which on Windows is always the former.
+#[tokio::test]
+async fn invariant_s2_neither_log_contains_texts_when_it_starts_over() {
+    const MARKER: &str = "xq-marker-7f3a";
+    const LIMIT: usize = 5 * 1024 * 1024;
+    const HEADING: &str = "check it before you share it";
+    for appends in [true, cfg!(windows)] {
+        let (mut a, mut b) = (Device::new(false), Device::new(false));
+        let path = a.path().join("daemon.log");
+        let old_path = a.path().join("daemon.log.1");
+        fs::write(&old_path, "the one before").unwrap();
+        // Room for not much more than a start.
+        let filler = "earlier\n".repeat((LIMIT - 10_000) / 8);
+        platform::create_private_file(&path).unwrap();
+        fs::write(&path, &filler).unwrap();
+        let mut log = File::options()
+            .write(true)
+            .append(appends)
+            .open(&path)
+            .unwrap();
+        log.seek(SeekFrom::End(0)).unwrap();
+        a.run("init --name a").await;
+        a.start_with_log(log).await;
+        b.start().await;
+        let address = a.addr().await;
+        a.pair(&b, &address).await;
+        connected(&a, &b).await;
+        // Until there is a new log, and a few more.
+        let started = Instant::now();
+        let (mut texts, mut remaining) = (0, 3);
+        while remaining > 0 {
+            assert!(started.elapsed() < PATIENCE, "the log does not start over");
+            if fs::metadata(&path).unwrap().len() < LIMIT as u64 / 2 {
+                remaining -= 1;
+            }
+            texts += 1;
+            let (from, to) = if texts % 2 == 0 { (&a, &b) } else { (&b, &a) };
+            let text = format!("{MARKER} {texts}");
+            from.run_with_input("push", &text).await;
+            eventually("text", PATIENCE, async || to.has_text(&text).await).await;
+        }
+        a.run("clear").await;
+        a.kill();
+
+        println!("{texts} texts, {:?}", started.elapsed());
+        let (new, old) = (fs::read(&path).unwrap(), fs::read(&old_path).unwrap());
+        let (new, old) = (String::from_utf8_lossy(&new), String::from_utf8_lossy(&old));
+        assert!(new.lines().next().unwrap().contains(HEADING), "{appends}");
+        assert!(!new.contains('\0') && !new.contains("earlier"));
+        let rest = old.strip_prefix(&filler).unwrap();
+        assert!(rest.lines().next().unwrap().contains(HEADING));
+        assert!(!old.contains("the one before") && old.len() <= LIMIT);
+        let start = [rest, &*new].concat().matches("daemon started").count();
+        assert_eq!(start, 1, "nothing is lost");
+        assert!(!new.contains(MARKER) && !old.contains(MARKER));
+        for path in [&path, &old_path] {
+            assert!(platform::is_private(path).unwrap(), "{}", path.display());
+        }
+    }
 }
 
 /// A revoked device gets a new identity and joins again.

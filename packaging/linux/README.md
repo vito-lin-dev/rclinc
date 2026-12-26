@@ -34,7 +34,8 @@ to try it.
 ## If you have filled in the template before
 
 `rclinc service install` notices that and changes nothing. Add `--replace` to use its own
-version. The log is then `daemon.log` in the data directory instead of the journal.
+version. The log is then `daemon.log` in the data directory instead of the journal. When it
+reaches 5 MiB, the daemon moves its content to `daemon.log.1`, replacing the one before.
 
 ## Everyday use
 

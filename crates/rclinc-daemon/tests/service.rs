@@ -196,6 +196,9 @@ fn the_service_starts_and_stops_the_daemon() {
     assert!(before.contains("service    not installed\n"), "{before}");
     assert!(before.contains("daemon     not running\n"), "{before}");
 
+    // The daemon has to empty a log that somebody else has opened.
+    let full = "earlier\n".repeat(700_000);
+    fs::write(data_dir.join("daemon.log"), &full).unwrap();
     println!("{}", succeed(service(&data_dir, &["install"])));
     let result = std::panic::catch_unwind(|| {
         let running = status();
@@ -204,6 +207,9 @@ fn the_service_starts_and_stops_the_daemon() {
         assert!(running.contains("daemon     running\n"), "{running}");
         let log = fs::read_to_string(data_dir.join("daemon.log")).unwrap();
         assert!(log.contains("daemon started"), "{log}");
+        assert!(!log.contains('\0') && !log.contains("earlier"), "{log}");
+        let old = fs::read_to_string(data_dir.join("daemon.log.1")).unwrap();
+        assert!(old == full, "{} bytes", old.len());
 
         let again = service(&data_dir, &["install"]).output().unwrap();
         assert!(!again.status.success());

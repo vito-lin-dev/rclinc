@@ -445,3 +445,12 @@ handled:
 - `rclinc reset` stops the daemon, deletes the identity and starts the service again.
 - `doctor` reports such files, too.
 - The real service is reset once in the CI on each system, never on the development machine.
+
+## F4 The size of the log
+
+- `daemon.log` starts over at 5 MiB, and `daemon.log.1` keeps what was in it.
+- A message of a library from the same line of code is written five times a minute; one line
+  then tells how many more there were.
+- `service status` and `doctor` mention the limit.
+- A test with the real program lets a log become full while texts pass through, once opened
+  for appending and once not (S2). The real service on each system starts with a full log.

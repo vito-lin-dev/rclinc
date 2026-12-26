@@ -49,8 +49,8 @@ launchctl kickstart -k gui/$(id -u)/local.rclinc.daemon
 ```
 
 The log is `daemon.log` in the data directory. It contains device ids and names,
-but no texts. Nothing ever shortens it; delete it while the daemon is stopped if
-it gets too long.
+but no texts. When it reaches 5 MiB, the daemon moves its content to `daemon.log.1`,
+replacing the one before, and goes on with an empty file.
 
 If the daemon ends with an error, launchd starts it again, by default at most once
 every 10 seconds.

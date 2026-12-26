@@ -318,7 +318,10 @@ do what they say.
 - Windows: an entry in the key `Run` of the registry for `rclinc-background.exe`, which
   starts the daemon without a window. It has to be next to `rclinc.exe`.
 
-The daemon then writes its log to `daemon.log` in the data directory.
+The daemon then writes its log to `daemon.log` in the data directory. When it reaches 5 MiB,
+its content moves to `daemon.log.1`, replacing the one before. If a library that rclinc uses
+repeats a message more than five times within a minute, a single line tells how many were
+left out.
 
 On macOS and GNOME, services filled in by hand have been loaded and work. The command
 itself has only run on machines of the CI, and whether the daemon starts after logging out

@@ -263,7 +263,8 @@ fn check_daemon(facts: &Facts, words: &mut Words) -> Finding {
             "daemon",
             "NOT RUNNING, so clipboard, network and members have not been checked",
             if installed == Some(true) {
-                "There is a service for it. `rclinc service status` shows where its log is."
+                "There is a service for it. `rclinc service status` shows where its log is, which \
+                 is limited to 5 MiB and one older file."
             } else {
                 "Start it with `rclinc service install`, or with `rclinc daemon` to try it."
             },

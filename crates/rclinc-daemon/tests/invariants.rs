@@ -43,7 +43,7 @@ fn capture_logs() -> Capture {
                 rules: Some("trace".to_owned()),
                 debug_dependencies: true,
             };
-            let log = most_detailed.subscriber(move || writer.clone(), false);
+            let log = most_detailed.subscriber(move || writer.clone(), false, None);
             log.init();
             capture
         })

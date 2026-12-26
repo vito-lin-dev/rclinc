@@ -14,6 +14,7 @@ use rclinc_clipboard::{
     service::{Check, CommandLine, Service, Step, is_build_output, lasting_path},
 };
 
+use crate::rotation::EXPLANATION;
 use crate::{
     DataDir,
     control::{self, Request},
@@ -271,7 +272,7 @@ pub(crate) async fn stop_daemon(data_dir: &Path, patience: Duration) -> anyhow::
 
 fn places(service: &Service) -> String {
     format!(
-        "settings   {}\ndata       {}\nlog        {}\n",
+        "settings   {}\ndata       {}\nlog        {} ({EXPLANATION})\n",
         service.location(),
         service.data_dir.display(),
         service.log().display()

@@ -2,8 +2,11 @@
 
 use std::{
     fs::{self, DirBuilder, File, Permissions},
-    io,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    io::{self, Seek, SeekFrom},
+    os::{
+        fd::AsFd,
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -66,6 +69,18 @@ pub fn firewall(program: &Path) -> Firewall {
     let lines = [state, own.unwrap_or_default()].join(" ");
     let words: Vec<_> = lines.split_whitespace().collect();
     Firewall::Unknown(words.join(" "))
+}
+
+/// After the file at `path` has been emptied: lets standard error continue at its beginning
+/// if it leads there. Whoever opened it may not have done so for appending, and `man
+/// launchd.plist` does not say. Otherwise there would be a gap of zeros.
+pub fn rewind_stderr(path: &Path) -> io::Result<()> {
+    let mut stderr = File::from(io::stderr().as_fd().try_clone_to_owned()?);
+    let (ours, file) = (stderr.metadata()?, fs::metadata(path)?);
+    if (ours.dev(), ours.ino()) == (file.dev(), file.ino()) {
+        stderr.seek(SeekFrom::Start(0))?;
+    }
+    Ok(())
 }
 
 /// Only Windows opens windows for programs without one.

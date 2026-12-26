@@ -16,12 +16,13 @@ use clap::{Parser, Subcommand};
 use rclinc_clipboard::{
     notify::{self, Notice},
     platform,
+    service::LOG_FILE,
 };
 use rclinc_core::{
     ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
     PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, parse_address,
 };
-use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{fmt::writer::BoxMakeWriter, util::SubscriberInitExt};
 
 use crate::{
     Daemon, DaemonSetup, DataDir,
@@ -35,7 +36,9 @@ use crate::{
     logging::LogSettings,
     menu::Menu,
     pick::pick,
+    repetition::Repetitions,
     reset::{CONFIRMATION, Reset},
+    rotation::LogFile,
     service,
     terminal::harmless,
 };
@@ -291,16 +294,33 @@ impl std::str::FromStr for DeviceNameArg {
 pub fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let log = LogSettings::from_variables(|name| std::env::var_os(name))?;
-    log.subscriber(io::stderr, io::stderr().is_terminal())
-        .init();
-    log.warn();
     let default = directories::ProjectDirs::from("", "", "rclinc");
     let default = default.map(|directories| directories.data_local_dir().to_owned());
     let data_dir = cli.data_dir.or_else(|| default.clone());
     let data_dir = data_dir.context("cannot determine the data directory; use --data-dir")?;
     let is_default = default.as_ref() == Some(&data_dir);
+    let is_daemon = matches!(cli.command, Subcommands::Daemon);
+    let repetitions = is_daemon.then(Repetitions::in_real_time);
+    let writer = if is_daemon && !io::stderr().is_terminal() {
+        let file = LogFile::new(data_dir.join(LOG_FILE), log.heading());
+        BoxMakeWriter::new(move || file.clone())
+    } else {
+        BoxMakeWriter::new(io::stderr)
+    };
+    let with_colours = io::stderr().is_terminal();
+    log.subscriber(writer, with_colours, repetitions.clone())
+        .init();
+    log.warn();
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
-    runtime.block_on(async {
+    if let Some(repetitions) = repetitions.clone() {
+        runtime.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                repetitions.report();
+            }
+        });
+    }
+    let result = runtime.block_on(async {
         match cli.command {
             Subcommands::Daemon => run_daemon(&data_dir).await,
             Subcommands::Pair {
@@ -335,7 +355,11 @@ pub fn main() -> anyhow::Result<()> {
                 }
             }
         }
-    })
+    });
+    if let Some(repetitions) = repetitions {
+        repetitions.report_all();
+    }
+    result
 }
 
 /// Tells the user how the others see this device, after it has joined without a choice.

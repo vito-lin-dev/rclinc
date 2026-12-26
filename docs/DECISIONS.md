@@ -487,3 +487,23 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`reset` leaves a service alone whose data directory it cannot recognise**, unless it is
   about the default directory. Its daemon is then asked to end like one started by hand; if
   the service starts it again at once, the files are locked and nothing is deleted.
+- **The daemon empties the log instead of opening it itself** (D67). The service opens it, so
+  that errors before the daemon runs and crashes end up in it as well. For systemd, `append:`
+  is documented to open the file in append mode, and Windows only lets a handle with
+  `FILE_APPEND_DATA` write at the end. `man launchd.plist` does not say, so on macOS and
+  Linux the daemon also moves the position of its standard error back to the beginning, but
+  only if that is the same file. The test of the real service starts each system with a full
+  log and looks at the result.
+- **While the log is copied and emptied, nothing else in the daemon can write to standard
+  error**, not even a panic, which waits for the same lock.
+- **The log is also checked when the daemon starts**, because what a daemon writes that
+  cannot start does not pass through the logging. This is the only file that a daemon may
+  touch that then refuses its key and state (S23).
+- **If the log cannot be copied, it is not emptied**, and the next attempt comes after another
+  5 MiB.
+- **The same source of a message is the same line of code, not the same module** (D67). Five
+  different messages of one module say more than five times the same one, and
+  `RCLINC_LOG_DEPENDENCIES=debug` would be of little use otherwise. The minute begins with
+  the first message.
+- **After the log has started over, its first line is again the warning** about debug messages
+  of other libraries, if there may be any.

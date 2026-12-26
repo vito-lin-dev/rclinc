@@ -77,6 +77,12 @@ pub fn firewall(_program: &Path) -> Firewall {
     Firewall::Unknown(String::new())
 }
 
+/// Nothing to do: `rclinc-background` opens the log for appending, and Windows then always
+/// writes at the end.
+pub fn rewind_stderr(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Keeps Windows from opening a window for a console program.
 pub fn without_window(command: &mut Command) {
     command.creation_flags(CREATE_NO_WINDOW);
