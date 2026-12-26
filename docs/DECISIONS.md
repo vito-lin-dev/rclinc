@@ -527,3 +527,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   on to others.
 - **The answers of the daemon have new fields.** As after F2, a program and a daemon of
   different builds do not understand each other until the daemon has been restarted.
+- **On Windows, a change is only read after 100 ms without another one**, and after 500 ms at
+  the latest. Programs that use OLE, such as .NET and PowerShell, first promise a text and
+  then open the clipboard again to hand it over. We used to read at once and waited for the
+  text while the program waited for the clipboard. On Windows 11, 18 of 30 `Set-Clipboard`
+  failed that way and took up to 1.3 s, and none do now. The two notices of such a program
+  are now one change, so a marked text no longer counts twice as `sensitive`. The price is
+  that of several texts copied within 100 ms only the last one is shared. What the daemon
+  asks for meanwhile waits until the change has been read, so the order stays the same.

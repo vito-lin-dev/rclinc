@@ -8,10 +8,10 @@ use std::{
     slice,
     sync::{
         Arc, Mutex, PoisonError,
-        mpsc::{Receiver, SendError, Sender, channel},
+        mpsc::{Receiver, SendError, Sender, TryRecvError, channel},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rclinc_core::{ClipText, Sensitivity};
@@ -28,8 +28,8 @@ use windows_sys::Win32::{
         Ole::CF_UNICODETEXT,
     },
     UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, MSG, PostMessageW, WM_APP,
-        WM_CLIPBOARDUPDATE,
+        CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW,
+        SetTimer, WM_APP, WM_CLIPBOARDUPDATE, WM_TIMER,
     },
 };
 
@@ -41,6 +41,20 @@ use crate::{
 /// Another program may hold the clipboard open for a moment.
 const OPEN_ATTEMPTS: u32 = 5;
 const OPEN_PAUSE: Duration = Duration::from_millis(20);
+
+/// How long the clipboard has to stay unchanged before we read it.
+///
+/// Many programs copy in two steps: they first only promise a text, and then open the
+/// clipboard again to hand it over. Everything that uses OLE does so, for example .NET and
+/// PowerShell. If we open the clipboard in between and ask for the text, we wait for the
+/// program while it waits for the clipboard, until it gives up and reports an error.
+const QUIET: Duration = Duration::from_millis(100);
+
+/// Read after this time even if the clipboard keeps changing.
+const LONGEST_WAIT: Duration = Duration::from_millis(500);
+
+/// The timer that ends the wait.
+const TIMER: usize = 1;
 
 /// Tells the clipboard thread to look at its queue.
 const WAKE: u32 = WM_APP;
@@ -158,6 +172,8 @@ struct Listener {
     exclude_from_history: bool,
     /// Our last write and the sequence number it led to.
     own_write: Option<(u32, ClipText)>,
+    /// When the first change happened that we have not read yet.
+    unread_since: Option<Instant>,
 }
 
 /// UTF-16 with a terminating zero.
@@ -223,6 +239,40 @@ pub(crate) fn copy_like_others(text: &str, marking: Marking) -> Result<(), Strin
     result
 }
 
+/// Copies in two steps, like programs that use OLE: promises a text, and hands it over a
+/// moment later. Meanwhile it answers nobody who asks for the text.
+pub(crate) fn copy_in_two_steps(text: &str) -> Result<(), String> {
+    /// Shorter than [`QUIET`]. Without a pause it would depend on luck who is faster.
+    const BETWEEN: Duration = Duration::from_millis(30);
+    /// As often as .NET tries.
+    const ATTEMPTS: u32 = 10;
+
+    let window = create_window()?;
+    let copy = || {
+        let clipboard = OpenedClipboard::open(window)?;
+        clipboard.empty()?;
+        // SAFETY: the clipboard is open. No data means that it follows later.
+        unsafe { SetClipboardData(TEXT_FORMAT, null_mut()) };
+        drop(clipboard);
+        thread::sleep(BETWEEN);
+        let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_ne_bytes).collect();
+        let mut result = Err(String::new());
+        for _ in 0..ATTEMPTS {
+            result = OpenedClipboard::open(window);
+            if result.is_ok() {
+                break;
+            }
+        }
+        let clipboard = result?;
+        clipboard.empty()?;
+        clipboard.set(TEXT_FORMAT, &bytes)
+    };
+    let result = copy();
+    // SAFETY: the window belongs to this thread and is not used afterwards.
+    unsafe { DestroyWindow(window) };
+    result
+}
+
 impl Listener {
     fn new(exclude_from_history: bool) -> Result<Self, String> {
         let formats = Formats {
@@ -236,6 +286,7 @@ impl Listener {
             formats,
             exclude_from_history,
             own_write: None,
+            unread_since: None,
         };
         // SAFETY: the window was created above and belongs to this thread.
         if unsafe { AddClipboardFormatListener(window) } == 0 {
@@ -262,24 +313,50 @@ impl Listener {
                 return;
             }
             match message.message {
-                WM_CLIPBOARDUPDATE => match self.read() {
-                    Ok(change) => {
-                        set_health(None);
-                        change.into_iter().for_each(|change| on_change(change));
+                WM_CLIPBOARDUPDATE if self.wait_for_quiet() => continue,
+                WM_CLIPBOARDUPDATE | WM_TIMER => {
+                    if self.unread_since.take().is_none() {
+                        continue;
                     }
-                    Err(problem) => set_health(Some(problem)),
-                },
-                WAKE => loop {
-                    match incoming.try_recv() {
-                        Ok(Job::Write(text)) => set_health(self.write(&text).err()),
-                        Ok(Job::Settle(done)) => done(),
-                        Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+                    // SAFETY: the window belongs to this thread. Without such a timer the
+                    // call fails without any effect.
+                    unsafe { KillTimer(self.window, TIMER) };
+                    match self.read() {
+                        Ok(change) => {
+                            set_health(None);
+                            change.into_iter().for_each(|change| on_change(change));
+                        }
+                        Err(problem) => set_health(Some(problem)),
                     }
-                },
-                _ => {}
+                }
+                WAKE => {}
+                _ => continue,
+            }
+            if self.unread_since.is_some() {
+                // The jobs came after a change that has to be read first. They stay in the
+                // queue until then.
+                continue;
+            }
+            loop {
+                match incoming.try_recv() {
+                    Ok(Job::Write(text)) => set_health(self.write(&text).err()),
+                    Ok(Job::Settle(done)) => done(),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
             }
         }
+    }
+
+    /// Starts to wait after a change, or waits again. Returns `false` if the change has to be
+    /// read at once.
+    fn wait_for_quiet(&mut self) -> bool {
+        let since = *self.unread_since.get_or_insert_with(Instant::now);
+        let wait = QUIET.min(LONGEST_WAIT.saturating_sub(since.elapsed()));
+        let milliseconds = u32::try_from(wait.as_millis()).unwrap_or(0);
+        // SAFETY: the window belongs to this thread, and there is no callback. A timer with
+        // the same number is replaced.
+        milliseconds > 0 && unsafe { SetTimer(self.window, TIMER, milliseconds, None) != 0 }
     }
 
     fn read(&mut self) -> Result<Option<ClipboardChange>, String> {

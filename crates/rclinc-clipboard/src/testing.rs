@@ -35,3 +35,10 @@ pub fn copy(text: &str, marking: Marking) -> Result<Copied, String> {
         text.len()
     ));
 }
+
+/// Like [`copy`], but promises the text first and hands it over a moment later, as many
+/// programs do on Windows. Fails if somebody keeps the clipboard open in between.
+#[cfg(windows)]
+pub fn copy_in_two_steps(text: &str) -> Result<(), String> {
+    crate::windows::copy_in_two_steps(text)
+}

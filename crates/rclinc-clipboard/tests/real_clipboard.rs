@@ -125,3 +125,41 @@ fn a_text_whose_formats_stay_hidden_is_unchecked() {
     assert_eq!(change.sensitivity, Sensitivity::Unknown);
     assert_eq!(change.text.as_str(), text);
 }
+
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[cfg(windows)]
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_program_that_copies_in_two_steps_is_not_disturbed() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    for round in 0..5 {
+        let text = format!("RCLINC_TEST_MARKER_two steps {round}");
+        rclinc_clipboard::testing::copy_in_two_steps(&text).unwrap();
+        assert_eq!(clipboard.next().text.as_str(), text, "reported once");
+    }
+}
+
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[cfg(windows)]
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_change_is_reported_before_what_was_asked_for_after_it() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    let _copied = copy("RCLINC_TEST_MARKER_first", Marking::None).unwrap();
+    let (sender, settled) = channel();
+    let done = Box::new(move || sender.send(()).unwrap());
+    clipboard.backend.settle(done);
+    settled.recv_timeout(PATIENCE).unwrap();
+    let change = clipboard.reports.try_recv().unwrap();
+    assert_eq!(change.text.as_str(), "RCLINC_TEST_MARKER_first");
+
+    let _copied = copy("RCLINC_TEST_MARKER_second", Marking::None).unwrap();
+    let own = ClipText::new("RCLINC_TEST_MARKER_third");
+    clipboard.backend.write(&own).unwrap();
+    assert_eq!(clipboard.next().text.as_str(), "RCLINC_TEST_MARKER_second");
+    assert_eq!(clipboard.next().text, own);
+}
