@@ -429,3 +429,10 @@ handled:
   after the search began, and that no second attempt follows once the code was sent.
 - The countdown was tried in a pseudo terminal on macOS. The search was not run with mDNS on
   the development machine, because it would find the daemon in use there.
+
+## F2 A name when joining
+
+- `rclinc pair join <code> --name <name>`. Without it, the program tells which name the
+  others see.
+- One test follows a name full of special characters through the program, the network, both
+  member lists and the notification of the other device, and across a restart.

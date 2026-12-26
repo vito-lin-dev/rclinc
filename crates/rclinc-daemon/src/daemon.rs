@@ -185,7 +185,15 @@ struct Running {
     /// The pairing code handed out last.
     sponsoring: Option<Sponsoring>,
     /// An attempt to pair by entering a code. At most one.
-    joins: JoinSet<(Result<PeerAddr, JoinError>, oneshot::Sender<Response>)>,
+    joins: JoinSet<Joined>,
+}
+
+/// How an attempt to pair by entering a code has ended.
+struct Joined {
+    result: Result<PeerAddr, JoinError>,
+    /// How this device is called now.
+    name: DeviceName,
+    sender: oneshot::Sender<Response>,
 }
 
 struct Sponsoring {
@@ -238,8 +246,8 @@ impl Running {
                 }
                 Some(joined) = self.joins.join_next() => self.on_joined(joined),
                 Some((request, sender)) = requests.recv() => match request {
-                    Request::PairJoin { code, peer } => {
-                        self.start_joining(code, peer, sender);
+                    Request::PairJoin { code, peer, name } => {
+                        self.start_joining(code, peer, name, sender);
                         Ok(())
                     }
                     Request::Stop => {
@@ -358,6 +366,7 @@ impl Running {
         &mut self,
         code: PairingCode,
         sponsor: Option<PeerAddr>,
+        name: Option<DeviceName>,
         sender: oneshot::Sender<Response>,
     ) {
         let problem = match self.engine.status() {
@@ -375,33 +384,42 @@ impl Running {
             let _ = sender.send(Response::Failed(problem));
             return;
         }
-        let name = self.engine.name().clone();
-        let join = self.network.join_with_code(name, code, sponsor);
+        let name = name.unwrap_or_else(|| self.engine.name().clone());
+        let join = self.network.join_with_code(name.clone(), code, sponsor);
         self.joins.spawn(async move {
             // The address that worked once is worth keeping.
-            let joined = join.await.map(|device| match sponsor {
+            let result = join.await.map(|device| match sponsor {
                 Some(sponsor) => sponsor,
                 None => device.into(),
             });
-            (joined, sender)
+            Joined {
+                result,
+                name,
+                sender,
+            }
         });
     }
 
     /// The sponsor has added us: fetch the member list from it.
-    fn on_joined(
-        &mut self,
-        joined: Result<(Result<PeerAddr, JoinError>, oneshot::Sender<Response>), JoinTaskError>,
-    ) -> anyhow::Result<()> {
-        let (result, sender) = joined.context("pairing crashed")?;
+    fn on_joined(&mut self, joined: Result<Joined, JoinTaskError>) -> anyhow::Result<()> {
+        let Joined {
+            result,
+            name,
+            sender,
+        } = joined.context("pairing crashed")?;
         let response = match result {
             Err(error) => Response::Failed(error.to_string()),
-            Ok(sponsor) => match self.engine.execute(Command::Join(sponsor)) {
-                Err(error) => Response::Failed(error.to_string()),
-                Ok(actions) => {
-                    self.perform(actions)?;
-                    Response::Paired(sponsor.device)
+            Ok(sponsor) => {
+                // Not earlier: a failed attempt changes nothing.
+                self.engine.set_name(name);
+                match self.engine.execute(Command::Join(sponsor)) {
+                    Err(error) => Response::Failed(error.to_string()),
+                    Ok(actions) => {
+                        self.perform(actions)?;
+                        Response::Paired(sponsor.device)
+                    }
                 }
-            },
+            }
         };
         let _ = sender.send(response);
         Ok(())

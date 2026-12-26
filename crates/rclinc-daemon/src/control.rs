@@ -8,7 +8,7 @@ use std::{io, net::SocketAddr, path::Path, time::Duration};
 use anyhow::{Context, bail};
 use rclinc_clipboard::platform::{ControlListener, ControlStream, connect_control};
 use rclinc_core::{
-    Command, DeviceId, PairingCode, PeerAddr,
+    Command, DeviceId, DeviceName, PairingCode, PeerAddr,
     codec::{HEADER_BYTES, decode_payload, encode_frame, payload_length},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -68,6 +68,8 @@ pub enum Request {
         code: PairingCode,
         /// The member; searched on the local network if absent.
         peer: Option<PeerAddr>,
+        /// New name for this device, if it should change.
+        name: Option<DeviceName>,
     },
     /// End the daemon.
     Stop,

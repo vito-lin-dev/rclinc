@@ -217,6 +217,9 @@ enum PairCommand {
         /// followed by its address: <ID>@<IP>:<port>.
         #[arg(long, value_name = "DEVICE")]
         peer: Option<PeerAddr>,
+        /// Name of this device, which the other members will see.
+        #[arg(long)]
+        name: Option<DeviceNameArg>,
     },
 }
 
@@ -304,14 +307,32 @@ pub fn main() -> anyhow::Result<()> {
                         | Subcommands::History { json: true, .. }
                         | Subcommands::Events { json: true }
                 );
-                let response = ask(&data_dir, into_request(command)?).await?;
+                let request = into_request(command)?;
+                let unnamed = matches!(request, Request::PairJoin { name: None, .. });
+                let response = ask(&data_dir, request).await?;
                 match json::from_response(&response).filter(|_| json) {
-                    Some(object) => write_out(&format!("{object}\n")),
-                    None => print(response),
+                    Some(object) => write_out(&format!("{object}\n"))?,
+                    None => print(response)?,
+                }
+                match unnamed {
+                    true => tell_name(&data_dir).await,
+                    false => Ok(()),
                 }
             }
         }
     })
+}
+
+/// Tells the user how the others see this device, after it has joined without a choice.
+async fn tell_name(data_dir: &Path) -> anyhow::Result<()> {
+    match ask(data_dir, Request::Status).await? {
+        Response::Status(status) => write_out(&format!(
+            "The other members see this device as \"{}\". Next time, `--name` chooses another \
+             name.\n",
+            status.name
+        )),
+        response => print(response),
+    }
 }
 
 /// Shows the history in a menu, then does the same as `copy`.
@@ -446,8 +467,12 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
             command: PairCommand::Start,
         } => Request::PairStart,
         Subcommands::Pair {
-            command: PairCommand::Join { code, peer },
-        } => Request::PairJoin { code, peer },
+            command: PairCommand::Join { code, peer, name },
+        } => Request::PairJoin {
+            code,
+            peer,
+            name: name.map(|name| name.0),
+        },
         Subcommands::Join { device } => Request::Command(Command::Join(device)),
         Subcommands::History { show, .. } => Request::History { show },
         Subcommands::Copy { number, hash } => Request::Command(Command::Copy(match hash {
@@ -854,7 +879,7 @@ mod tests {
             &format!("join {id}"),
             "pair start",
             "pair join 012345",
-            &format!("pair join 012345 --peer {id}"),
+            &format!("pair join 012345 --peer {id} --name box"),
             "history --show",
             "pick",
             "clear",

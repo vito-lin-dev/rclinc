@@ -145,6 +145,96 @@ async fn a_failed_pairing_ends_both_programs_with_an_error() {
     tokio::join!(a.stop(), b.stop());
 }
 
+/// The names of both members as `rclinc peers` shows them to everybody.
+async fn names(device: &Device) -> Vec<String> {
+    let peers = json(device, "peers").await;
+    let peers = peers["peers"].as_array().unwrap().iter();
+    let mut names: Vec<_> = peers
+        .map(|peer| peer["name"].as_str().unwrap().to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The name travels as an argument, over the network and into a notification.
+#[tokio::test]
+async fn invariant_s19_a_name_chosen_when_joining_stays_a_name() {
+    const NAME: &str = "\"; $(id) \\ <b>'書房'";
+    let lookup = MemoryLookup::new();
+    let (mut a, mut b) = (Device::new(&lookup).await, Device::new(&lookup).await);
+    let own = Some(support::name("a"));
+    a.command(EngineCommand::Init { name: own }).await;
+    let (sponsor, code) = show_code(&a).await;
+    let peer = a.id().await.to_string();
+    let join = |name: String| {
+        let mut command = rclinc(&b, "pair join");
+        command.args([&code, "--peer", &peer, "--name", &name]);
+        async move { timeout(PATIENCE, command.output()).await.unwrap().unwrap() }
+    };
+
+    // The code survives this, because nothing is sent.
+    for (bad, reason) in [
+        ("red \u{1b}[31m".to_owned(), "control characters"),
+        ("a\nb".to_owned(), "control characters"),
+        ("x".repeat(65), "64 bytes"),
+    ] {
+        let output = join(bad).await;
+        let errors = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            !output.status.success() && errors.contains(reason),
+            "{errors}"
+        );
+    }
+
+    let output = join(NAME.to_owned()).await;
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success(),
+        "{output:?}",
+        output = output.stderr
+    );
+    assert!(!text.contains("--name"), "{text}");
+    let sponsor = timeout(PATIENCE, sponsor.wait_with_output());
+    let shown = String::from_utf8(sponsor.await.unwrap().unwrap().stdout).unwrap();
+    let id = b.id().await;
+    assert!(
+        shown.ends_with(&format!("added {NAME} ({id})\n")),
+        "{shown}"
+    );
+
+    b.wait_for_status(|status| status.online == 1).await;
+    for device in [&a, &b] {
+        assert_eq!(names(device).await, [NAME, "a"]);
+    }
+    let notices = a.notifier.notices();
+    let notice = &notices[0];
+    assert_eq!(notice.title, "New device in your group");
+    assert!(notice.body.contains(NAME), "{notices:?}");
+    // It also stays after a restart.
+    b.stop().await;
+    b.start().await;
+    assert_eq!(b.status().await.name.as_str(), NAME);
+    tokio::join!(a.stop(), b.stop());
+}
+
+#[tokio::test]
+async fn joining_without_a_name_tells_the_one_the_others_see() {
+    let (mut a, mut b) = founder_and_stranger().await;
+    let (sponsor, code) = show_code(&a).await;
+    let arguments = format!("pair join {code} --peer {}", a.id().await);
+    let (ok, output, errors) = run(&b, &arguments).await;
+    assert!(ok, "{errors}");
+    let name = format!("device-{}", b.id().await.short());
+    let hint = format!("see this device as \"{name}\". Next time, `--name` chooses");
+    assert!(output.contains(&hint), "{output}");
+    assert!(names(&a).await.contains(&name));
+    timeout(PATIENCE, sponsor.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::join!(a.stop(), b.stop());
+}
+
 /// Windows has no signal that a test could send to a single program.
 #[cfg(unix)]
 #[tokio::test]

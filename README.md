@@ -93,18 +93,23 @@ rclinc pair start
 ```
 
 It shows a six-digit code that is valid for five minutes and for one attempt.
-Enter it on the new device:
+If both devices are on the same local network, enter it on the new one and choose a name
+for it:
 
 ```bash
-rclinc pair join 123456
+rclinc pair join 123456 --name desktop
 ```
 
-This searches the local network. If the devices are on different networks, name
-the member with the id that `rclinc id` shows there:
+**A code alone only works within one local network.** Devices on different networks cannot
+see each other. There, also name the member with its id, as in the second command that
+`rclinc pair start` shows:
 
 ```bash
-rclinc pair join 123456 --peer <id of the member>
+rclinc pair join 123456 --name desktop --peer <id of the member>
 ```
+
+The name cannot be changed later. Without `--name`, the device is called `device-` and the
+beginning of its id, which is hard to tell apart when you want to revoke one.
 
 Where even that does not find it, [give its address as well](#networks-without-discovery).
 
@@ -131,7 +136,7 @@ device who joined and who let it in.
 | `rclinc peers add <device> --name <name>` | Add a device by hand |
 | `rclinc peers set-addr <id> <address>` | Say where a member is; `--clear` instead of the address forgets it |
 | `rclinc pair start` | Show a pairing code and wait for the new device; Ctrl-C makes the code void |
-| `rclinc pair join <code> [--peer <device>]` | Enter a pairing code on the new device |
+| `rclinc pair join <code> [--name <name>] [--peer <device>]` | Enter a pairing code on the new device. Without `--peer`, both must be on the same local network |
 | `rclinc join <device>` | Join the group of a member that added this device by hand |
 | `rclinc history [--show]` | List the history; the texts only with `--show` |
 | `rclinc copy <number>` | Put a text from the history into the clipboard again; 1 is the newest |

@@ -464,3 +464,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   often it happens. It only shows in the log at the level `DEBUG`. This was so before, and
   is what keeps the repeated attempts from bothering anybody.
 - **`pair start` counts down by its own clock**, only for people. The daemon decides.
+- **`pair join --name` also changes the name this device has for itself**, but only once it
+  has been let in. A failed attempt leaves everything as it was.
+- **The request of `pair join` to the daemon has a new field.** The program and a daemon from
+  before the update do not understand each other there. This concerns one computer only, and
+  a restart of the daemon solves it.

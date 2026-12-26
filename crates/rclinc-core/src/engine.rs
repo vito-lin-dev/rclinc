@@ -366,6 +366,12 @@ impl Engine {
         &self.name
     }
 
+    /// Changes the name of this device, which the other members only learn from the one
+    /// that lets it in. So this belongs right before [`Command::Join`], which also saves it.
+    pub fn set_name(&mut self, name: DeviceName) {
+        self.name = name;
+    }
+
     /// The shared history.
     pub fn history(&self) -> &History {
         &self.history

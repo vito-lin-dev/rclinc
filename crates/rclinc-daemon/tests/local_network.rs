@@ -74,7 +74,8 @@ async fn a_code_is_enough_to_find_the_right_device() {
     other.command(Command::Init { name: None }).await;
     let code = a.open_pairing().await;
     let peer = None;
-    let response = b.request(Request::PairJoin { code, peer }).await;
+    let name = None;
+    let response = b.request(Request::PairJoin { code, peer, name }).await;
     assert_eq!(response, Response::Paired(a.id().await));
     b.wait_for_status(|status| status.online == 1).await;
     tokio::join!(a.stop(), b.stop(), other.stop());

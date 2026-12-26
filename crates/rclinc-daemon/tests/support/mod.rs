@@ -104,7 +104,8 @@ impl Device {
 
     pub async fn enter_code(&self, code: PairingCode, sponsor: DeviceId) -> Response {
         let peer = Some(sponsor.into());
-        self.request(Request::PairJoin { code, peer }).await
+        let name = None;
+        self.request(Request::PairJoin { code, peer, name }).await
     }
 
     pub async fn pairing(&self) -> PairingReport {
