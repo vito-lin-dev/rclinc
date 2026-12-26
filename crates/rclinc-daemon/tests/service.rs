@@ -35,12 +35,16 @@ fn data_dir(parent: &TempDir) -> PathBuf {
     path
 }
 
-fn service(data_dir: &Path, arguments: &[&str]) -> Command {
+fn rclinc(data_dir: &Path, arguments: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc"));
-    command.arg("--data-dir").arg(data_dir).arg("service");
+    command.arg("--data-dir").arg(data_dir);
     command.args(arguments).stdin(Stdio::null());
     command.env_remove("RCLINC_LOG");
     command
+}
+
+fn service(data_dir: &Path, arguments: &[&str]) -> Command {
+    rclinc(data_dir, &[&["service"], arguments].concat())
 }
 
 fn text(output: &Output) -> String {
@@ -177,7 +181,7 @@ async fn the_background_program_runs_the_daemon_until_it_is_stopped() {
     assert!(log.contains("daemon stopped"), "{log}");
 }
 
-/// Installs, replaces and removes a real service.
+/// Installs, replaces and removes a real service, and resets the device in between.
 #[test]
 #[ignore = "changes what this computer starts at login"]
 fn the_service_starts_and_stops_the_daemon() {
@@ -207,6 +211,19 @@ fn the_service_starts_and_stops_the_daemon() {
         assert_eq!(status(), running, "nothing has changed");
         println!("{}", succeed(service(&data_dir, &["install", "--replace"])));
         assert_eq!(status(), running);
+
+        // A new identity, with the same service.
+        let id = || succeed(rclinc(&data_dir, &["id"]));
+        let old = id();
+        let plan = succeed(rclinc(&data_dir, &["reset", "--dry-run"]));
+        println!("{plan}");
+        assert_eq!((id(), status()), (old.clone(), running.clone()));
+        let done = succeed(rclinc(&data_dir, &["reset", "--yes"]));
+        println!("{done}");
+        assert!(done.contains("The daemon is running again."), "{done}");
+        assert!(done.contains(&format!("rclinc revoke {old}")), "{done}");
+        assert_eq!(status(), running);
+        assert_ne!(id(), old);
     });
     let removed = succeed(service(&data_dir, &["uninstall"]));
     println!("{removed}");

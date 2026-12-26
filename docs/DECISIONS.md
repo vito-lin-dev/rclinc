@@ -469,3 +469,21 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The request of `pair join` to the daemon has a new field.** The program and a daemon from
   before the update do not understand each other there. This concerns one computer only, and
   a restart of the daemon solves it.
+- **A key without a state is only refused if a backup shows that there was one** (S23). Right
+  after the first start a key without a state is normal, because the state is written with
+  the first change, so refusing it always would keep new devices from starting. A backup in
+  an older format whose group contains this device proves that the state is missing. The
+  backup is not used instead: its clock is older, and timestamps could be used twice. A
+  backup of another device or a damaged one says nothing about this key.
+- **A state belongs to a key if its group has or had this device as a member**, which is
+  what the engine has always demanded. A state without a group names nobody; no timestamps
+  in it could be repeated. The check now comes before anything is written, also for the
+  commands that work without a daemon and for `service install`.
+- **`reset` deletes the key first.** Whatever is left after an interruption is refused by the
+  daemon, with the advice to run `reset` again.
+- **`reset` stops the service instead of removing it**, and starts it as it was set up, not as
+  `service install` would do it now. On Windows, the launcher is taken from the registry, or
+  is the one next to the program if its path has letters that `reg` does not print reliably.
+- **`reset` leaves a service alone whose data directory it cannot recognise**, unless it is
+  about the default directory. Its daemon is then asked to end like one started by hand; if
+  the service starts it again at once, the files are locked and nothing is deleted.

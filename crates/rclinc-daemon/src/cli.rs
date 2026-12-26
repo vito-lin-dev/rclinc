@@ -35,6 +35,7 @@ use crate::{
     logging::LogSettings,
     menu::Menu,
     pick::pick,
+    reset::{CONFIRMATION, Reset},
     service,
     terminal::harmless,
 };
@@ -145,6 +146,18 @@ enum Subcommands {
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
+    },
+    /// Give this device a new identity, to join again after it was revoked.
+    ///
+    /// Stops the daemon, deletes the key and the state, and starts the service again if
+    /// there was one. The device then has to be paired again.
+    Reset {
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+        /// Only show what would be deleted and which commands run.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Check what may keep rclinc from working, and say what to do about it.
     ///
@@ -281,13 +294,11 @@ pub fn main() -> anyhow::Result<()> {
     log.subscriber(io::stderr, io::stderr().is_terminal())
         .init();
     log.warn();
-    let data_dir = match cli.data_dir {
-        Some(path) => path,
-        None => directories::ProjectDirs::from("", "", "rclinc")
-            .context("cannot determine the data directory; use --data-dir")?
-            .data_local_dir()
-            .to_owned(),
-    };
+    let default = directories::ProjectDirs::from("", "", "rclinc");
+    let default = default.map(|directories| directories.data_local_dir().to_owned());
+    let data_dir = cli.data_dir.or_else(|| default.clone());
+    let data_dir = data_dir.context("cannot determine the data directory; use --data-dir")?;
+    let is_default = default.as_ref() == Some(&data_dir);
     let runtime = tokio::runtime::Runtime::new().context("cannot start the async runtime")?;
     runtime.block_on(async {
         match cli.command {
@@ -299,6 +310,10 @@ pub fn main() -> anyhow::Result<()> {
             Subcommands::Doctor { notify: true, .. } => show_test_notice().await,
             Subcommands::Doctor { json, redact, .. } => diagnose(&data_dir, json, redact).await,
             Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
+            Subcommands::Reset { yes, dry_run } => {
+                let reset = Reset::plan(&data_dir, is_default)?;
+                start_over(reset, yes, dry_run).await
+            }
             command => {
                 let json = matches!(
                     command,
@@ -381,6 +396,7 @@ async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<(
         daemon,
         installed: service::exists(data_dir),
         key_private: DataDir::key_is_private(data_dir).map_err(|error| error.to_string()),
+        identity: DataDir::check_identity(data_dir).map_err(|error| format!("{error:#}")),
         control_private: control_private.map_err(|error| error.to_string()),
         config: DataDir::read_config(data_dir).map_err(|error| format!("{error:#}")),
         firewall: platform::firewall(&service::own_program()?),
@@ -398,6 +414,31 @@ async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<(
         bail!("{failed} of {} checks failed", findings.len());
     }
     Ok(())
+}
+
+/// Shows what `reset` does, asks, and does it.
+async fn start_over(reset: Option<Reset>, yes: bool, dry_run: bool) -> anyhow::Result<()> {
+    let Some(reset) = reset else {
+        return write_out("There is nothing to reset: this device has no identity yet.\n");
+    };
+    write_out(&reset.describe())?;
+    if dry_run {
+        return write_out(&format!("\n{}", reset.steps()?));
+    }
+    if !yes {
+        if !io::stdin().is_terminal() {
+            bail!("nothing has been changed; confirm with --yes, or run this in a terminal");
+        }
+        write_out(&format!("\nType \"{CONFIRMATION}\" to go on: "))?;
+        io::stdout().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if answer.trim() != CONFIRMATION {
+            bail!("cancelled; nothing has been changed");
+        }
+    }
+    let done = reset.carry_out(service::PATIENCE).await?;
+    write_out(&format!("\n{done}"))
 }
 
 async fn show_test_notice() -> anyhow::Result<()> {
@@ -434,8 +475,8 @@ async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<Strin
     }
 }
 
-/// Translates everything that is a single request, which `daemon`, `pick`,
-/// `service` and `pair start` are not.
+/// Translates everything that is a single request, which `daemon`, `pick`, `service`,
+/// `reset` and `pair start` are not.
 fn into_request(command: Subcommands) -> anyhow::Result<Request> {
     Ok(match command {
         Subcommands::Init { name } => Request::Command(Command::Init {
@@ -445,6 +486,7 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         Subcommands::Daemon
         | Subcommands::Pick
         | Subcommands::Doctor { .. }
+        | Subcommands::Reset { .. }
         | Subcommands::Service { .. }
         | Subcommands::Id { addr: false } => Request::Id,
         Subcommands::Status { .. } => Request::Status,
@@ -885,6 +927,8 @@ mod tests {
             "clear",
             &format!("revoke {id} --cascade"),
             "events",
+            "reset --yes",
+            "reset --dry-run",
             "push text",
         ] {
             let line = format!("rclinc {command} --data-dir /somewhere");

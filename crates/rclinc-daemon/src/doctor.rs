@@ -57,6 +57,8 @@ pub(crate) struct Facts {
     pub(crate) installed: Option<bool>,
     /// Whether nobody else can use the private key. `None` if there is no key yet.
     pub(crate) key_private: Result<Option<bool>, String>,
+    /// Whether key and state belong together.
+    pub(crate) identity: Result<(), String>,
     /// The same for the control channel, `None` without a daemon.
     pub(crate) control_private: Result<Option<bool>, String>,
     pub(crate) config: Result<Config, String>,
@@ -270,6 +272,12 @@ fn check_daemon(facts: &Facts, words: &mut Words) -> Finding {
 }
 
 fn check_key(facts: &Facts, words: &mut Words) -> Finding {
+    if let Err(reason) = &facts.identity {
+        // Deleting files under a running daemon has no effect until it ends.
+        let text = format!("the daemon will not start with it: {}", words.text(reason));
+        let advice = "See \"Starting over with a new group\" in the README.";
+        return fail("key", text, advice);
+    }
     match &facts.key_private {
         Ok(Some(true)) => ok("key", "only you can read the private key"),
         Ok(None) => warn(
@@ -674,6 +682,7 @@ mod tests {
             daemon,
             installed: Some(true),
             key_private: Ok(Some(true)),
+            identity: Ok(()),
             control_private: Ok(Some(true)),
             config: Ok(Config::default()),
             firewall: Firewall::Off,

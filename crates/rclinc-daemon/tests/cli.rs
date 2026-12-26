@@ -22,10 +22,11 @@ use tokio::{
 };
 
 /// Commands whose output people pass on to others.
-const REPORTS: [&str; 8] = [
+const REPORTS: [&str; 9] = [
     "doctor",
     "doctor --json",
     "doctor --redact",
+    "reset --dry-run",
     "service status",
     "service status --dry-run",
     "service install --dry-run --replace",
@@ -398,10 +399,14 @@ async fn invariant_s18_notices_and_reports_contain_no_clipboard_text() {
         .await;
 
     let mut output = String::new();
-    for command in REPORTS {
-        let mut command = rclinc(&a, command);
+    // The last one ends its daemon.
+    let reports = REPORTS.map(|command| (&a, command));
+    for (device, command) in reports.into_iter().chain([(&b, "reset --yes")]) {
+        let mut command = rclinc(device, command);
         // The settings of whoever runs this are not our business.
-        command.env("HOME", a.path()).env_remove("XDG_CONFIG_HOME");
+        command
+            .env("HOME", device.path())
+            .env_remove("XDG_CONFIG_HOME");
         let result = timeout(PATIENCE, command.output()).await.unwrap().unwrap();
         for stream in [result.stdout, result.stderr] {
             output.push_str(&String::from_utf8(stream).unwrap());
@@ -424,6 +429,7 @@ async fn invariant_s18_notices_and_reports_contain_no_clipboard_text() {
         output.push_str(&format!("{notice:?}\n"));
     }
     assert!(output.contains("daemon     running"), "{output}");
+    assert!(output.contains("has no identity any more"), "{output}");
     assert!(output.contains("$(id)"), "the name is there: {output}");
     assert!(!output.contains(MARKER), "{output}");
     tokio::join!(a.stop(), b.stop(), stranger.stop());

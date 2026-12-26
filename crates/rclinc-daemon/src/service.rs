@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// How long the daemon may take to start or to stop.
-const PATIENCE: Duration = Duration::from_secs(20);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 
 /// How `service install` should work.
 #[derive(Debug, Clone, Default)]
@@ -111,7 +111,7 @@ pub(crate) async fn install(data_dir: &Path, options: Install) -> anyhow::Result
         );
     }
     // Whatever can be found out before has to be, because the old one cannot come back.
-    DataDir::check_version(&service.data_dir)?;
+    DataDir::check(&service.data_dir)?;
     if exists {
         remove(&service).await?;
     }
@@ -121,7 +121,7 @@ pub(crate) async fn install(data_dir: &Path, options: Install) -> anyhow::Result
             false => error,
         });
     }
-    if !wait_until(async || is_running(&service.data_dir).await).await {
+    if !wait_until(PATIENCE, async || is_running(&service.data_dir).await).await {
         bail!(
             "the service is set up, but the daemon has not started. Its log is {}",
             service.log().display()
@@ -213,6 +213,62 @@ pub(crate) fn exists(data_dir: &Path) -> Option<bool> {
     Some(definition.is_some_and(|text| service.is_ours(&text) != Some(false)))
 }
 
+/// The service that runs the daemon for a data directory.
+pub(crate) struct Running {
+    service: Service,
+    /// How it starts the daemon.
+    definition: String,
+}
+
+/// Finds it, if there is one. `is_default` tells whether a daemon uses `data_dir` unless it
+/// is told otherwise. Only then can a definition that says nothing clear be meant: stopping
+/// the wrong service would be worse than overlooking one, whose daemon ends when asked.
+pub(crate) fn running(data_dir: &Path, is_default: bool) -> anyhow::Result<Option<Running>> {
+    let service = describe(data_dir, own_program()?)?;
+    let definition = definition(&service)?;
+    let definition = definition.filter(|text| service.is_ours(text).unwrap_or(is_default));
+    Ok(definition.map(|definition| Running {
+        service,
+        definition,
+    }))
+}
+
+impl Running {
+    pub(crate) fn stop_steps(&self) -> Vec<Step> {
+        self.service.stop()
+    }
+
+    pub(crate) fn start_steps(&self) -> anyhow::Result<Vec<Step>> {
+        Ok(self.service.start(&self.definition)?)
+    }
+
+    /// Stops it. It stays set up.
+    pub(crate) async fn stop(&self) -> anyhow::Result<()> {
+        perform(&self.stop_steps(), &self.service.data_dir).await?;
+        wait_until_unloaded(&self.service).await
+    }
+
+    /// Starts it again and waits for the daemon.
+    pub(crate) async fn start(&self) -> anyhow::Result<()> {
+        let data_dir = &self.service.data_dir;
+        perform(&self.start_steps()?, data_dir).await?;
+        if !wait_until(PATIENCE, async || is_running(data_dir).await).await {
+            bail!("its log is {}", self.service.log().display());
+        }
+        Ok(())
+    }
+}
+
+/// Asks the daemon to end and waits for that. Fine if there is none.
+pub(crate) async fn stop_daemon(data_dir: &Path, patience: Duration) -> anyhow::Result<()> {
+    // The connection may break before the answer arrives.
+    let _ = control::request(data_dir, &Request::Stop).await;
+    if !wait_until(patience, async || !is_running(data_dir).await).await {
+        bail!("the daemon does not stop");
+    }
+    Ok(())
+}
+
 fn places(service: &Service) -> String {
     format!(
         "settings   {}\ndata       {}\nlog        {}\n",
@@ -222,7 +278,7 @@ fn places(service: &Service) -> String {
     )
 }
 
-fn show(steps: &[Step]) -> String {
+pub(crate) fn show(steps: &[Step]) -> String {
     steps.iter().map(Step::to_string).collect()
 }
 
@@ -269,8 +325,12 @@ pub(crate) async fn is_running(data_dir: &Path) -> bool {
 
 async fn remove(service: &Service) -> anyhow::Result<()> {
     perform(&service.uninstall(), &service.data_dir).await?;
+    wait_until_unloaded(service).await
+}
+
+async fn wait_until_unloaded(service: &Service) -> anyhow::Result<()> {
     if let Some(loaded) = service.loaded()
-        && !wait_until(async || !succeeds(&loaded).unwrap_or(false)).await
+        && !wait_until(PATIENCE, async || !succeeds(&loaded).unwrap_or(false)).await
     {
         bail!("the old service does not end");
     }
@@ -307,13 +367,7 @@ async fn perform(steps: &[Step], data_dir: &Path) -> anyhow::Result<()> {
                 platform::start_in_background(command.program.as_ref(), &command.arguments)
                     .with_context(|| format!("cannot start {command}"))?;
             }
-            Step::StopDaemon => {
-                // The connection may break before the answer arrives.
-                let _ = control::request(data_dir, &Request::Stop).await;
-                if !wait_until(async || !is_running(data_dir).await).await {
-                    bail!("the daemon does not stop");
-                }
-            }
+            Step::StopDaemon => stop_daemon(data_dir, PATIENCE).await?,
         }
     }
     Ok(())
@@ -331,11 +385,11 @@ fn succeeds(command: &CommandLine) -> anyhow::Result<bool> {
     Ok(output(command)?.status.success())
 }
 
-async fn wait_until(condition: impl AsyncFn() -> bool) -> bool {
+async fn wait_until(patience: Duration, condition: impl AsyncFn() -> bool) -> bool {
     let wait = async {
         while !condition().await {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    tokio::time::timeout(PATIENCE, wait).await.is_ok()
+    tokio::time::timeout(patience, wait).await.is_ok()
 }

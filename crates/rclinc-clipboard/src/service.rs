@@ -174,6 +174,45 @@ impl Service {
         }
     }
 
+    /// What to do to stop the daemon of a service that stays set up. Afterwards, a daemon
+    /// may still have to be asked to end.
+    pub fn stop(&self) -> Vec<Step> {
+        match &self.manager {
+            Manager::Launchd { user } => {
+                let service = format!("gui/{user}/{LABEL}");
+                vec![Step::Try(command("launchctl", &["bootout", &service]))]
+            }
+            Manager::Systemd => vec![Step::Try(command("systemctl", &["--user", "stop", UNIT]))],
+            // The launcher ends together with a daemon that ends regularly.
+            Manager::RunKey => vec![Step::StopDaemon],
+        }
+    }
+
+    /// What to do to start it again in the way it was set up, which may differ from what
+    /// [`Self::install`] would do. `definition` is the same as for [`Self::is_ours`].
+    pub fn start(&self, definition: &str) -> Result<Vec<Step>, ServiceError> {
+        Ok(match &self.manager {
+            Manager::Launchd { user } => {
+                let path = self.agent();
+                let arguments = ["bootstrap", &format!("gui/{user}"), text(&path)?];
+                vec![Step::Run(command("launchctl", &arguments))]
+            }
+            Manager::Systemd => vec![Step::Run(command("systemctl", &["--user", "start", UNIT]))],
+            Manager::RunKey => {
+                // `reg` prints other letters in an encoding that depends on the computer.
+                let mut quoted = definition.split('"').skip(1);
+                let program = match quoted.next() {
+                    Some(program) if definition.is_ascii() => program.to_owned(),
+                    _ => text(&self.launcher())?.to_owned(),
+                };
+                vec![Step::Start(CommandLine {
+                    program,
+                    arguments: vec![text(&self.data_dir)?.to_owned()],
+                })]
+            }
+        })
+    }
+
     /// How to find out whether it is installed. This also finds what somebody set up by
     /// hand with the templates in `packaging/`, which have the same names.
     pub fn installed(&self) -> Check {
@@ -542,10 +581,43 @@ mod tests {
     }
 
     #[test]
+    fn a_service_can_stop_for_a_while_without_being_removed() {
+        let of = |manager| service(manager, "/bin/rclinc", "/data");
+        let agent = "/home/someone/Library/LaunchAgents/local.rclinc.daemon.plist";
+        let unload = command("launchctl", &["bootout", "gui/501/local.rclinc.daemon"]);
+        assert_eq!(of(launchd()).stop(), [Step::Try(unload)]);
+        let load = run(&format!("launchctl bootstrap gui/501 {agent}"));
+        assert_eq!(of(launchd()).start("").unwrap(), [load]);
+
+        let stop = command("systemctl", &["--user", "stop", "rclinc.service"]);
+        assert_eq!(of(Manager::Systemd).stop(), [Step::Try(stop)]);
+        let start = run("systemctl --user start rclinc.service");
+        assert_eq!(of(Manager::Systemd).start("").unwrap(), [start]);
+
+        // The program that was set up, not the one that is running now.
+        let windows = of(Manager::RunKey);
+        assert_eq!(windows.stop(), [Step::StopDaemon]);
+        let printed = "    rclinc    REG_SZ    \"C:\\old\\rclinc-background.exe\" \"/data\"\r\n";
+        let old = command("C:\\old\\rclinc-background.exe", &["/data"]);
+        assert_eq!(windows.start(printed).unwrap(), [Step::Start(old)]);
+        let own = windows.launcher().to_str().unwrap().to_owned();
+        for unclear in ["\"C:\\\u{fffd}\\x.exe\" \"/data\"", ""] {
+            let steps = windows.start(unclear).unwrap();
+            assert_eq!(steps, [Step::Start(command(&own, &["/data"]))]);
+        }
+    }
+
+    #[test]
     fn no_step_asks_for_administrator_rights() {
         for manager in [launchd(), Manager::Systemd, Manager::RunKey] {
             let service = service(manager, "/bin/rclinc", "/data");
-            let steps = [service.install().unwrap(), service.uninstall()].concat();
+            let steps = [
+                service.install().unwrap(),
+                service.uninstall(),
+                service.stop(),
+                service.start("").unwrap(),
+            ];
+            let steps = steps.concat();
             for step in steps {
                 let text = step.to_string();
                 for word in ["sudo", "HKLM", "system/", "runas", "LaunchDaemons"] {

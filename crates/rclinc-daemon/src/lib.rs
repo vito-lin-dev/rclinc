@@ -18,6 +18,7 @@ mod menu;
 mod notices;
 mod pick;
 mod report;
+mod reset;
 mod service;
 mod terminal;
 

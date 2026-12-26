@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, bail};
 use rclinc_clipboard::platform;
 use rclinc_core::{
-    DeviceKey, DeviceName, PersistentState,
+    DeviceId, DeviceKey, DeviceName, Membership, PersistentState,
     codec::{HEADER_BYTES, decode_payload, encode_frame},
 };
 use zeroize::Zeroizing;
@@ -57,10 +57,22 @@ pub struct DataDir {
 impl DataDir {
     /// Creates the directory if necessary and locks it.
     ///
-    /// Refuses a directory whose state was written by a newer version, before
-    /// changing anything in it.
+    /// Refuses a directory whose state was written by a newer version or does not belong
+    /// to the key, before changing anything in it.
     pub fn open(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
-        refuse_newer_state(path)?;
+        Self::open_checked(path, Self::check)
+    }
+
+    /// The same without looking at key and state, to delete them.
+    pub(crate) fn open_unchecked(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
+        Self::open_checked(path, |_| Ok(()))
+    }
+
+    fn open_checked(
+        path: &Path,
+        check: impl Fn(&Path) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Result<Self, InUse>> {
+        check(path)?;
         fs::create_dir_all(path)
             .with_context(|| format!("cannot create the data directory {}", path.display()))?;
         let lock = File::options()
@@ -72,7 +84,7 @@ impl DataDir {
         match lock.try_lock() {
             Ok(()) => {
                 // Whoever had the lock before may have been newer.
-                refuse_newer_state(path)?;
+                check(path)?;
                 Ok(Ok(Self {
                     path: path.to_owned(),
                     _lock: lock,
@@ -86,18 +98,98 @@ impl DataDir {
     /// The same, but waits a moment if the directory is in use. A command that works
     /// without a daemon locks it only briefly, and so does a daemon that is ending.
     pub(crate) async fn open_patiently(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
-        for _ in 0..20 {
-            if let Ok(data_dir) = Self::open(path)? {
-                return Ok(Ok(data_dir));
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        Self::open(path)
+        patiently(|| Self::open(path)).await
     }
 
-    /// Fails if a newer version has written the state in `directory`.
-    pub(crate) fn check_version(directory: &Path) -> anyhow::Result<()> {
-        refuse_newer_state(directory)
+    /// Both at once.
+    pub(crate) async fn open_unchecked_patiently(
+        path: &Path,
+    ) -> anyhow::Result<Result<Self, InUse>> {
+        patiently(|| Self::open_unchecked(path)).await
+    }
+
+    /// Fails if a daemon would refuse the key and the state in `directory`. Changes nothing.
+    pub(crate) fn check(directory: &Path) -> anyhow::Result<()> {
+        refuse_newer_state(directory)?;
+        Self::check_identity(directory)
+    }
+
+    /// Fails if key and state in `directory` do not belong to the same device (S23): the
+    /// clock is in the state, and with the same key but another clock, timestamps could be
+    /// used twice.
+    ///
+    /// A state without a group does not say whose it is, but then there are no timestamps
+    /// either. Files that cannot be read are left to whoever needs their content.
+    pub(crate) fn check_identity(directory: &Path) -> anyhow::Result<()> {
+        const ADVICE: &str = "Nothing has been changed. Put back both files from the same \
+                              backup, or run `rclinc reset` to start over with a new identity";
+        let Ok(key) = read_key(directory) else {
+            return Ok(());
+        };
+        let device = key.map(|key| key.id());
+        let includes = |bytes: &[u8]| {
+            let records = parse_state(bytes).map(|(state, _)| state.records)?;
+            let device = device.context("no key")?;
+            let membership = match records.is_empty() {
+                true => return Ok(None),
+                false => Membership::adopt(records, &[])?,
+            };
+            anyhow::Ok(Some(membership.has_joined(&device)))
+        };
+        let path = directory.join(STATE_FILE);
+        let state = match fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(_) => return Ok(()),
+        };
+        match (device, state) {
+            (None, Some(_)) => bail!(
+                "{} is there, but {KEY_FILE}, the key it belongs to, is missing. {ADVICE}",
+                path.display()
+            ),
+            (Some(_), Some(bytes)) if matches!(includes(&bytes), Ok(Some(false))) => bail!(
+                "{} belongs to another device than {KEY_FILE}: its group does not contain this \
+                 one. {ADVICE}",
+                path.display()
+            ),
+            (Some(_), None) => {
+                for backup in backups(directory).unwrap_or_default() {
+                    let bytes = fs::read(&backup).unwrap_or_default();
+                    let newer = split_state(&bytes).is_some_and(|it| it.0 > STATE_FORMAT);
+                    // Nobody here can tell whose a newer one is.
+                    if newer || matches!(includes(&bytes), Ok(Some(true))) {
+                        bail!(
+                            "{} is missing, but this device had one: {} is an old copy. It is \
+                             too old to go on with. {ADVICE}",
+                            path.display(),
+                            backup.display()
+                        );
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Everything that makes up the identity of the device in `directory`, in the order in
+    /// which it has to be deleted: without the key, no daemon starts with the rest.
+    pub(crate) fn identity_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+        let mut files = vec![directory.join(KEY_FILE), directory.join(STATE_FILE)];
+        // Also a link that leads nowhere has to go.
+        files.retain(|path| path.symlink_metadata().is_ok());
+        files.extend(backups(directory)?);
+        Ok(files)
+    }
+
+    /// Id and name of the device in `directory`, as far as they can be found out.
+    pub(crate) fn identity(directory: &Path) -> (Option<DeviceId>, Option<DeviceName>) {
+        let key = read_key(directory).ok().flatten();
+        let id = key.map(|key| key.id());
+        let state = fs::read(directory.join(STATE_FILE)).ok();
+        let state = state.and_then(|bytes| parse_state(&bytes).ok());
+        let name = state.map(|(state, _)| state.name);
+        (id, name.or_else(|| Some(DeviceName::default_for(&id?))))
     }
 
     /// Where the directory is.
@@ -115,23 +207,12 @@ impl DataDir {
 
     /// Loads the key of this device, creating it on first use.
     pub fn load_or_create_key(&self) -> anyhow::Result<DeviceKey> {
-        let path = self.path.join(KEY_FILE);
-        let mut bytes = Zeroizing::new([0u8; 32]);
-        match File::open(&path) {
-            Ok(mut file) => {
-                let has_key_length = file.metadata()?.len() == 32;
-                if !has_key_length || file.read_exact(bytes.as_mut()).is_err() {
-                    bail!("{} is damaged", path.display());
-                }
-                Ok(DeviceKey::from_bytes(&bytes))
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                let key = rclinc_net::generate_key();
-                self.write_atomically(KEY_FILE, key.to_bytes().as_ref())?;
-                Ok(key)
-            }
-            Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+        if let Some(key) = read_key(&self.path)? {
+            return Ok(key);
         }
+        let key = rclinc_net::generate_key();
+        self.write_atomically(KEY_FILE, key.to_bytes().as_ref())?;
+        Ok(key)
     }
 
     /// Loads the state, or starts with an empty one. A state in an older format is
@@ -147,17 +228,11 @@ impl DataDir {
                 return Err(error).with_context(|| format!("cannot read {}", path.display()));
             }
         };
-        let damaged = || format!("{} is damaged", path.display());
-        let Some((format, payload)) = split_state(&bytes) else {
-            bail!("{} is not a state file of rclinc", path.display());
-        };
+        let (state, format) =
+            parse_state(&bytes).with_context(|| format!("cannot use {}", path.display()))?;
         if format == STATE_FORMAT {
-            return decode_payload(payload).with_context(damaged);
+            return Ok(state);
         }
-        let Some((_, missing)) = OLD_FORMATS.iter().find(|(old, _)| *old == format) else {
-            bail!("{} has the unknown format {format}", path.display());
-        };
-        let state = decode_payload(&[payload, *missing].concat()).with_context(damaged)?;
         let backup = self.back_up_state(format, &bytes)?;
         self.save_state(&state)?;
         tracing::info!(
@@ -235,6 +310,70 @@ impl DataDir {
         };
         write().with_context(|| format!("cannot write {}", self.path.join(name).display()))
     }
+}
+
+async fn patiently(
+    open: impl Fn() -> anyhow::Result<Result<DataDir, InUse>>,
+) -> anyhow::Result<Result<DataDir, InUse>> {
+    for _ in 0..20 {
+        if let Ok(data_dir) = open()? {
+            return Ok(Ok(data_dir));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    open()
+}
+
+/// The key in `directory`, if there is one.
+fn read_key(directory: &Path) -> anyhow::Result<Option<DeviceKey>> {
+    let path = directory.join(KEY_FILE);
+    let mut bytes = Zeroizing::new([0u8; 32]);
+    match File::open(&path) {
+        Ok(mut file) => {
+            let has_key_length = file.metadata()?.len() == 32;
+            if !has_key_length || file.read_exact(bytes.as_mut()).is_err() {
+                bail!("{} is damaged", path.display());
+            }
+            Ok(Some(DeviceKey::from_bytes(&bytes)))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
+
+/// The copies of old state files in `directory`.
+fn backups(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let is_backup = |name: &str| {
+        let rest = name.strip_prefix(STATE_FILE)?.strip_prefix(".format-")?;
+        let (format, number) = rest.split_once(".backup")?;
+        let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let number = number.is_empty() || number.strip_prefix('-').is_some_and(digits);
+        Some(digits(format) && number)
+    };
+    let mut found = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.to_str().and_then(is_backup) == Some(true) {
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Reads a state in any known format. Returns the number of the format as well.
+fn parse_state(bytes: &[u8]) -> anyhow::Result<(PersistentState, u32)> {
+    let Some((format, payload)) = split_state(bytes) else {
+        bail!("it is not a state file of rclinc");
+    };
+    let missing: &[u8] = match OLD_FORMATS.iter().find(|(old, _)| *old == format) {
+        _ if format == STATE_FORMAT => &[],
+        Some((_, missing)) => missing,
+        None => bail!("it has the unknown format {format}"),
+    };
+    let state = decode_payload(&[payload, missing].concat()).context("it is damaged")?;
+    Ok((state, format))
 }
 
 /// Takes a state file apart: the number of its format and what comes after it.

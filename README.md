@@ -145,6 +145,7 @@ device who joined and who let it in.
 | `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
 | `rclinc resume` | End the pause |
 | `rclinc service install` | Start the daemon now and at every login; also `status` and `uninstall` |
+| `rclinc reset` | Give this device a new identity, for example to join again after it was revoked |
 | `rclinc doctor` | Check what may keep rclinc from working, and say what to do about it |
 | `rclinc doctor --notify` | Show a notification, to see whether they reach you |
 | `rclinc clear` | Clear the history on all devices |
@@ -464,13 +465,28 @@ This is needed if the logical clock is used up, and useful if you no longer trus
 the member list. Do it on **every** device you want to keep, and leave out the one
 you suspect:
 
-1. Stop the daemon.
-2. Delete `identity.key` and `state` from the data directory. Keep `config.toml`.
-   Both have to go: with the old key, timestamps could be used twice.
-3. Start the daemon again. The device now has a new id.
+```bash
+rclinc reset
+```
 
-Then found a group on one device with `rclinc init` and pair the others with it, as
-in the quick start.
+This shows what it is going to delete and asks before it does. `--dry-run` only shows it. If
+a service runs the daemon, it runs again afterwards; otherwise start `rclinc daemon`. Then
+found a group on one device with `rclinc init` and pair the others with it, as in the quick
+start.
+
+**A single device that has been revoked** also needs a new identity to get back into its
+group, because a revocation cannot be undone. Run `rclinc reset` only there, then pair it
+like a new device.
+
+By hand, the same takes these steps:
+
+1. Stop the daemon. If a service runs it, use `rclinc service uninstall`, so that it stays
+   off.
+2. Delete `identity.key`, then `state`, then every `state.format-*.backup` from the data
+   directory. Keep `config.toml`. All of them have to go: with the old key and another state,
+   timestamps could be used twice. A daemon that finds a key and a state of different devices,
+   or only one of the two, therefore does not start and leaves both as they are.
+3. Start the daemon again, or run `rclinc service install`. The device now has a new id.
 
 Also good to know:
 

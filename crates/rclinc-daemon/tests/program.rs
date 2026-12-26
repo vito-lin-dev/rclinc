@@ -104,6 +104,10 @@ impl Device {
         command.arg("--data-dir").arg(self.path());
         command.args(arguments.split_whitespace());
         command.env_remove("RCLINC_LOG").kill_on_drop(true);
+        // The service of whoever runs the tests is not our business.
+        command
+            .env("HOME", self.path())
+            .env_remove("XDG_CONFIG_HOME");
         command.env_remove("RCLINC_LOG_DEPENDENCIES");
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
@@ -247,6 +251,46 @@ async fn one_device_works_and_leaves_no_process_behind() {
     // What a killed daemon leaves behind does not stop the next one.
     device.start().await;
     assert_eq!(device.members().await, (1, 0));
+}
+
+async fn connected(a: &Device, b: &Device) {
+    let connected = async || a.members().await == (2, 1) && b.members().await == (2, 1);
+    eventually("connection", PATIENCE, connected).await;
+}
+
+/// A revoked device gets a new identity and joins again.
+#[tokio::test]
+async fn a_revoked_device_can_start_over() {
+    let (mut a, mut b) = (Device::new(false), Device::new(false));
+    a.run("init --name a").await;
+    a.start().await;
+    b.start().await;
+    let address = a.addr().await;
+    a.pair(&b, &address).await;
+    connected(&a, &b).await;
+    let old = b.id().await;
+    a.run(&format!("revoke {old}")).await;
+    eventually("revoked", PATIENCE, async || a.members().await == (1, 0)).await;
+
+    let config = fs::read(b.path().join("config.toml")).unwrap();
+    let done = b.run("reset --yes").await;
+    assert!(done.contains(&format!("rclinc revoke {old}\n")), "{done}");
+    // It has ended on its own.
+    let mut daemon = b.daemon.take().unwrap();
+    assert!(daemon.0.wait().unwrap().success());
+    assert!(b.log().contains("daemon stopped"));
+    assert_eq!(fs::read(b.path().join("config.toml")).unwrap(), config);
+    assert!(!b.path().join("identity.key").exists());
+    assert!(!b.path().join("state").exists());
+
+    b.start().await;
+    assert_ne!(b.id().await, old);
+    a.pair(&b, &address).await;
+    connected(&a, &b).await;
+    for (from, to, text) in [(&a, &b, "to the new one"), (&b, &a, "from it")] {
+        from.run_with_input("push", text).await;
+        eventually(text, PATIENCE, async || to.has_text(text).await).await;
+    }
 }
 
 // Ignored: needs a network interface that passes multicast.

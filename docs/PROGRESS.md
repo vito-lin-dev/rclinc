@@ -436,3 +436,12 @@ handled:
   others see.
 - One test follows a name full of special characters through the program, the network, both
   member lists and the notification of the other device, and across a restart.
+
+## F3 Starting over, and files that do not belong together
+
+- The daemon refuses a state without its key, a state of another device, and a key whose
+  state exists only as a backup. It changes nothing then (S23). Before, the first case left
+  a new key next to the old state.
+- `rclinc reset` stops the daemon, deletes the identity and starts the service again.
+- `doctor` reports such files, too.
+- The real service is reset once in the CI on each system, never on the development machine.
