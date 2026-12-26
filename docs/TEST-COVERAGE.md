@@ -6,15 +6,15 @@
 
 ## 數量
 
-Linux 與 Windows 取自 CI 執行編號 51972470819 的「Tests」步驟。那次執行的 macOS 被取消，所以 macOS 取自同一份程式碼（`1e628bd`）在開發機上的結果；之前的 CI 執行 51967161755 在 macOS 上通過，少了最後新增的 4 項：
+Linux 與 Windows 取自 CI 執行編號 51980593238（`14845df`）的「Tests」步驟。那次執行的 macOS 一直在排隊，所以 macOS 取自同一份程式碼在開發機上的結果。最後一次在 macOS 上通過的 CI 是 51974653161（`5be8ec2`），沒有之後新增的 4 項：
 
 | 平台 | 執行 | 預設忽略 | 合計 |
 | --- | --- | --- | --- |
-| macOS | 336 | 9 | 345 |
-| Linux | 333 | 11 | 344 |
-| Windows | 316 | 9 | 325 |
+| macOS | 340 | 9 | 349 |
+| Linux | 337 | 11 | 348 |
+| Windows | 320 | 12 | 332 |
 
-三個平台合起來有 352 項不同的測試，320 項在每個平台都存在，其餘 32 項如下。
+三個平台合起來有 359 項不同的測試，324 項在每個平台都存在，其餘 35 項如下。
 
 ## 沒有在三個平台都執行的測試
 
@@ -33,10 +33,13 @@ Linux 與 Windows 取自 CI 執行編號 51972470819 的「Tests」步驟。那�
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 只有 X11 會發生。在 CI 的「Real clipboard」步驟執行 |
 | `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 需要真正的 D-Bus。在 CI 的「Notifications」步驟執行 |
 
-### 只在 Windows（5 項）
+### 只在 Windows（8 項）
 
 | 測試 | 原因 |
 | --- | --- |
+| `a_change_is_reported_before_what_was_asked_for_after_it` | 測試 Windows 後端如何等待其他程式複製完。在 CI 的「Real clipboard」步驟執行 |
+| `a_program_that_copies_in_two_steps_is_not_disturbed` | 同上 |
+| `line_breaks_become_those_of_windows_and_back` | 只有 Windows 後端轉換換行。在 CI 的「Real clipboard」步驟執行；轉換本身的 4 項測試在三個平台都執行 |
 | `invariant_s8_key_file_is_private_on_windows` | 檢查 Windows 的存取控制清單 |
 | `platform::windows::access::tests::the_system_and_administrators_are_no_other_people` | 同上 |
 | `platform::windows::tests::a_connection_to_the_previous_daemon_delays_the_next_one_only_briefly` | 測試 Windows 專用的程式碼：named pipe |
