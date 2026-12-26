@@ -418,3 +418,14 @@ handled:
 - CI: 302 passed and 9 ignored on macOS, 299 and 11 on Linux, 282 and 9 on Windows, in run
   51775851131 of the same commit on `phase-4`. In run 51959429667 on `main`, the job with the
   tests on macOS was cancelled before its first step; everything else passed.
+
+## F1 Messages and search of pairing
+
+- The search tells apart: no other device found, found but not reachable, reached but not
+  open. It connects to all at once and tries again every three seconds.
+- `pair start` shows a second command for other networks, counts down on a terminal, and
+  says that the code has expired.
+- The tests cover the three results with their numbers, a window that opens five seconds
+  after the search began, and that no second attempt follows once the code was sent.
+- The countdown was tried in a pseudo terminal on macOS. The search was not run with mDNS on
+  the development machine, because it would find the daemon in use there.

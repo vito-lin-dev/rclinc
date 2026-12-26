@@ -266,6 +266,12 @@ impl Network {
         self.sponsor.open()
     }
 
+    /// The same with a code that is known before.
+    #[cfg(test)]
+    pub(crate) fn open_pairing_with(&self, code: PairingCode) {
+        self.sponsor.open_with(code);
+    }
+
     /// Stops accepting the pairing code.
     pub fn close_pairing(&self) {
         self.sponsor.close();
@@ -424,7 +430,7 @@ pub(crate) fn endpoint_addr(peer: &PeerAddr, relays: &[RelayUrl]) -> Option<Endp
 }
 
 /// Why a handshake failed, if it got as far as one.
-fn handshake_error(error: &ConnectError) -> Option<&ConnectionError> {
+pub(crate) fn handshake_error(error: &ConnectError) -> Option<&ConnectionError> {
     let ConnectError::Connecting { source, .. } = error else {
         return None;
     };

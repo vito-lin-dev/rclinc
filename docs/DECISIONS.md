@@ -452,3 +452,15 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   such as `v0.1.0`, because the text ends up in a Ruby program.
 - **Checksums do not prove who made a file.** `docs/INSTALL.md` says so; signing is left
   out (D43).
+- **The search connects to all devices at once, but enters the code at one after the other.**
+  One that a firewall hides would otherwise use up a third of the time. Trying the code at
+  several at once would give each of them a guess.
+- **A device that got the first message of a pairing and hung up counts as a failure**, not
+  as unreachable, and ends the search. Its code may be used up, so trying again could only
+  void the next one. Only the close code for "not open" says that nobody looked at the code.
+- **The search leaves out nobody it has seen**, even if the device stops announcing itself,
+  and tries every one again after three seconds (D63).
+- **Being asked without an open window is no event** and causes no notification, however
+  often it happens. It only shows in the log at the level `DEBUG`. This was so before, and
+  is what keeps the repeated attempts from bothering anybody.
+- **`pair start` counts down by its own clock**, only for people. The daemon decides.

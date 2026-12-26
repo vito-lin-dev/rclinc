@@ -6,10 +6,12 @@ mod support;
 
 use std::process::Stdio;
 
-use rclinc_core::{ClipText, Command as EngineCommand, MAX_TEXT_BYTES, Sensitivity};
-use rclinc_daemon::control::GroupReport;
-#[cfg(unix)]
-use rclinc_daemon::control::PairingReport;
+use rclinc_clipboard::platform::ControlListener;
+use rclinc_core::{
+    ClipText, Command as EngineCommand, DeviceId, MAX_TEXT_BYTES, PairingCode, Sensitivity,
+    codec::{HEADER_BYTES, decode_payload, encode_frame, payload_length},
+};
+use rclinc_daemon::control::{GroupReport, PairingReport, Request, Response};
 use rclinc_net::MemoryLookup;
 use serde_json::Value;
 use support::{Device, MARKER, PATIENCE, two_devices};
@@ -157,6 +159,55 @@ async fn interrupting_pair_start_voids_the_code() {
     assert_eq!(status.code(), Some(1));
     assert_eq!(a.pairing().await, PairingReport::Expired);
     tokio::join!(a.stop(), b.stop());
+}
+
+/// Takes the place of a daemon at the control channel.
+async fn answer_as_daemon(listener: ControlListener, answer: impl Fn(Request) -> Response) {
+    loop {
+        let mut stream = listener.accept().await.unwrap();
+        let mut header = [0; HEADER_BYTES];
+        stream.read_exact(&mut header).await.unwrap();
+        let mut payload = vec![0; payload_length(header, 1024).unwrap()];
+        stream.read_exact(&mut payload).await.unwrap();
+        let response = answer(decode_payload(&payload).unwrap());
+        let frame = encode_frame(&response, 1024).unwrap();
+        stream.write_all(&frame).await.unwrap();
+        stream.flush().await.unwrap();
+        // Until the other side has read everything. On Windows, the rest would be lost.
+        let _ = stream.read(&mut header).await;
+    }
+}
+
+/// When the daemon says so is tested with a time of its own, next to its code.
+#[tokio::test]
+async fn an_expired_code_ends_pair_start_with_an_error() {
+    let mut device = Device::new(&MemoryLookup::new()).await;
+    device.stop().await;
+    let id = DeviceId::from_bytes([7; 32]);
+    let listener = ControlListener::bind(device.path()).await.unwrap();
+    let daemon = answer_as_daemon(listener, move |request| match request {
+        Request::Id => Response::Id(id),
+        Request::PairStart => Response::PairingCode(PairingCode::try_from(42).unwrap()),
+        Request::PairStatus => Response::Pairing(PairingReport::Expired),
+        other => panic!("{other:?}"),
+    });
+    let output = tokio::select! {
+        () = daemon => unreachable!(),
+        output = timeout(PATIENCE, rclinc(&device, "pair start").output()) => output,
+    };
+    let output = output.unwrap().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let errors = String::from_utf8(output.stderr).unwrap();
+    let expected = "Error: the code has expired; run `rclinc pair start` again to get a new one";
+    assert_eq!(errors.trim_end(), expected);
+    // Both commands in full, and nothing that is only for terminals.
+    let text = String::from_utf8(output.stdout).unwrap();
+    let expected = format!(
+        "Run this on the new device within 5 minutes:\n\n    rclinc pair join 000042\n\n\
+         If it is on another network, run this instead:\n\n    \
+         rclinc pair join 000042 --peer {id}\n\n"
+    );
+    assert_eq!(text, expected);
 }
 
 #[tokio::test]

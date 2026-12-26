@@ -194,6 +194,16 @@ struct Sponsoring {
     outcome: Option<PairingReport>,
 }
 
+impl Sponsoring {
+    fn report(&self, now: Instant) -> PairingReport {
+        match &self.outcome {
+            Some(outcome) => outcome.clone(),
+            None if now < self.closes_at => PairingReport::Waiting,
+            None => PairingReport::Expired,
+        }
+    }
+}
+
 impl Running {
     async fn run(
         mut self,
@@ -339,14 +349,8 @@ impl Running {
     }
 
     fn pairing_report(&self) -> PairingReport {
-        match &self.sponsoring {
-            Some(sponsoring) => match &sponsoring.outcome {
-                Some(outcome) => outcome.clone(),
-                None if Instant::now() < sponsoring.closes_at => PairingReport::Waiting,
-                None => PairingReport::Expired,
-            },
-            None => PairingReport::Expired,
-        }
+        let sponsoring = self.sponsoring.as_ref();
+        sponsoring.map_or(PairingReport::Expired, |it| it.report(Instant::now()))
     }
 
     /// Enters a code in the background; `sender` gets the answer.
@@ -665,4 +669,26 @@ fn execute_offline(
         }
     }
     Ok(Ok(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_code_expires_unless_it_has_been_used() {
+        let start = Instant::now();
+        let mut sponsoring = Sponsoring {
+            closes_at: start + PAIRING_WINDOW,
+            outcome: None,
+        };
+        let last_moment = start + PAIRING_WINDOW - Duration::from_millis(1);
+        assert_eq!(sponsoring.report(start), PairingReport::Waiting);
+        assert_eq!(sponsoring.report(last_moment), PairingReport::Waiting);
+        let end = start + PAIRING_WINDOW;
+        assert_eq!(sponsoring.report(end), PairingReport::Expired);
+        let failed = PairingReport::Failed("x".to_owned());
+        sponsoring.outcome = Some(failed.clone());
+        assert_eq!(sponsoring.report(end), failed);
+    }
 }

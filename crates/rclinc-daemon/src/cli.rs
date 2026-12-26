@@ -8,7 +8,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, anyhow, bail};
@@ -519,16 +519,20 @@ async fn ask(data_dir: &Path, request: Request) -> anyhow::Result<Response> {
 
 /// Shows a pairing code and waits until it has been used.
 async fn sponsor(data_dir: &Path) -> anyhow::Result<()> {
+    let id = match ask(data_dir, Request::Id).await? {
+        Response::Id(id) => id,
+        response => return print(response),
+    };
     let code = match ask(data_dir, Request::PairStart).await? {
         Response::PairingCode(code) => code,
         response => return print(response),
     };
+    let expires = Instant::now() + PAIRING_WINDOW;
     let outcome = async {
-        write_out(&format!(
-            "Run this on the new device within {} minutes:\n\n    rclinc pair join {code}\n\n",
-            PAIRING_WINDOW.as_secs() / 60
-        ))?;
+        write_out(&format_code(&code, id))?;
+        let mut countdown = Countdown::new(io::stdout(), io::stdout().is_terminal());
         loop {
+            countdown.show(expires.saturating_duration_since(Instant::now()));
             tokio::time::sleep(Duration::from_millis(500)).await;
             match ask(data_dir, Request::PairStatus).await? {
                 Response::Pairing(PairingReport::Waiting) => {}
@@ -544,6 +548,60 @@ async fn sponsor(data_dir: &Path) -> anyhow::Result<()> {
             bail!("cancelled; the code is void")
         }
         response = outcome => print(response?),
+    }
+}
+
+fn format_code(code: &PairingCode, id: DeviceId) -> String {
+    format!(
+        "Run this on the new device within {} minutes:\n\n    \
+         rclinc pair join {code}\n\n\
+         If it is on another network, run this instead:\n\n    \
+         rclinc pair join {code} --peer {id}\n\n",
+        PAIRING_WINDOW.as_secs() / 60
+    )
+}
+
+/// A line on a terminal that says how long the code is valid. It disappears in the end.
+struct Countdown<W: Write> {
+    out: W,
+    on: bool,
+    shown: String,
+}
+
+impl<W: Write> Countdown<W> {
+    /// Shows nothing unless `on`.
+    fn new(out: W, on: bool) -> Self {
+        Self {
+            out,
+            on,
+            shown: String::new(),
+        }
+    }
+
+    fn show(&mut self, left: Duration) {
+        // Rounded up, so that it says 0:00 only when the time is over.
+        let left = left.as_millis().div_ceil(1000);
+        let text = format!("The code expires in {}:{:02}", left / 60, left % 60);
+        if self.on && text != self.shown {
+            // The length never changes as long as the minutes have one digit.
+            self.write(&format!("\r{text}"));
+            self.shown = text;
+        }
+    }
+
+    /// Whether anybody can see this does not matter for pairing.
+    fn write(&mut self, text: &str) {
+        let _ = self.out.write_all(text.as_bytes());
+        let _ = self.out.flush();
+    }
+}
+
+impl<W: Write> Drop for Countdown<W> {
+    fn drop(&mut self) {
+        if !self.shown.is_empty() {
+            let blank = " ".repeat(self.shown.len());
+            self.write(&format!("\r{blank}\r"));
+        }
     }
 }
 
@@ -588,7 +646,9 @@ fn print(response: Response) -> anyhow::Result<()> {
         Response::Pairing(PairingReport::Failed(reason)) => {
             bail!("pairing failed: {reason}; the code is void")
         }
-        Response::Pairing(PairingReport::Expired) => bail!("the code is no longer valid"),
+        Response::Pairing(PairingReport::Expired) => {
+            bail!("the code has expired; run `rclinc pair start` again to get a new one")
+        }
         Response::Paired(sponsor) => format!("paired, joining the group through {sponsor}\n"),
         Response::Status(status) => format_status(&status, now()),
         Response::Peers(peers) => peers.iter().map(format_peer).collect(),
@@ -913,6 +973,24 @@ mod tests {
             let expected = format!("receive-only, PAUSED for another {expected}");
             assert_eq!(line(Some(5_000 + left), 5_000), expected);
         }
+    }
+
+    #[test]
+    fn the_countdown_stays_on_one_line_and_disappears() {
+        let show = |on| {
+            let mut out = Vec::new();
+            let mut countdown = Countdown::new(&mut out, on);
+            for millis in [300_000, 299_600, 299_000, 59_001, 1, 0] {
+                countdown.show(Duration::from_millis(millis));
+            }
+            drop(countdown);
+            String::from_utf8(out).unwrap()
+        };
+        let line = |time| format!("\rThe code expires in {time}");
+        let expected = ["5:00", "4:59", "1:00", "0:01", "0:00"].map(line).concat();
+        let blank = " ".repeat(line("0:00").len() - 1);
+        assert_eq!(show(true), format!("{expected}\r{blank}\r"));
+        assert_eq!(show(false), "", "nothing for files and pipes");
     }
 
     #[test]

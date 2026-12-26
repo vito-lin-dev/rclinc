@@ -299,8 +299,9 @@ newcomer                              sponsor
 | 2 | Pairing failed. If the newcomer closes with it instead of sending `Confirm`, the code was wrong |
 
 The whole exchange may take 10 seconds. Without `--peer`, the newcomer tries every device it
-finds through mDNS, for up to 30 seconds. It goes on after a refusal but stops after a wrong
-code: otherwise a crowd of fake devices would get one guess each.
+finds through mDNS, for up to 30 seconds. It asks those that cannot be reached or have no open
+window again every 3 seconds. It never sends a second `Start` after one that was not
+answered with close code 1: otherwise a crowd of fake devices would get one guess each.
 
 ## Differences from the specifications
 
