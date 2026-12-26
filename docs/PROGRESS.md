@@ -462,3 +462,13 @@ handled:
 - The new check `dns` of `doctor` warns if this device cannot register with the public DNS
   service, and says what to do. `status` then points to `doctor`.
 - Neither contacts anything: they repeat what the daemon has learned from iroh.
+
+## F6 Documents
+
+- `docs/VERIFY.md` has the results of 2026-12-26 next to those of the day before, a new part
+  15 for these corrections, and a warning about clipboard sharing of virtual machines.
+  Part 13 no longer founds a group on the device that is about to join.
+- `README.md` tells what real devices have confirmed since, and warns about computers that
+  a company manages.
+- Commands and messages quoted in part 15 were run with two isolated daemons, except those
+  marked there, which need a second device or a network without internet access.

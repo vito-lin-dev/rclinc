@@ -23,10 +23,22 @@ The first version with a number.
 - Find devices on the local network, through iroh's public services, through relays of
   your own, or at addresses given by hand.
 - `doctor` finds out what keeps it from working, also for bug reports (`--redact`).
+- A failed pairing tells whether no device was found, none could be reached or none was
+  waiting, and the search tries again for 30 seconds. `pair start` counts down and also shows
+  the command for other networks.
+- `pair join --name` chooses the name of the new device.
+- `reset` gives a device a new identity, for example to join again after it was revoked. A
+  daemon refuses to start if key and state do not belong together, and changes nothing.
+- The log of a daemon started by a service is limited to 5 MiB and one older file. Messages
+  of libraries that repeat within a minute become one line.
+- `status`, `peers` and `doctor` show the address a connection leads to, and warn if a
+  firewall blocks the public DNS service or the relays.
 - `copy` texts from the history again, `pause`, one-way synchronisation, `--json`.
 
 For those who built rclinc from source before:
 
 - The `state` file is converted when the program starts, instead of with the next change,
   and the old file is kept. To go back to an older build, see `docs/INSTALL.md`.
+- Restart the daemon after the update. The program does not understand the answers of an
+  older one.
 - `rclinc --version` also shows the versions of both protocols.

@@ -19,25 +19,32 @@ devices can be mixed.
 | Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
 | Direct connection in the same local network | Real devices | Real devices | Only automated tests | Only automated tests |
 | Pairing with a code | Real devices | Real devices | Only automated tests | Only automated tests |
-| Connecting across networks | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Connecting across networks | Real devices, never through a relay | Real devices, never through a relay | Only automated tests | Only automated tests |
 | Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Real clipboard on CI |
 | Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Revoking a device | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Addresses set by hand, `copy`, `pause`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Revoking a device and pairing it again | Real devices | Real devices | Only automated tests | Only automated tests |
+| `pause` | Real devices | Real devices | Only automated tests | Only automated tests |
+| Addresses set by hand, `copy`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Own relay | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| `service install` | Real service on CI | Not on this desktop | Real service on CI | Real service on CI |
-| `pick`, `doctor` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Desktop notifications | Only automated tests | Only automated tests | Real message bus on CI | Not available |
+| `service install`, starting at login | Real devices | Real devices | Real service on CI | Real service on CI |
+| `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests |
+| Desktop notifications | Real devices: the one of `doctor --notify` | Real devices: the one of `doctor --notify` | Real message bus on CI | Not available |
+| `reset`, `pair join --name`, starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Homebrew formula, downloads of a release | Nobody has tried them | – | Nobody has tried them | Nobody has tried them |
 
-- **Real devices:** macOS 27 and GNOME 46 on Wayland, in the same local network, on
-  2026-12-25. That was the version before `copy`, `pause`, `--json` and everything below
-  them in the table. The GNOME extension and its backend have changed since then.
+- **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
+  same local network, in one without internet access, and across two home networks. That was
+  the version before the messages of `pair`, `doctor` and `status` were extended and the log
+  got a limit.
+- **Windows has not been used on a real device yet.** One attempt, on a computer managed by
+  a company, ended before pairing: its security software cut the connection to iroh's public
+  DNS service.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
-  the test; iroh's public relays and DNS service have not been tried.
+  the test. On real devices, every connection was direct, so nobody has seen texts travel
+  through a public relay.
 - **Real clipboard on CI:** the clipboard backend works with the real clipboard of a
   virtual machine, with another program that copies marked and unmarked texts. Nobody
   has used it on a desktop, with other devices or with a real password manager. For
@@ -46,10 +53,7 @@ devices can be mixed.
 - **Real service on CI:** the test sets up a real service on a virtual machine, sees that
   the system starts the daemon, and removes it again. Nobody has logged out and in there.
 - **Real message bus on CI:** the test takes the place of the desktop and receives the
-  notification. Nobody has seen one on a screen.
-
-Starting at login with files filled in by hand has worked on macOS and GNOME, but nobody has
-checked yet whether the daemon comes back after logging out and in again.
+  notification.
 
 [docs/VERIFY.md](docs/VERIFY.md) has the results in detail and leads through the
 rest, and [docs/TEST-COVERAGE.md](docs/TEST-COVERAGE.md) lists which tests run on
@@ -324,9 +328,8 @@ its content moves to `daemon.log.1`, replacing the one before. If a library that
 repeats a message more than five times within a minute, a single line tells how many were
 left out.
 
-On macOS and GNOME, services filled in by hand have been loaded and work. The command
-itself has only run on machines of the CI, and whether the daemon starts after logging out
-and in again has not been tried anywhere.
+On macOS and GNOME, the daemon has come back after logging out and in again. On Windows and
+on other desktops, the command has only run on machines of the CI.
 
 ## Firewall
 
@@ -431,7 +434,11 @@ The first version accepts these risks:
 
 - The default settings use iroh's public DNS service and relays. They cannot see
   any clipboard content, but learn the ids and IP addresses of your devices. Turn
-  them off with `discovery.dns = false` and `relay.mode = "disabled"`.
+  them off with `discovery.dns = false` and `relay.mode = "disabled"`, see
+  [Networks without discovery](#networks-without-discovery).
+- **Security software of a company may block these services and raise an alarm.** On a
+  computer that a company manages, ask its IT department before you use rclinc, and turn
+  them off if all your devices are in one network. `rclinc doctor` tells if they are blocked.
 - There is no release yet. The protocol may still change, and different versions
   are not guaranteed to work together. Use the same version on all devices.
 - The programs are not signed. macOS is expected to block those of a release after a

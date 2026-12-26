@@ -1,6 +1,6 @@
 # 驗收清單
 
-這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的；已經在真實環境看過的，列在[目前的實測結果](#目前的實測結果)**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1、7、8、9 部分的指令，以 `backend = "none"` 的隔離設定實際執行過。
+這份清單給專案擁有者使用，內容是開發過程中無法執行、需要真實環境才能確認的項目。**標為「預期」的內容都是依程式碼推定的；已經在真實環境看過的，列在[目前的實測結果](#目前的實測結果)**；其中 `status`、`history`、`peers` 的輸出格式，以及第 1、7、8、9、15 部分中註明的指令，以 `backend = "none"` 的隔離設定實際執行過。
 
 各部分互相獨立，建議從第 1 部分開始。已經在使用 rclinc 的電腦，先做[第 14 部分](#14-從舊版升級)。
 
@@ -20,10 +20,37 @@
 | [12. 歷史選單](#12-歷史選單) | 一台，最好另有一台已配對 | 依您的設定 |
 | [13. 桌面通知](#13-桌面通知) | macOS 或 Linux 桌面，兩台裝置 | 依您的設定 |
 | [14. 從舊版升級](#14-從舊版升級) | 已經在使用 rclinc 的電腦 | 依您的設定 |
+| [15. 發佈前修正的實測](#15-發佈前修正的實測) | 兩台機器，最好能換網路 | 依您的設定 |
 
 ## 目前的實測結果
 
-2026-12-25，一台 macOS 27.2.1（Apple silicon）與一台 GNOME Shell 46.0 的 Linux，在同一個區網，使用預設設定。
+### 2026-12-26
+
+由專案擁有者提供。一台 macOS 27.2.1（Apple silicon）與一台 GNOME Shell 46.0 的 Linux，兩台都以 `cargo install --rev aea7850` 安裝，也就是發佈前修正**之前**的版本。
+
+| 項目 | 結果 |
+| --- | --- |
+| 跨網路配對與雙向同步 | 成功。兩台在不同的家用網路，對外 IP 不同；以 `--peer <ID>` 配對，路徑是 `direct`，延遲約 35 到 100 毫秒 |
+| 換網路後恢復 | 成功。Mac 換到另一個 Wi-Fi 之後，不需要重新配對 |
+| 沒有外網的區網 | 成功。兩台連到沒有對外網路的手機熱點，可以雙向同步 |
+| 只用配對碼的區網配對 | 成功。兩台在同一個熱點，不加 `--peer` |
+| 機密內容過濾 | 成功。兩台的 `dropped` 各自記錄到 3 筆 `sensitive`，另一台的歷史沒有那些內容。沒有記錄使用的密碼管理工具 |
+| 暫停與恢復 | 成功。暫停期間複製的文字，恢復後另一台沒有收到。兩個方向都測過 |
+| 歷史選單 `rclinc pick` | 成功。兩台都可以選取並貼出 |
+| 桌面通知 `rclinc doctor --notify` | 兩台都看得到 |
+| 撤銷後以新身分重新加入 | 成功。當時是手動刪除檔案，不是用 `rclinc reset` |
+| `rclinc service install --replace` | 兩台都成功。登出再登入之後 daemon 自動啟動，`rclinc doctor` 全部是 `ok`，可以同步 |
+| 睡眠後恢復 | 成功。Mac 睡眠約五分鐘，喚醒後補上期間在 Linux 複製的文字 |
+| GNOME 擴充套件的版本檢查 | 成功。更新前 `doctor` 顯示 `warn`，更新並重新登入後顯示 `ok` |
+
+沒有通過或沒有測到：
+
+- **內容實際經由 relay 傳送：沒有觀察到。** 每一次都成功建立直連。
+- **Windows：仍然沒有實機結果。** 在一台公司管理的電腦上嘗試時，Symantec Endpoint Protection 切斷了對 `dns.iroh.link` 的連線，並顯示 `[SID: 29565] URL Reputation: Webpulse Bad Reputation Domain Request` 的警告。測試在配對之前停止，沒有同步過任何內容。
+
+### 2026-12-25
+
+一台 macOS 27.2.1（Apple silicon）與一台 GNOME Shell 46.0 的 Linux，在同一個區網，使用預設設定。
 
 | 項目 | 結果 |
 | --- | --- |
@@ -48,7 +75,7 @@
 
 專案擁有者另外回報（macOS 27.2.1、Apple silicon、在本機編譯且沒有簽章的執行檔）：手動啟動與由 launchd 啟動時，都沒有出現防火牆或剪貼簿的詢問，重新編譯並更換執行檔之後也沒有；這台 Mac 與同一個區網的 Linux 可以雙向同步。**這不能說明兩件事：連線是由哪一方撥出的，以及從網路下載的執行檔會怎麼樣。**
 
-還沒有實測：macOS 上真正的密碼管理工具、登出再登入後的自動啟動、強制結束後的自動重啟、睡眠與斷線後的恢復、跨網路、X11、其他 Wayland 桌面、Windows，以及第 1 部分的隔離測試、第 7 到 14 部分。
+兩次都還沒有實測：強制結束後的自動重啟、經由 relay 傳送、X11、其他 Wayland 桌面、Windows、第 1 部分的隔離測試、第 7 部分、第 10 部分中 `cargo install` 以外的方式，以及第 8、9、11 到 14 部分中上面沒有列出的步驟。發佈前的修正（第 15 部分）還沒有在兩台機器之間試過。
 
 ## 失敗時要收集的資訊
 
@@ -436,6 +463,13 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 - 安裝 Rust 與 Visual Studio 的 C++ 建置工具。
 - 剪貼簿沒有私人內容。
+- 公司管理的電腦：先取得 IT 部門同意。安全軟體可能會切斷對公用 DNS 與 relay 的連線並發出警告，見[目前的實測結果](#目前的實測結果)。
+
+**在虛擬機中測試時，先關閉虛擬機軟體的剪貼簿共享**，否則文字可能是由虛擬機軟體帶過去的，同步的結果不可信：
+
+1. 在虛擬機軟體的設定中，關閉主機與虛擬機之間的剪貼簿共享，兩個方向都要，然後重新啟動虛擬機。
+2. **在啟動 rclinc 之前**，於主機複製一段文字，到虛擬機的記事本按 Ctrl+V。預期：貼不出那段文字。反方向也試一次。
+3. 貼得出來，就代表共享還開著，不要繼續測試。
 
 ### 後端
 
@@ -936,7 +970,7 @@ CI 每次都在三個平台上實際執行設定、重複設定、`--replace` �
 
 ## 13. 桌面通知
 
-自動化測試以替身收集通知；Linux 另外在 CI 上經過真正的 D-Bus 送到一個假的桌面。**沒有人看過真正顯示出來的通知。** Windows 不支援。
+自動化測試以替身收集通知；Linux 另外在 CI 上經過真正的 D-Bus 送到一個假的桌面。`rclinc doctor --notify` 的測試通知在 macOS 與 GNOME 上都有人看過；**其他的通知還沒有人看過。** Windows 不支援。
 
 ### 前置條件
 
@@ -963,13 +997,19 @@ CI 每次都在三個平台上實際執行設定、重複設定、`--replace` �
 
 5. 在 A 撤銷 B：`rclinc revoke <B 的 ID>`。預期：其他成員出現裝置被移除的通知；B 若仍連得上，會出現自己被移除的通知。
 
-6. 名稱裡的特殊字元只是文字。B 換一個新的資料目錄，以下面的名稱建立後再配對：
+6. 名稱裡的特殊字元只是文字。B 換一個新的資料目錄，**不要**先執行 `init`：那會建立另一個群組，之後就不能加入 A 的。啟動 daemon：
 
    ```bash
-   rclinc --data-dir <新目錄> init --name '<b>x</b> "; say hi'
+   rclinc --data-dir <新目錄> daemon
    ```
 
-   預期：通知中原樣顯示這串文字，沒有粗體，也沒有執行任何東西。
+   在 A 執行 `rclinc pair start`，再於 B 的另一個終端機以下面的名稱加入：
+
+   ```bash
+   rclinc --data-dir <新目錄> pair join <短碼> --name '<b>x</b> "; say hi'
+   ```
+
+   預期：A 的通知中原樣顯示這串文字，沒有粗體，也沒有執行任何東西。`rclinc peers` 也原樣顯示。
 
 7. 在 `config.toml` 加上 `[notify]` 與 `enabled = false`，重新啟動 daemon。預期：`status` 顯示 `off`，再配對也沒有通知。
 
@@ -1112,3 +1152,160 @@ CI 每次都在三個平台上實際執行設定、重複設定、`--replace` �
 ### 失敗時另外收集
 
 - 升級前後的 `rclinc peers`，`daemon.log` 的最後 50 行，資料目錄的 `ls -l`。**不要**附上 `identity.key` 或 `state`。
+
+---
+
+## 15. 發佈前修正的實測
+
+逐一觸發發佈前修正的新訊息與新指令。兩台都要更新到同一版，並重新啟動 daemon：**執行中的舊 daemon 與新的指令不能混用。**
+
+標為「已執行」的步驟，在開發機上以兩個暫存資料目錄執行過，`backend = "none"`，只走 loopback，引用的文字就是當時的輸出。標為「未執行」的只有自動化測試，文字取自測試比對的內容。
+
+### 前置條件
+
+- A 是已經在群組裡的裝置，B 是新裝置，兩台都執行 `rclinc daemon`。
+- 使用預設設定，兩台都看得到區網。
+
+### 配對失敗的三種訊息（未執行）
+
+每次搜尋最多 30 秒，期間會每隔幾秒重試一次，所以這三個指令都會等滿時間才結束。
+
+1. **沒有發現任何裝置。** B 連到只有它自己的網路，例如手機熱點，執行：
+
+   ```bash
+   rclinc pair join 000000 --name test
+   ```
+
+   預期：
+
+   ```text
+   Error: found no other device on the local network. Devices on different networks cannot see each other: run `rclinc id` on the member, then try again with `--peer <ID>`
+   ```
+
+2. **發現了，但連不上。** 兩台在同一個網路。在 A 開啟會擋下外來連線的防火牆，或移除 rclinc 的允許規則，然後在 B 執行同一個指令。預期：
+
+   ```text
+   Error: found 1 other device on the local network, but could not connect to it. A firewall may be in the way; see "Firewall" in the README
+   ```
+
+   有些防火牆會連 mDNS 一起擋下，這時出現的是第 1 種訊息。測試後請把防火牆恢復原狀。
+
+3. **連上了，但沒有開放配對。** 兩台在同一個網路，防火牆正常。A **不要**執行 `pair start`，在 B 執行同一個指令。預期：
+
+   ```text
+   Error: connected to 1 device on the local network, but it does not have an open pairing window. A code works only once and only for five minutes: run `rclinc pair start` on the member again and enter the new code
+   ```
+
+4. 重複第 3 步，但在 B 等待的期間於 A 執行 `rclinc pair start`。預期：B 以 `000000` 嘗試一次，顯示配對碼錯誤，**立刻**結束而不再重試；A 的配對碼作廢。
+
+5. A 在整個過程中沒有因為重試出現通知，`rclinc events` 也沒有新的項目，除了第 4 步的配對失敗一次。
+
+指定 `--peer` 但對方沒有開放配對（已執行），預期：
+
+```text
+Error: that device has no open pairing window. A code works only once and only for five minutes: run `rclinc pair start` there again and enter the new code
+```
+
+### 配對碼過期（已執行，等滿五分鐘）
+
+在 A 執行 `rclinc pair start`，不要在 B 輸入。預期：先列出兩個指令，第二個有 `--peer` 與 A 的 ID；在終端機上有一行 `The code expires in 4:59` 就地倒數；五分鐘後：
+
+```text
+Error: the code has expired; run `rclinc pair start` again to get a new one
+```
+
+```bash
+echo $?
+```
+
+預期：緊接在後執行時是 `1`。倒數在虛擬終端機上看過，沒有人在真正的終端機程式中看過。
+
+### `--name`（已執行）
+
+1. 在 A 執行 `rclinc pair start`，在 B 執行 `rclinc pair join <短碼> --name desktop`。預期：A 的 `rclinc peers` 顯示 `desktop`。
+2. 另外找一次機會不加 `--name`。預期多一行：
+
+   ```text
+   The other members see this device as "device-<ID 的開頭>". Next time, `--name` chooses another name.
+   ```
+
+### 重設身分
+
+以手動啟動的 daemon 執行過；**以 `service install` 啟動的，只有 CI 的虛擬機執行過，沒有在實機執行。** 執行之前，請先依[第 14 部分](#備份)備份 B 的資料目錄。
+
+1. 在 A 撤銷 B：`rclinc revoke <B 的 ID>`。
+2. 在 B 先看會做什麼：
+
+   ```bash
+   rclinc reset --dry-run
+   ```
+
+   預期：列出 ID、名稱、要刪除的檔案與每一個動作。有服務時，最前面是停止服務，最後面是啟動服務。
+3. 在 B 執行：
+
+   ```bash
+   rclinc reset
+   ```
+
+   預期：同樣的說明，然後 `Type "reset" to go on:`。輸入別的文字，預期 `Error: cancelled; nothing has been changed`，`rclinc id` 不變。
+4. 再執行一次，輸入 `reset`。預期：`This device has no identity any more and gets a new one with the next start.`。以服務啟動的，下一行是 `The daemon is running again.`；手動啟動的是 ``No daemon is running. Start it with `rclinc daemon`.``。接著是舊的 ID 與重新加入的指令。
+5. `rclinc id` 預期是新的 ID，`config.toml` 沒有改變。重新配對後可以同步。
+
+### 檔案不一致時拒絕啟動（已執行）
+
+只用暫存目錄，不要用您的資料目錄：
+
+```bash
+rclinc --data-dir /tmp/rclinc-s23 init && rm /tmp/rclinc-s23/identity.key && rclinc --data-dir /tmp/rclinc-s23 daemon
+```
+
+預期：
+
+```text
+Error: /tmp/rclinc-s23/state is there, but identity.key, the key it belongs to, is missing. Nothing has been changed. Put back both files from the same backup, or run `rclinc reset` to start over with a new identity
+```
+
+目錄裡沒有出現新的 `identity.key`。最後刪除 `/tmp/rclinc-s23`。
+
+### 公用 DNS 被擋（未執行）
+
+自動化測試以本機上沒有人聽的埠代替公用的服務。實測時不需要動防火牆，沒有對外網路就可以：
+
+1. 連到沒有對外網路的熱點或路由器，重新啟動 daemon，等一分鐘。
+
+   ```bash
+   rclinc status
+   ```
+
+   預期多一行：
+
+   ```text
+   public     NOT REACHABLE, so devices in other networks may not find this one; see `rclinc doctor`
+   ```
+
+2. ```bash
+   rclinc doctor
+   ```
+
+   預期：`warn  dns`，開頭是 `this computer CANNOT REACH the public DNS service`，下一行的建議依序是關閉 `discovery.dns` 與 relay、自架 relay 或 `rclinc peers set-addr`、公司的電腦先問 IT 部門。`warn  network` 有 `relay NOT CONNECTED` 與同樣的建議。
+3. 恢復對外網路。預期：幾分鐘內，`dns` 變成 `ok`，`status` 的那一行消失。iroh 每失敗一次就多等一秒再試，所以斷線越久，恢復後發現得越慢。
+4. 在 `config.toml` 設定 `discovery.dns = false` 與 `relay.mode = "disabled"`，重新啟動 daemon。預期：即使沒有對外網路，也沒有這兩個警告。
+
+### 連線位址（已執行）
+
+`rclinc status`、`peers` 與 `doctor` 的成員那一行都有位址，例如 `online (direct, 192.0.2.7:7420, 0.7 ms)`。經由 relay 時是 relay 的主機名稱。預期：`rclinc doctor --redact` 沒有任何 IP 位址。
+
+### 日誌的大小（未執行）
+
+以服務啟動的 daemon，在每個平台的 CI 上從一份已滿的日誌開始過一次；**長時間執行沒有人看過。** 使用幾週之後：
+
+```bash
+rclinc service status
+```
+
+預期：`log` 那一行結尾是 `(up to 5 MiB, and as much in daemon.log.1)`。那個目錄裡的 `daemon.log` 不超過 5 MiB，最多只有一份 `daemon.log.1`。
+
+### 失敗時另外收集
+
+- 執行的完整指令與輸出，兩台各自的 `rclinc doctor --redact`。
+- 兩台在哪一種網路，有沒有防火牆或安全軟體。
