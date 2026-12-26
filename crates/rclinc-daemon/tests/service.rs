@@ -196,7 +196,8 @@ fn the_service_starts_and_stops_the_daemon() {
     assert!(before.contains("service    not installed\n"), "{before}");
     assert!(before.contains("daemon     not running\n"), "{before}");
 
-    // The daemon has to empty a log that somebody else has opened.
+    // The daemon has to empty a log that somebody else has opened, here one that is longer
+    // than the limit, as versions without one leave it.
     let full = "earlier\n".repeat(700_000);
     fs::write(data_dir.join("daemon.log"), &full).unwrap();
     println!("{}", succeed(service(&data_dir, &["install"])));
@@ -209,7 +210,8 @@ fn the_service_starts_and_stops_the_daemon() {
         assert!(log.contains("daemon started"), "{log}");
         assert!(!log.contains('\0') && !log.contains("earlier"), "{log}");
         let old = fs::read_to_string(data_dir.join("daemon.log.1")).unwrap();
-        assert!(old == full, "{} bytes", old.len());
+        assert_eq!(old.len(), 5 * 1024 * 1024);
+        assert!(full.ends_with(&old), "not the end of the log");
 
         let again = service(&data_dir, &["install"]).output().unwrap();
         assert!(!again.status.success());
