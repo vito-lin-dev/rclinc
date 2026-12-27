@@ -13,6 +13,7 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
     exit 1
 fi
 version=$(scripts/version.sh)
+commit=$(git rev-parse HEAD | cut -c 1-7)
 package=$PWD/target/package
 work=$(mktemp -d)
 
@@ -22,6 +23,8 @@ try() {
     says=$("$1/rclinc" --version | head -n 1 | tr -d '\r')
     echo "$1: $says"
     [ "$says" = "rclinc $version" ]
+    "$1/rclinc" --version | tr -d '\r' | grep -x "commit $commit"
+    [ "$("$2" --version | tr -d '\r')" = "rclinc-gui $version ($commit)" ]
     # Everything that the web view wants to keep goes there as well.
     local home
     home=$(mktemp -d)

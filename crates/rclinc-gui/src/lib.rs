@@ -38,7 +38,7 @@ const DIRECTORY: &str = "gui";
 
 /// The graphical interface of rclinc.
 #[derive(Debug, Parser)]
-#[command(name = "rclinc-gui", version)]
+#[command(name = "rclinc-gui", version = rclinc_client::VERSION)]
 struct Arguments {
     /// Directory for key, state and settings instead of the default one.
     #[arg(long, value_name = "DIR")]

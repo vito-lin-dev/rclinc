@@ -693,3 +693,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **On macOS, packing is tried up to three times.** Once, the CI could not eject the temporary
   disk image ("Resource busy"), although Tauri tries three times itself. Building is a step of
   its own, so that nothing is compiled again.
+- **The commit is part of what `--version`, `doctor` and the settings show.** Before a release,
+  all builds are 0.1.0. A build script asks git; without git or outside of the own repository
+  the commit is `unknown`, and nothing fails. Changes that are not committed are not
+  noticed, because then the build would have to ask every time. The first three lines of
+  `rclinc --version` stay as they were. Two tests compared the whole output of `--version` and
+  a line of `doctor`, and expect the commit as well now.
+- **Two builds of the same version from different commits count as different** in `doctor` and
+  in "Check". That is how one finds out that an update has not taken effect.

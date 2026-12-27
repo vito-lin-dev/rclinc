@@ -286,14 +286,16 @@ enum ServiceCommand {
     },
 }
 
-/// The version of the program and of both protocols, which other devices must share.
+/// The version of the program and of both protocols, which other devices must share, and the
+/// commit to tell builds of the same version apart.
 fn version() -> String {
     let alpn = |alpn| String::from_utf8_lossy(alpn);
     format!(
-        "{}\nsynchronisation protocol {}\npairing protocol {}",
+        "{}\nsynchronisation protocol {}\npairing protocol {}\ncommit {}",
         env!("CARGO_PKG_VERSION"),
         alpn(SYNC_ALPN),
-        alpn(PAIR_ALPN)
+        alpn(PAIR_ALPN),
+        rclinc_client::COMMIT,
     )
 }
 
@@ -437,7 +439,7 @@ async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<(
         _ => platform::control_is_private(data_dir).map(Some),
     };
     let facts = Facts {
-        version: env!("CARGO_PKG_VERSION"),
+        version: rclinc_client::VERSION,
         daemon,
         at_login: service::at_login(data_dir).ok(),
         key_private: DataDir::key_is_private(data_dir).map_err(|error| error.to_string()),
@@ -975,9 +977,13 @@ mod tests {
     fn the_version_names_the_protocols() {
         let error = Cli::try_parse_from(["rclinc", "--version"]).unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
-        let expected = "rclinc 0.1.0\n\
-                        synchronisation protocol rclinc/sync/1\n\
-                        pairing protocol rclinc/pair/1\n";
+        let commit = rclinc_client::COMMIT;
+        let expected = format!(
+            "rclinc 0.1.0\n\
+             synchronisation protocol rclinc/sync/1\n\
+             pairing protocol rclinc/pair/1\n\
+             commit {commit}\n"
+        );
         assert_eq!(error.to_string(), expected);
     }
 

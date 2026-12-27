@@ -35,6 +35,7 @@ Get-ChildItem $folder | Format-Table Name, Length
 $rclinc = Join-Path $folder 'rclinc.exe'
 $says = & $rclinc --version | Select-Object -First 1
 if ($says -ne "rclinc $Version") { throw "unexpected version: $says" }
+if (-not (& $rclinc --version | Select-String '^commit [0-9a-f]{7}$')) { throw 'no commit' }
 
 $gui = Join-Path $folder 'rclinc-gui.exe'
 Run $gui "--self-test --data-dir `"$data`""

@@ -44,6 +44,9 @@ if [ "$says" != "rclinc $version" ]; then
     echo "expected: rclinc $version" >&2
     exit 1
 fi
+# Whoever has a problem has to be able to say which build it is.
+commit=$(git rev-parse HEAD | cut -c 1-7)
+"$program" --version | tr -d '\r' | grep -x "commit $commit"
 
 cd target/package
 case $target in

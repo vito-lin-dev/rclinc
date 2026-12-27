@@ -55,7 +55,7 @@ pub(crate) fn surroundings(data_dir: &Path, program: &Path, knows_closing: bool)
         platform: PLATFORM,
         language: Language::of_system(&locale),
         computer: computer(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: rclinc_client::VERSION.to_owned(),
         program: Some(program.display().to_string()),
         lasting: !is_in_image && is_lasting(program),
         knows_closing,

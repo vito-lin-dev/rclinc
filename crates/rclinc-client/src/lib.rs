@@ -5,6 +5,13 @@
 //! synchronised.
 #![forbid(unsafe_code)]
 
+/// The version of rclinc and the commit it was built from, such as `0.1.0 (0123abc)`. Without
+/// the commit if that was unknown. All crates and the graphical interface have the same.
+pub const VERSION: &str = env!("RCLINC_VERSION");
+
+/// The commit alone, or `unknown`.
+pub const COMMIT: &str = env!("RCLINC_COMMIT");
+
 #[cfg(feature = "connection")]
 mod client;
 #[cfg(feature = "connection")]

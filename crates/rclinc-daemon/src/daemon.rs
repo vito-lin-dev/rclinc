@@ -672,7 +672,7 @@ impl Running {
     fn diagnosis(&self) -> Diagnosis {
         let relays = self.network.relays().into_iter();
         Diagnosis {
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: rclinc_client::VERSION.to_owned(),
             program: self.program.clone(),
             status: self.status(),
             addresses: self.network.addresses(),

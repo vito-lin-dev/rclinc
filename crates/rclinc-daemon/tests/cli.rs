@@ -456,7 +456,10 @@ async fn the_doctor_looks_at_a_real_daemon() {
     let (healthy, report) = doctor(&a, "").await;
     assert!(healthy, "{report}");
     for line in [
-        "ok    version    0.1.0, the same as the daemon\n",
+        &format!(
+            "ok    version    {}, the same as the daemon\n",
+            rclinc_client::VERSION
+        ),
         "ok    key        only you",
         "ok    control    only you",
         "ok    settings ",
