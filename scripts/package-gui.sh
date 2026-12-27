@@ -41,10 +41,19 @@ esac
 options=(--config bundle/common.json --config "bundle/$system.json")
 
 signed=no
+mkdir -p "$gui/binaries"
 if [ "$system" = macos ]; then
     if [ -n "${APPLE_CERTIFICATE:-}${APPLE_SIGNING_IDENTITY:-}" ]; then
         signed=yes
-        [ -n "${APPLE_ID:-}" ] || says "$target: signed, but not notarized, because APPLE_ID is not set"
+        # Tauri only warns if some of them are missing.
+        case ${APPLE_ID:+a}${APPLE_PASSWORD:+b}${APPLE_TEAM_ID:+c} in
+            abc) ;;
+            '') says "$target: signed, but not notarized, because APPLE_ID is not set" ;;
+            *)
+                echo "APPLE_ID, APPLE_PASSWORD and APPLE_TEAM_ID are only of use together" >&2
+                exit 1
+                ;;
+        esac
     else
         # Computers with Apple silicon refuse to run an app without any signature. This one
         # needs no certificate and proves nothing.
@@ -56,11 +65,18 @@ elif [ "$system" = windows ] && [ -n "${WINDOWS_CERTIFICATE:-}" ]; then
     signed=yes
     # Also removes the file with the key again.
     thumbprint=$(powershell -NoProfile -File scripts/windows/import-certificate.ps1 | tr -d '\r')
-    options+=(--config "{\"bundle\":{\"windows\":{\"certificateThumbprint\":\"$thumbprint\",\"digestAlgorithm\":\"sha256\",\"timestampUrl\":\"http://timestamp.digicert.com\"}}}")
+    # In a file, because the shell on Windows may change quotation marks in arguments.
+    cat > "$gui/binaries/signing.json" << END
+{"bundle": {"windows": {
+    "certificateThumbprint": "$thumbprint",
+    "digestAlgorithm": "sha256",
+    "timestampUrl": "http://timestamp.digicert.com"
+}}}
+END
+    options+=(--config binaries/signing.json)
 fi
 
 cargo build --release --locked --package rclinc-daemon --target "$target"
-mkdir -p "$gui/binaries"
 cp "$built/rclinc$end" "$gui/binaries/rclinc-$target$end"
 if [ "$system" = windows ]; then
     cp "$built/rclinc-background$end" "$gui/binaries/rclinc-background-$target$end"
