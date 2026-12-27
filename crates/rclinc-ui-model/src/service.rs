@@ -17,6 +17,17 @@ pub enum Loss {
     Other(String),
 }
 
+/// Which copy of rclinc the background service is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// That of this app.
+    Own,
+    /// One that was installed separately and starts at login.
+    Other,
+    /// It was started in another way, for example in a terminal.
+    Unknown,
+}
+
 /// What is known when there is no connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Situation {
@@ -24,6 +35,10 @@ pub struct Situation {
     pub loss: Loss,
     /// Whether the background service is set up to start at login, if that is known.
     pub installed: Option<bool>,
+    /// Which copy probably runs, if one does.
+    pub origin: Origin,
+    /// Whether that of this app will still be there after the next login.
+    pub lasting: bool,
     /// Whether there has been a connection since the interface or the user started it last.
     pub was_connected: bool,
     /// Whether the interface has started it already.
@@ -52,7 +67,12 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
 pub fn decide(situation: &Situation) -> Plan {
     let is_early = situation.waited < PATIENCE;
     match situation.loss {
-        Loss::Older => Plan::Tell(Trouble::ServiceOlder),
+        Loss::Older => Plan::Tell(match situation.origin {
+            Origin::Own => Trouble::ServiceOlder,
+            Origin::Other if situation.lasting => Trouble::ServiceOlderCopy,
+            Origin::Other => Trouble::ServiceOlderPlace,
+            Origin::Unknown => Trouble::ServiceOlderManual,
+        }),
         Loss::Newer => Plan::Tell(Trouble::ServiceNewer),
         // It ends or restarts, or the system starts it again after a crash.
         _ if situation.was_connected && is_early => Plan::Wait,
@@ -153,11 +173,39 @@ mod tests {
             let situation = Situation {
                 loss,
                 installed,
+                origin: Origin::Own,
+                lasting: true,
                 was_connected,
                 started,
                 waited,
             };
             assert_eq!(decide(&situation), expected, "{situation:?}");
+        }
+    }
+
+    /// Restarting only helps if the same copy has been updated.
+    #[test]
+    fn the_way_out_of_an_old_version_depends_on_where_it_comes_from() {
+        for (origin, lasting, expected) in [
+            (Origin::Own, true, Trouble::ServiceOlder),
+            (Origin::Own, false, Trouble::ServiceOlder),
+            (Origin::Other, true, Trouble::ServiceOlderCopy),
+            (Origin::Other, false, Trouble::ServiceOlderPlace),
+            (Origin::Unknown, true, Trouble::ServiceOlderManual),
+            (Origin::Unknown, false, Trouble::ServiceOlderManual),
+        ] {
+            for (was_connected, started) in [(false, false), (true, false), (false, true)] {
+                let situation = Situation {
+                    loss: Loss::Older,
+                    installed: None,
+                    origin,
+                    lasting,
+                    was_connected,
+                    started,
+                    waited: Duration::ZERO,
+                };
+                assert_eq!(decide(&situation), Plan::Tell(expected), "{situation:?}");
+            }
         }
     }
 }

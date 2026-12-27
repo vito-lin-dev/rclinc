@@ -173,6 +173,9 @@ impl Driver {
             Effect::SetLogin(on) => {
                 self.start(async move { Input::LoginChanged(keeper.set_login(on).await) });
             }
+            Effect::Replace => {
+                self.start(async move { Input::Replaced(keeper.replace().await) });
+            }
             Effect::Save(change) => {
                 let result = save(data_dir, change);
                 self.inputs.send(Input::Saved(change, result));
@@ -228,6 +231,8 @@ impl Driver {
             let loss = match client.subscribe(true).await {
                 Ok(mut news) => {
                     let events = news.events();
+                    // Somebody may have changed it to make this connection possible.
+                    keeper.look_again().await;
                     let seen = keeper.seen().await;
                     send(Input::Connected { events, seen });
                     while let Ok(topic) = news.next().await {

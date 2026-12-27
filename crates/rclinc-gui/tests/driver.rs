@@ -580,15 +580,98 @@ async fn the_switch_in_the_settings_changes_what_starts_at_login() {
     assert!(matches!(client.id().await, Err(ClientError::NotRunning)));
 }
 
+/// Lets the interface replace the service of a copy that was installed separately, on a
+/// computer without a user, like the test above.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "changes what this computer starts at login"]
+async fn the_switch_from_another_copy_keeps_this_device() {
+    let is_allowed = std::env::var_os("RCLINC_REAL_SERVICE").is_some();
+    assert!(
+        is_allowed,
+        "this replaces the service of whoever is logged in"
+    );
+    let directory = data_dir();
+    let client = Client::new(directory.path());
+    let elsewhere = tempfile::tempdir().unwrap();
+    let copy = elsewhere.path().join(program().file_name().unwrap());
+    fs::copy(program(), &copy).unwrap();
+    if cfg!(windows) {
+        let launcher = "rclinc-background.exe";
+        let from = program().with_file_name(launcher);
+        fs::copy(from, elsewhere.path().join(launcher)).unwrap();
+    }
+    set_up(directory.path());
+    let config = fs::read_to_string(directory.path().join("config.toml")).unwrap();
+    run(&copy, directory.path(), &["service", "install"]);
+    let service = RealService(directory.path());
+
+    let all = async {
+        let before = client.status().await.unwrap();
+        let runs = client.diagnose().await.unwrap().program.unwrap();
+        assert_eq!(same(&runs), same(&copy));
+        let interface = Interface::start(directory.path(), program(), never);
+        interface.page("Recent").await;
+        interface.act(Action::Go(Tab::Settings), &[]);
+        interface.shows("action: AskReplace").await;
+        interface.act(Action::AskReplace, &[]);
+        interface.page("Replacing").await;
+        interface.act(Action::Replace, &[]);
+        interface.page("Settings").await;
+        interface.shows("action: SetLogin(false)").await;
+
+        // The same device with the same settings, but another program.
+        let after = client.status().await.unwrap();
+        assert_eq!((after.id, after.group), (before.id, before.group));
+        assert_eq!((after.name, after.members), (before.name, before.members));
+        let runs = client.diagnose().await.unwrap().program.unwrap();
+        assert_eq!(same(&runs), same(program()));
+        let status = run(
+            &program(),
+            directory.path(),
+            &["service", "status", "--json"],
+        );
+        assert!(status.contains("\"is_this_program\":true"), "{status}");
+        let new = fs::read_to_string(directory.path().join("config.toml")).unwrap();
+        assert_eq!(new, config);
+        // The other copy is still there, and ending the interface ends nothing else.
+        assert!(copy.exists());
+        interface.quit().await;
+        client.id().await.unwrap();
+    };
+    timeout(PATIENCE * 3, all).await.unwrap();
+    drop(service);
+    assert!(matches!(client.id().await, Err(ClientError::NotRunning)));
+}
+
+/// The service for a data directory. Leaves none behind, also if the test fails.
+struct RealService<'a>(&'a Path);
+
+impl Drop for RealService<'_> {
+    fn drop(&mut self) {
+        let mut command = std::process::Command::new(program());
+        command.arg("--data-dir").arg(self.0);
+        let output = command.args(["service", "uninstall"]).output();
+        println!("{output:?}");
+    }
+}
+
+/// The path without links in it.
+fn same(path: impl AsRef<Path>) -> PathBuf {
+    path.as_ref().canonicalize().unwrap()
+}
+
 /// Makes a group, so that the interface has nothing to ask at first.
 fn set_up(data_dir: &Path) {
-    let mut command = std::process::Command::new(program());
-    command
-        .arg("--data-dir")
-        .arg(data_dir)
-        .args(["init", "--name", "own"]);
+    run(&program(), data_dir, &["init", "--name", "own"]);
+}
+
+/// Runs a command that must succeed, and returns what it prints.
+fn run(program: &Path, data_dir: &Path, arguments: &[&str]) -> String {
+    let mut command = std::process::Command::new(program);
+    command.arg("--data-dir").arg(data_dir).args(arguments);
     let output = command.output().unwrap();
     assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
 }
 
 async fn eventually(mut check: impl AsyncFnMut() -> bool) {

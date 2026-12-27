@@ -222,7 +222,13 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckVersionGood => "This app and the background service fit together.",
         Text::CheckVersionBad => {
-            "This app and the background service are different versions. Update both and restart the computer."
+            "This app and the background service are different versions. Restart the background service."
+        }
+        Text::CheckVersionCopy => {
+            "This app and the copy of rclinc that was installed separately are different versions. Update that copy, or use the version in this app instead."
+        }
+        Text::CheckVersionManual => {
+            "This app and the running rclinc are different versions, and that one was started in another way. End it, then start the background service here."
         }
         Text::CheckServiceGood => "The background service is running.",
         Text::CheckServiceManual => {
@@ -290,6 +296,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::SettingsLoginOther => {
             "The background service of the copy that was installed separately starts by itself in any case."
         }
+        Text::SettingsLoginPlace => {
+            "This app runs from a disk image or an AppImage, which may be gone after the next login. That is why the version in this app cannot be used instead."
+        }
         Text::SettingsNotify => "Notifications",
         Text::SettingsNotifyHint => "Tells you when a device is added or removed.",
         Text::SettingsHide => "Hide copied texts",
@@ -341,6 +350,20 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::FixOther => "Enter the ID",
         Text::FixSettings => "Open the settings",
         Text::FixRestart => "Restart the background service",
+        Text::FixReplace => "Use the version in this app",
+        // Using this app instead of another copy
+        Text::ReplaceTitle => "Use the version in this app?",
+        Text::ReplaceWhat => {
+            "The background service stops for a moment. Then the version in this app takes over, now and at every login."
+        }
+        Text::ReplaceKeeps => {
+            "The ID of this computer, the settings and your devices stay as they are, and nothing has to be connected again. Only the recent copies are cleared."
+        }
+        Text::ReplaceOther => {
+            "The copy that was installed separately is not deleted, but does not start at login any more. If you do not need it, you can remove it yourself."
+        }
+        Text::ReplaceWhere => "The other copy: {program}",
+        Text::ReplaceDone => "The version in this app is in use now.",
     }
 }
 
@@ -359,8 +382,28 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
         ],
         Trouble::ServiceOlder => [
             "The background service is too old for this app",
-            "This app was updated, but the background service still runs the old version.",
-            "Restart the computer. If you installed rclinc separately as well, update that copy.",
+            "This app was updated, but the background service still runs the version from before.",
+            "Restart the background service.",
+        ],
+        Trouble::ServiceOlderCopy => [
+            "The background service is too old for this app",
+            "Another copy of rclinc, which was installed separately, starts at login and is older than this app. Restarting brings the same one back.",
+            "Use the version in this app instead, or update the other copy.",
+        ],
+        Trouble::ServiceOlderPlace => [
+            "The background service is too old for this app",
+            "Another copy of rclinc, which was installed separately, starts at login and is older than this app. This app cannot take its place, because it runs from a disk image or an AppImage, which may be gone after the next login.",
+            "On a Mac, move this app to the \"Applications\" folder and open it from there. On Linux, install the package instead of using the AppImage. Or update the other copy.",
+        ],
+        Trouble::ServiceOlderManual => [
+            "The background service is too old for this app",
+            "An older rclinc is running that was started in another way, not by this app and not at login.",
+            "End it where it was started. After that, this app starts its own version.",
+        ],
+        Trouble::ReplaceFailed => [
+            "The version in this app could not take over",
+            "The old background service did not end, or the system did not accept the change.",
+            "Try again. The technical details tell what the system said.",
         ],
         Trouble::ServiceNewer => [
             "This app is too old for the background service",

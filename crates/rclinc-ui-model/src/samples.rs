@@ -47,14 +47,24 @@ fn text(name: &str, value: &str) -> Fields {
 /// switch does.
 const BY_INTERFACE: Seen = Seen {
     installed: Some(false),
+    program: None,
     own: true,
 };
 
+/// The program of this app.
+const OWN_PROGRAM: &str = "/opt/rclinc";
+
+/// Another copy of it.
+const OTHER_PROGRAM: &str = "/usr/bin/rclinc";
+
 /// See [`BY_INTERFACE`].
-const BY_SYSTEM: Seen = Seen {
-    installed: Some(true),
-    own: false,
-};
+fn by_system(program: &str) -> Seen {
+    Seen {
+        installed: Some(true),
+        program: Some(program.to_owned()),
+        own: false,
+    }
+}
 
 impl Samples {
     /// What the interface knows about the computer.
@@ -64,7 +74,7 @@ impl Samples {
             language: self.language,
             computer: self.name.as_str().to_owned(),
             version: "1.2.3".to_owned(),
-            program: Some("/opt/rclinc".to_owned()),
+            program: Some(OWN_PROGRAM.to_owned()),
             lasting: true,
             knows_closing: false,
             is_new: false,
@@ -260,7 +270,7 @@ impl Samples {
         ] {
             model.handle(Input::Answered(Purpose::Refresh, Ok(response)), NOW);
         }
-        let diagnosis = Response::Diagnosis(Box::new(self.diagnosis("/opt/rclinc")));
+        let diagnosis = Response::Diagnosis(Box::new(self.diagnosis(OWN_PROGRAM)));
         model.handle(Input::Answered(Purpose::Program, Ok(diagnosis)), NOW);
         model
     }
@@ -290,7 +300,7 @@ impl Samples {
     fn with(&self, change: impl FnOnce(&mut StatusReport)) -> Model {
         let mut status = self.status();
         change(&mut status);
-        self.connected(status, BY_SYSTEM)
+        self.connected(status, by_system(OWN_PROGRAM))
     }
 
     fn setups(&self, all: &mut Vec<(String, Model)>) {
@@ -390,7 +400,7 @@ impl Samples {
 
     fn states(&self, all: &mut Vec<(String, Model)>) {
         all.push(("starting".into(), self.start()));
-        let loss = |loss| Input::NoConnection(loss, BY_SYSTEM);
+        let loss = |loss| Input::NoConnection(loss, by_system(OWN_PROGRAM));
         for (name, input) in [
             ("older", loss(Loss::Older)),
             ("newer", loss(Loss::Newer)),
@@ -508,7 +518,9 @@ impl Samples {
             let model = Self::after(checking.clone(), [checked]);
             all.push((format!("checked {level}"), model));
         }
-        let other = Response::Diagnosis(Box::new(self.diagnosis("/usr/bin/rclinc")));
+        self.other_copies(all);
+
+        let other = Response::Diagnosis(Box::new(self.diagnosis(OTHER_PROGRAM)));
         let other = Input::Answered(Purpose::Program, Ok(other));
         let one = CheckReport {
             checks: self.report("warn").checks.into_iter().take(1).collect(),
@@ -516,8 +528,6 @@ impl Samples {
         };
         let other = Self::after(checking.clone(), [other, Input::Checked(Ok(one))]);
         all.push(("checked other copy".into(), other.clone()));
-        let settings = Self::acting(other, [Action::Go(Tab::Settings)]);
-        all.push(("settings other copy".into(), settings));
         let failed = Input::Checked(Err(self.reason.clone()));
         all.push(("check failed".into(), Self::after(checking, [failed])));
         let quiet = Input::Answered(Purpose::Refresh, Ok(Response::Events(Vec::new())));
@@ -545,6 +555,70 @@ impl Samples {
         all.push(("quitting".into(), Self::acting(model, [Action::AskQuit])));
         let own = self.connected(self.status(), BY_INTERFACE);
         all.push(("quitting own".into(), Self::acting(own, [Action::AskQuit])));
+    }
+
+    /// With another copy of rclinc on the computer, or an old one.
+    fn other_copies(&self, all: &mut Vec<(String, Model)>) {
+        let from_image = Surroundings {
+            lasting: false,
+            ..self.surroundings()
+        };
+        let from_image = Model::start(from_image, Ok(Settings::default())).0;
+        let older = |seen| Input::NoConnection(Loss::Older, seen);
+        let other = by_system(OTHER_PROGRAM);
+        let copy = Self::after(self.start(), [older(other.clone())]);
+        all.push(("service older copy".into(), copy.clone()));
+        let place = Self::after(from_image.clone(), [older(other.clone())]);
+        all.push(("service older place".into(), place));
+        let manual = Self::after(self.start(), [older(Seen::default())]);
+        all.push(("service older manual".into(), manual));
+        let failure = |trouble| Failure {
+            trouble,
+            details: self.reason.clone(),
+        };
+        let missing = [
+            Input::NoConnection(Loss::NotRunning, other.clone()),
+            Input::Started(Err(failure(Trouble::ServiceFailed))),
+        ];
+        all.push(("copy missing".into(), Self::after(self.start(), missing)));
+
+        let replacing = Self::acting(copy, [Action::AskReplace]);
+        all.push(("replacing".into(), replacing.clone()));
+        let working = Self::acting(replacing, [Action::Replace]);
+        all.push(("replacing working".into(), working.clone()));
+        let done = Self::after(working.clone(), [Input::Replaced(Ok(()))]);
+        all.push(("replaced".into(), done));
+        let failed = Input::Replaced(Err(failure(Trouble::ReplaceFailed)));
+        all.push(("not replaced".into(), Self::after(working, [failed])));
+
+        // The control channel is the same, but not the rest.
+        let version = CheckReport {
+            checks: self.report("warn").checks.into_iter().take(1).collect(),
+            ..self.report("ok")
+        };
+        for (name, model, seen) in [
+            ("own copy", self.start(), by_system(OWN_PROGRAM)),
+            ("another copy", self.start(), other.clone()),
+            ("another copy, from an image", from_image, other),
+            ("a copy started by hand", self.start(), Seen::default()),
+        ] {
+            let status = Response::Status(Box::new(self.status()));
+            let diagnosis = self.diagnosis(seen.program.as_deref().unwrap_or(OTHER_PROGRAM));
+            let inputs = [
+                Input::Connected { events: 0, seen },
+                Input::Answered(Purpose::Refresh, Ok(status)),
+                Input::Answered(
+                    Purpose::Program,
+                    Ok(Response::Diagnosis(Box::new(diagnosis))),
+                ),
+            ];
+            let model = Self::after(model, inputs);
+            let settings = Self::acting(model.clone(), [Action::Go(Tab::Settings)]);
+            all.push((format!("settings with {name}"), settings));
+            let checking = Self::acting(model, [Action::Check]);
+            let checked = Self::after(checking, [Input::Checked(Ok(version.clone()))]);
+            all.push((format!("version of {name}"), checked));
+        }
     }
 
     /// With texts that are only shown on request.

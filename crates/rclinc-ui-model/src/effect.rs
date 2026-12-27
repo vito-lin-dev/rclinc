@@ -67,6 +67,10 @@ pub enum Action {
     StartService,
     /// Start it again.
     RestartService,
+    /// Ask whether the background service of this app should take the place of another copy.
+    AskReplace,
+    /// Do that.
+    Replace,
     /// Look for the reason of a problem.
     Check,
 
@@ -136,6 +140,8 @@ pub enum Page {
     Removing(DeviceId),
     /// Whether to start over.
     StartingOver,
+    /// Whether to use the background service of this app instead of another copy.
+    Replacing,
     /// That closing the window does not end the program.
     Closing,
     /// Whether to end the program.
@@ -171,6 +177,8 @@ pub enum Input {
     Started(Result<(), Failure>),
     /// Whether starting at login could be changed.
     LoginChanged(Result<(), Failure>),
+    /// Whether the background service of this app has taken the place of another copy.
+    Replaced(Result<(), Failure>),
     /// The settings after a change, or why there was none.
     Saved(Change, Result<Settings, String>),
     /// What the check has found.
@@ -187,10 +195,13 @@ pub enum Input {
 }
 
 /// How the background service is run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Seen {
     /// Whether it is set up to start at login, if that is known.
     pub installed: Option<bool>,
+    /// Which program starts at login, if that is known. For the one of this app, the same as
+    /// [`Surroundings::program`].
+    pub program: Option<String>,
     /// Whether the interface has started the one that is running.
     pub own: bool,
 }
@@ -242,6 +253,8 @@ pub enum Effect {
     Restart(Owner),
     /// Start at login, or not any more.
     SetLogin(bool),
+    /// Start the background service of this app at login instead of another copy.
+    Replace,
     /// Write a setting to `config.toml`.
     Save(Change),
     /// Run `rclinc doctor`.

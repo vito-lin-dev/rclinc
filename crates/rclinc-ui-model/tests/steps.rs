@@ -16,12 +16,26 @@ use rclinc_ui_model::{
 
 const OWN: Seen = Seen {
     installed: Some(false),
+    program: None,
     own: true,
 };
-const SERVICE: Seen = Seen {
-    installed: Some(true),
-    own: false,
-};
+
+/// The program of this app starts at login.
+fn service() -> Seen {
+    Seen {
+        installed: Some(true),
+        program: samples().surroundings().program,
+        own: false,
+    }
+}
+
+/// Another copy does.
+fn other_copy() -> Seen {
+    Seen {
+        program: Some("/usr/local/bin/rclinc".to_owned()),
+        ..service()
+    }
+}
 
 fn samples() -> Samples {
     Samples {
@@ -93,14 +107,16 @@ impl App {
     /// The problems on the page.
     fn troubles(&self) -> Vec<Trouble> {
         let view = self.model.view(self.now);
-        let known = |what: &str| {
+        let known = |sentences: [&str; 3]| {
             let mut all = Trouble::ALL.iter().copied();
-            all.find(|trouble| Language::English.trouble(*trouble)[0] == what)
+            all.find(|trouble| Language::English.trouble(*trouble) == sentences)
         };
         let blocks = view.blocks.iter();
         blocks
             .filter_map(|block| match block {
-                Block::Problem { what, .. } => known(what.as_str()),
+                Block::Problem { what, why, fix, .. } => {
+                    known([what.as_str(), why.as_str(), fix.as_str()])
+                }
                 _ => None,
             })
             .collect()
@@ -162,7 +178,7 @@ fn nothing_starts_before_the_first_page_has_been_read() {
     let nobody = Seen::default();
     let later = [Effect::Connect { later: true }];
     for _ in 0..3 {
-        assert_eq!(app.lose(Loss::NotRunning, nobody), later);
+        assert_eq!(app.lose(Loss::NotRunning, nobody.clone()), later);
         app.now += Duration::from_secs(60);
     }
     assert_eq!(*app.page(), Page::Setup(Step::Welcome));
@@ -173,7 +189,7 @@ fn nothing_starts_before_the_first_page_has_been_read() {
     let now = [Effect::Connect { later: false }];
     assert_eq!(app.act(Action::Setup(Step::Name)), now);
     let start = [Effect::Start(Owner::Interface)];
-    assert_eq!(app.lose(Loss::NotRunning, nobody), start);
+    assert_eq!(app.lose(Loss::NotRunning, nobody.clone()), start);
     // Nobody can go further than this before it runs.
     app.typing(Action::TakeName, &[("name", "laptop")]);
     assert!(app.says(Text::StateStarting) && !app.says(Text::KindFirst));
@@ -197,7 +213,7 @@ fn a_service_that_runs_already_is_used_on_a_new_computer_too() {
     let mut app = App::new(model);
     app.handle(Input::Connected {
         events: 0,
-        seen: SERVICE,
+        seen: service(),
     });
     app.answer(
         Purpose::Refresh,
@@ -442,7 +458,7 @@ fn each_way_joining_can_fail_has_its_own_way_out() {
 fn whoever_runs_the_service_decides_when_it_starts() {
     for (seen, expected) in [
         (OWN, Page::Setup(Step::Login)),
-        (SERVICE, Page::Setup(Step::Done)),
+        (service(), Page::Setup(Step::Done)),
         // Started in a terminal.
         (Seen::default(), Page::Setup(Step::Done)),
     ] {
@@ -488,32 +504,35 @@ fn nothing_starts_at_login_from_a_place_that_vanishes() {
 #[test]
 fn a_service_that_is_not_running_is_started() {
     for (seen, owner) in [
-        (SERVICE, Owner::System),
+        (service(), Owner::System),
         (Seen { own: false, ..OWN }, Owner::Interface),
         (Seen::default(), Owner::Interface),
     ] {
         let mut app = App::new(samples().start());
-        let effects = app.lose(Loss::NotRunning, seen);
+        let effects = app.lose(Loss::NotRunning, seen.clone());
         assert_eq!(effects, [Effect::Start(owner)]);
         let effects = app.handle(Input::Started(Ok(())));
         assert_eq!(effects, [Effect::Connect { later: false }]);
         // It needs a moment.
-        let effects = app.lose(Loss::NotRunning, seen);
+        let effects = app.lose(Loss::NotRunning, seen.clone());
         assert_eq!(effects, [Effect::Connect { later: true }]);
         assert_eq!(app.troubles(), []);
         app.now += Duration::from_secs(30);
-        let effects = app.lose(Loss::NotRunning, seen);
+        let effects = app.lose(Loss::NotRunning, seen.clone());
         assert_eq!(effects, [Effect::Connect { later: true }]);
         assert_eq!(app.troubles(), [Trouble::ServiceFailed]);
         app.act(Action::StartService);
-        assert_eq!(app.lose(Loss::NotRunning, seen), [Effect::Start(owner)]);
+        assert_eq!(
+            app.lose(Loss::NotRunning, seen.clone()),
+            [Effect::Start(owner)]
+        );
     }
 }
 
 #[test]
 fn whoever_could_not_start_it_says_why() {
     let mut app = App::new(samples().start());
-    app.lose(Loss::NotRunning, SERVICE);
+    app.lose(Loss::NotRunning, service());
     let failure = Failure {
         trouble: Trouble::ServiceFailed,
         details: "the reason".to_owned(),
@@ -521,28 +540,28 @@ fn whoever_could_not_start_it_says_why() {
     let effects = app.handle(Input::Started(Err(failure)));
     assert_eq!(effects, [Effect::Connect { later: true }]);
     app.now += Duration::from_secs(30);
-    app.lose(Loss::NotRunning, SERVICE);
+    app.lose(Loss::NotRunning, service());
     let view = serde_json::to_string(&app.model.view(app.now)).unwrap();
     assert!(view.contains("the reason"));
 }
 
 #[test]
 fn a_lost_connection_comes_back_by_itself() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     for _ in 0..5 {
-        let effects = app.lose(Loss::NotRunning, SERVICE);
+        let effects = app.lose(Loss::NotRunning, service());
         assert_eq!(effects, [Effect::Connect { later: true }]);
         assert!(app.says(Text::StateReconnecting));
         app.now += Duration::from_secs(1);
     }
-    let seen = SERVICE;
+    let seen = service();
     let effects = app.handle(Input::Connected { events: 0, seen });
     assert!(effects.contains(&Effect::Ask(Purpose::Refresh, Request::Status)));
     assert!(app.says(Text::StateOne));
 
-    app.lose(Loss::NotRunning, SERVICE);
+    app.lose(Loss::NotRunning, service());
     app.now += Duration::from_secs(30);
-    let effects = app.lose(Loss::NotRunning, SERVICE);
+    let effects = app.lose(Loss::NotRunning, service());
     assert_eq!(effects, [Effect::Connect { later: true }]);
     assert_eq!(app.troubles(), [Trouble::ServiceStopped]);
 }
@@ -554,22 +573,123 @@ fn the_wrong_version_is_named() {
         (Loss::Newer, Trouble::ServiceNewer),
     ] {
         let mut app = App::new(samples().start());
-        let effects = app.lose(loss, SERVICE);
+        let effects = app.lose(loss, service());
         assert_eq!(effects, [Effect::Connect { later: true }]);
         assert_eq!(app.troubles(), [trouble]);
     }
     // What the system runs can be started again after an update.
     let mut app = App::new(samples().start());
-    app.lose(Loss::Older, SERVICE);
+    app.lose(Loss::Older, service());
     let effects = app.act(Action::RestartService);
     assert_eq!(effects, [Effect::Restart(Owner::System)]);
+}
+
+/// Restarting only helps if it is this app that starts at login.
+#[test]
+fn the_advice_for_an_old_version_depends_on_where_it_comes_from() {
+    let unreadable = Seen {
+        program: None,
+        ..service()
+    };
+    let nothing = Seen {
+        installed: Some(false),
+        ..Seen::default()
+    };
+    for (seen, lasting, trouble) in [
+        (service(), true, Trouble::ServiceOlder),
+        (service(), false, Trouble::ServiceOlder),
+        (OWN, true, Trouble::ServiceOlder),
+        (other_copy(), true, Trouble::ServiceOlderCopy),
+        (other_copy(), false, Trouble::ServiceOlderPlace),
+        // This app would have written settings that it can read.
+        (unreadable, true, Trouble::ServiceOlderCopy),
+        (nothing, true, Trouble::ServiceOlderManual),
+        (Seen::default(), true, Trouble::ServiceOlderManual),
+    ] {
+        let around = Surroundings {
+            lasting,
+            ..samples().surroundings()
+        };
+        let mut app = App::new(Model::start(around, Ok(Settings::default())).0);
+        let effects = app.lose(Loss::Older, seen.clone());
+        assert_eq!(effects, [Effect::Connect { later: true }]);
+        assert_eq!(app.troubles(), [trouble], "{seen:?}");
+    }
+}
+
+#[test]
+fn another_copy_is_only_replaced_after_a_second_yes() {
+    let mut app = App::new(samples().start());
+    app.lose(Loss::Older, other_copy());
+    assert_eq!(app.act(Action::Replace), []);
+    app.act(Action::AskReplace);
+    assert!(app.says(Text::ReplaceKeeps) && app.says(Text::ReplaceOther));
+    // It goes on trying to connect meanwhile.
+    app.lose(Loss::Older, other_copy());
+    assert_eq!(*app.page(), Page::Replacing);
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+
+    app.act(Action::AskReplace);
+    assert_eq!(app.act(Action::Replace), [Effect::Replace]);
+    assert!(app.says(Text::Working) && !app.says(Text::Cancel));
+    // The old one ends, and nobody starts another one in between.
+    for _ in 0..3 {
+        let effects = app.lose(Loss::NotRunning, other_copy());
+        assert_eq!(effects, [Effect::Connect { later: true }]);
+        app.now += Duration::from_secs(1);
+    }
+    let effects = app.handle(Input::Replaced(Ok(())));
+    assert_eq!(effects, [Effect::Connect { later: false }]);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+    assert_eq!(app.troubles(), []);
+    assert!(app.says(Text::ReplaceDone));
+    app.handle(Input::Connected {
+        events: 0,
+        seen: service(),
+    });
+    // There is nothing left to replace.
+    assert_eq!(app.act(Action::AskReplace), []);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+}
+
+#[test]
+fn a_copy_that_could_not_be_replaced_can_be_tried_again() {
+    let mut app = App::new(samples().start());
+    app.lose(Loss::Older, other_copy());
+    app.act(Action::AskReplace);
+    app.act(Action::Replace);
+    let failure = Failure {
+        trouble: Trouble::ReplaceFailed,
+        details: "the reason".to_owned(),
+    };
+    app.handle(Input::Replaced(Err(failure)));
+    assert_eq!(*app.page(), Page::Replacing);
+    assert_eq!(app.troubles(), [Trouble::ReplaceFailed]);
+    let view = serde_json::to_string(&app.model.view(app.now)).unwrap();
+    assert!(view.contains("the reason"));
+    assert_eq!(app.act(Action::Replace), [Effect::Replace]);
+}
+
+#[test]
+fn nothing_is_replaced_from_a_place_that_vanishes() {
+    let around = Surroundings {
+        lasting: false,
+        ..samples().surroundings()
+    };
+    let mut app = App::new(Model::start(around, Ok(Settings::default())).0);
+    app.lose(Loss::NotRunning, other_copy());
+    assert_eq!(app.act(Action::AskReplace), []);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+    assert_eq!(app.troubles(), [Trouble::WrongPlace]);
+    assert_eq!(app.act(Action::Replace), []);
 }
 
 // ---- the same as on the command line
 
 #[test]
 fn buttons_send_what_the_command_line_sends() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let now = u64::try_from(NOW.as_millis()).unwrap();
     // `rclinc pause` and `rclinc pause 5m`
     let pause = |until| command(Purpose::Pause, Command::Pause(Pause { until }));
@@ -595,7 +715,7 @@ fn buttons_send_what_the_command_line_sends() {
 
 #[test]
 fn a_device_is_only_removed_after_a_second_yes() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let id = device(2);
     assert_eq!(app.act(Action::Remove(id)), []);
     app.act(Action::AskRemove(device(3)));
@@ -620,7 +740,7 @@ fn a_device_is_only_removed_after_a_second_yes() {
 
 #[test]
 fn settings_are_saved_and_used() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     for (action, change, restarts) in [
         (Action::SetLanguage(None), Change::Language(None), false),
         (Action::SetHide(false), Change::HidePreviews(false), false),
@@ -633,7 +753,7 @@ fn settings_are_saved_and_used() {
         (Action::SetLocalOnly(true), Change::LocalOnly(true), true),
     ] {
         assert_eq!(app.act(action), [Effect::Save(change)]);
-        let seen = SERVICE;
+        let seen = service();
         app.handle(Input::Connected { events: 0, seen });
         let effects = app.handle(Input::Saved(change, Ok(Settings::default())));
         let restart = Effect::Restart(Owner::System);
@@ -651,7 +771,7 @@ fn settings_are_saved_and_used() {
 /// The background service may have read the settings before the second change.
 #[test]
 fn a_setting_changed_during_a_restart_takes_effect_as_well() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let saved = |change| Input::Saved(change, Ok(Settings::default()));
     let restart = Effect::Restart(Owner::System);
     let first = app.handle(saved(Change::Direction(Direction::SendOnly)));
@@ -659,7 +779,7 @@ fn a_setting_changed_during_a_restart_takes_effect_as_well() {
     assert_eq!(app.handle(saved(Change::LocalOnly(true))), []);
     let connected = Input::Connected {
         events: 0,
-        seen: SERVICE,
+        seen: service(),
     };
     assert!(app.handle(connected.clone()).contains(&restart));
     assert!(!app.handle(connected).contains(&restart));
@@ -675,7 +795,7 @@ fn starting_over_after_a_removal_leaves_nothing_to_remove() {
             group,
             ..samples.status()
         };
-        let mut app = App::new(samples.connected(status, SERVICE));
+        let mut app = App::new(samples.connected(status, service()));
         app.act(Action::AskStartOver);
         assert_eq!(*app.page(), Page::StartingOver);
         let page = serde_json::to_string(&app.model.view(NOW)).unwrap();
@@ -686,7 +806,7 @@ fn starting_over_after_a_removal_leaves_nothing_to_remove() {
 /// Not every desktop shows the icon, so everything in its menu is also in the window.
 #[test]
 fn the_window_can_do_what_the_menu_can() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let mut window = String::new();
     for tab in [Tab::Recent, Tab::Devices, Tab::Check, Tab::Settings] {
         app.act(Action::Go(tab));
@@ -701,7 +821,7 @@ fn the_window_can_do_what_the_menu_can() {
 
 #[test]
 fn hiding_copies_forgets_them_at_once() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let settings = Settings {
         hide_previews: true,
         ..Settings::default()
@@ -729,7 +849,7 @@ fn a_service_of_somebody_else_is_not_restarted_or_replaced() {
 
 #[test]
 fn starting_over_needs_a_second_yes_and_leads_to_the_setup() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     assert_eq!(app.act(Action::StartOver), []);
     app.act(Action::Go(Tab::Settings));
     app.act(Action::AskStartOver);
@@ -741,7 +861,7 @@ fn starting_over_needs_a_second_yes_and_leads_to_the_setup() {
     app.handle(Input::StartedOver(Ok(())));
     app.handle(Input::Connected {
         events: 0,
-        seen: SERVICE,
+        seen: service(),
     });
     let status = StatusReport {
         group: GroupReport::None,
@@ -755,7 +875,7 @@ fn starting_over_needs_a_second_yes_and_leads_to_the_setup() {
 
 #[test]
 fn closing_only_hides_and_says_so_once() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     app.act(Action::Go(Tab::Devices));
     assert_eq!(app.handle(Input::Closed), []);
     assert!(app.says(Text::NoticeClosedBody));
@@ -768,7 +888,7 @@ fn closing_only_hides_and_says_so_once() {
 
 #[test]
 fn quitting_says_what_ends_before_it_does() {
-    for (seen, text) in [(OWN, Text::QuitOwn), (SERVICE, Text::QuitService)] {
+    for (seen, text) in [(OWN, Text::QuitOwn), (service(), Text::QuitService)] {
         let mut app = App::running(seen);
         assert_eq!(app.act(Action::AskQuit), [Effect::ShowWindow]);
         assert!(app.says(text));
@@ -782,7 +902,7 @@ fn quitting_says_what_ends_before_it_does() {
 /// Otherwise the only way out of the question would be to say yes.
 #[test]
 fn closing_the_window_during_a_question_leads_back_to_it_and_out_of_it() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     app.act(Action::Go(Tab::Settings));
     app.act(Action::AskStartOver);
     app.handle(Input::Closed);
@@ -807,10 +927,10 @@ fn notes(effects: &[Effect]) -> Vec<&str> {
 
 #[test]
 fn only_new_events_cause_notifications() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     app.handle(Input::Connected {
         events: 7,
-        seen: SERVICE,
+        seen: service(),
     });
     // Those before the connection are the business of the background service.
     let events = vec![joined(5), joined(6)];
@@ -823,7 +943,7 @@ fn only_new_events_cause_notifications() {
 
 #[test]
 fn the_same_events_as_those_of_the_background_service_are_told() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let events = samples().events().into_iter();
     let events = events.map(|event| LoggedEvent {
         number: event.number + 100,
@@ -848,7 +968,7 @@ fn the_same_events_as_those_of_the_background_service_are_told() {
 
 #[test]
 fn notifications_can_be_turned_off() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let settings = Settings {
         notify: false,
         ..Settings::default()
@@ -860,7 +980,7 @@ fn notifications_can_be_turned_off() {
 
 #[test]
 fn if_notifications_do_not_work_the_background_service_takes_over() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let effects = app.answer(Purpose::Refresh, Response::Events(vec![joined(100)]));
     assert!(matches!(effects[..], [Effect::Notify { event: 100, .. }]));
     let effects = app.handle(Input::NoteFailed { event: 100 });
@@ -870,7 +990,7 @@ fn if_notifications_do_not_work_the_background_service_takes_over() {
     // After the next connection, it is worth another try.
     app.handle(Input::Connected {
         events: 102,
-        seen: SERVICE,
+        seen: service(),
     });
     let effects = app.answer(Purpose::Refresh, Response::Events(vec![joined(102)]));
     assert_eq!(notes(&effects), ["New device"]);
@@ -878,7 +998,7 @@ fn if_notifications_do_not_work_the_background_service_takes_over() {
 
 #[test]
 fn being_removed_is_told_once() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     let label = |number| DeviceLabel {
         id: device(number),
         name: None,
@@ -899,7 +1019,7 @@ fn being_removed_is_told_once() {
 
 #[test]
 fn an_expired_code_is_not_offered_any_more() {
-    let mut app = App::running(SERVICE);
+    let mut app = App::running(service());
     app.act(Action::Add);
     app.answer(Purpose::Code, Response::PairingCode(code("012345")));
     app.now += Duration::from_secs(4 * 60);

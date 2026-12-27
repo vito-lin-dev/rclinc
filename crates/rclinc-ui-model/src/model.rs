@@ -17,7 +17,7 @@ use crate::{
         Surroundings, Tab,
     },
     notes,
-    service::{Loss, Plan, Situation, decide},
+    service::{Loss, Origin, Plan, Situation, decide},
     settings::{Change, Settings},
     text::{Language, Text, Trouble},
 };
@@ -201,6 +201,27 @@ impl Model {
         Some(running != self.around.program.as_ref()?)
     }
 
+    /// Whether another copy than that of this app starts at login.
+    pub(crate) fn starts_other_copy(&self) -> bool {
+        if self.seen.installed != Some(true) {
+            return false;
+        }
+        match &self.seen.program {
+            Some(program) => Some(program) != self.around.program.as_ref(),
+            // This app writes settings that it can read, so somebody else has written them.
+            None => self.is_other_copy() != Some(false),
+        }
+    }
+
+    /// Where the background service comes from, without asking it.
+    fn origin(&self) -> Origin {
+        match self.owner() {
+            Owner::System if self.starts_other_copy() => Origin::Other,
+            Owner::System | Owner::Interface => Origin::Own,
+            Owner::Other => Origin::Unknown,
+        }
+    }
+
     pub(crate) fn message(&self, now: Duration) -> Option<&str> {
         let message = self.message.as_ref();
         message
@@ -265,6 +286,20 @@ impl Model {
                         self.page = Page::Setup(Step::Done);
                     }
                     Ok(()) => {}
+                    Err(Failure { trouble, details }) => self.fail(trouble, details),
+                }
+                vec![Effect::Connect { later: false }]
+            }
+            Input::Replaced(result) => {
+                self.busy = None;
+                self.expect_start(now);
+                match result {
+                    Ok(()) => {
+                        if self.page == Page::Replacing {
+                            self.go_back();
+                        }
+                        self.say(self.language().text(Text::ReplaceDone).to_owned(), now);
+                    }
                     Err(Failure { trouble, details }) => self.fail(trouble, details),
                 }
                 vec![Effect::Connect { later: false }]
@@ -341,7 +376,9 @@ impl Model {
         let since = *self.since.get_or_insert(now);
         let situation = Situation {
             loss,
-            installed: seen.installed,
+            installed: self.seen.installed,
+            origin: self.origin(),
+            lasting: self.around.lasting,
             was_connected: self.was_connected,
             started: self.started,
             waited: now.saturating_sub(since),
@@ -622,7 +659,7 @@ impl Model {
                 self.go_back();
                 vec![Effect::RememberClosing, Effect::HideWindow]
             }
-            Page::Quitting | Page::StartingOver => {
+            Page::Quitting | Page::StartingOver | Page::Replacing => {
                 self.go_back();
                 Vec::new()
             }
@@ -739,6 +776,17 @@ impl Model {
                 return vec![Effect::Connect { later: false }];
             }
             Action::RestartService => return self.restart(now),
+            Action::AskReplace if !self.around.lasting => {
+                self.problem = Some(Trouble::WrongPlace.into());
+            }
+            Action::AskReplace if self.starts_other_copy() => self.ask(Page::Replacing),
+            Action::Replace if self.page == Page::Replacing => {
+                self.busy = Some(Text::Working);
+                self.expect_start(now);
+                return vec![Effect::Replace];
+            }
+            // There is nothing to replace, or nobody was asked.
+            Action::AskReplace | Action::Replace => {}
             Action::Check => {
                 self.page = Page::Tab(Tab::Check);
                 self.report = None;

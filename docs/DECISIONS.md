@@ -624,8 +624,18 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   service and lets the interface open without its window, because without the interface
   nobody would see the icon. The crate behind Tauri's plugin does the second part. The
   plugin itself would add commands for the page (S22).
-- **A service of another copy of rclinc is never replaced.** The interface uses it, the switch is
-  not there, and "Check" says which copy is running.
+- **A service of another copy of rclinc is only replaced after a question.** The interface uses
+  it, the switch is not there, and "Check" says which copy is running. The owner asked on
+  2026-12-27 for a way to use the version in this app instead: if the other copy is too old,
+  neither restarting it nor the computer helps. The question says what happens. It runs
+  `service install --replace`, so key, settings and devices stay. An app in a disk image or an
+  AppImage says why it cannot do that.
+- **What starts at login decides about the advice, not the running daemon**, which may be too old
+  to say anything. Settings that cannot be read count as another copy, because rclinc can read
+  those it has written.
+- **A daemon without a version of the control channel is stopped with the request of its own
+  time**, five bytes that were the same in all those versions. On Windows nothing else would
+  stop it.
 - **No start at login from an AppImage, a disk image or a place from which macOS runs apps that
   were never moved.** The path is another one each time, so the service would point to
   nothing.

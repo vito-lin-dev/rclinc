@@ -193,7 +193,13 @@ pub(super) fn text(text: Text) -> &'static str {
             "目前使用的是這台電腦上另外安裝的 rclinc。這個應用程式會與它一起運作，不會重複安裝。"
         }
         Text::CheckVersionGood => "這個應用程式與背景服務的版本相符。",
-        Text::CheckVersionBad => "這個應用程式與背景服務的版本不同。請更新兩者，再重新啟動電腦。",
+        Text::CheckVersionBad => "這個應用程式與背景服務的版本不同。請重新啟動背景服務。",
+        Text::CheckVersionCopy => {
+            "這個應用程式與另外安裝的 rclinc 版本不同。請更新那一份，或改用這個應用程式內附的版本。"
+        }
+        Text::CheckVersionManual => {
+            "這個應用程式與執行中的 rclinc 版本不同，而且它是以其他方式啟動的。請先結束它，再從這裡啟動背景服務。"
+        }
         Text::CheckServiceGood => "背景服務正在執行。",
         Text::CheckServiceManual => "背景服務正在執行，但不會自動啟動，可以在設定中更改。",
         Text::CheckServiceBad => "背景服務沒有執行。請在「最近複製」頁面啟動它。",
@@ -240,6 +246,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::LanguageChinese => "繁體中文",
         Text::SettingsLoginHint => "關閉之後，只有在這個應用程式開啟時，你的裝置才會連線。",
         Text::SettingsLoginOther => "另外安裝的那一份背景服務，無論如何都會自動啟動。",
+        Text::SettingsLoginPlace => {
+            "這個應用程式目前從磁碟映像檔或 AppImage 執行，下次登入時可能已經不在，所以無法改用它內附的版本。"
+        }
         Text::SettingsNotify => "通知",
         Text::SettingsNotifyHint => "有裝置加入或移除時通知你。",
         Text::SettingsHide => "隱藏複製的文字",
@@ -279,6 +288,20 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::FixOther => "輸入 ID",
         Text::FixSettings => "開啟設定",
         Text::FixRestart => "重新啟動背景服務",
+        Text::FixReplace => "改用這個應用程式內附的版本",
+        // Using this app instead of another copy
+        Text::ReplaceTitle => "要改用這個應用程式內附的版本嗎？",
+        Text::ReplaceWhat => {
+            "背景服務會停止一下，接著改由這個應用程式內附的版本執行，之後每次登入也會啟動這一份。"
+        }
+        Text::ReplaceKeeps => {
+            "這台電腦的 ID、設定與你的裝置都會保留，不需要重新連接。只有最近複製的內容會清除。"
+        }
+        Text::ReplaceOther => {
+            "另外安裝的那一份不會被刪除，但登入時不再啟動。如果不需要它，可以自行移除。"
+        }
+        Text::ReplaceWhere => "另外安裝的那一份：{program}",
+        Text::ReplaceDone => "已經改用這個應用程式內附的版本。",
     }
 }
 
@@ -297,8 +320,28 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
         ],
         Trouble::ServiceOlder => [
             "背景服務的版本太舊",
-            "這個應用程式已經更新，但背景服務仍在執行舊的版本。",
-            "請重新啟動電腦。如果另外安裝過 rclinc，也請更新那一份。",
+            "這個應用程式已經更新，但背景服務仍在執行更新之前的版本。",
+            "請重新啟動背景服務。",
+        ],
+        Trouble::ServiceOlderCopy => [
+            "背景服務的版本太舊",
+            "登入時啟動的是另外安裝的 rclinc，它比這個應用程式舊。重新啟動之後，執行的仍然是那一份。",
+            "請改用這個應用程式內附的版本，或更新另外安裝的那一份。",
+        ],
+        Trouble::ServiceOlderPlace => [
+            "背景服務的版本太舊",
+            "登入時啟動的是另外安裝的 rclinc，它比這個應用程式舊。這個應用程式目前從磁碟映像檔或 AppImage 執行，下次登入時可能已經不在，所以無法取代那一份。",
+            "在 Mac 上，請把這個應用程式移到「應用程式」檔案夾再開啟。在 Linux 上，請改用安裝套件，不要使用 AppImage。也可以更新另外安裝的那一份。",
+        ],
+        Trouble::ServiceOlderManual => [
+            "背景服務的版本太舊",
+            "執行中的是較舊的 rclinc，它是以其他方式啟動的，不是由這個應用程式，也不是在登入時啟動。",
+            "請在啟動它的地方結束它。之後這個應用程式會啟動內附的版本。",
+        ],
+        Trouble::ReplaceFailed => [
+            "無法改用內附的版本",
+            "舊的背景服務沒有結束，或是系統沒有接受這項變更。",
+            "請再試一次。技術細節會說明系統的回應。",
         ],
         Trouble::ServiceNewer => [
             "這個應用程式的版本太舊",

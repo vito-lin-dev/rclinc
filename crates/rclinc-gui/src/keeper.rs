@@ -41,8 +41,8 @@ pub struct Keeper {
 struct State {
     /// The background service, if this program has started it.
     own: Option<Child>,
-    /// Whether it starts at login. Asked again after everything that may change it.
-    installed: Option<bool>,
+    /// What starts at login. Asked again after everything that may change it.
+    service: Option<ServiceStatus>,
 }
 
 impl Drop for State {
@@ -59,6 +59,8 @@ impl Drop for State {
 #[derive(Deserialize)]
 struct ServiceStatus {
     installed: bool,
+    program: Option<String>,
+    is_this_program: Option<bool>,
 }
 
 /// What `rclinc doctor --json` says.
@@ -87,13 +89,30 @@ impl Keeper {
     /// How the background service is run at the moment.
     pub async fn seen(&self) -> Seen {
         let mut state = self.state.lock().await;
-        if state.installed.is_none() {
-            state.installed = self.is_installed().await;
+        if state.service.is_none() {
+            state.service = self.service().await;
         }
+        let own = state.is_running();
+        let Some(service) = &state.service else {
+            return Seen {
+                own,
+                ..Seen::default()
+            };
+        };
         Seen {
-            installed: state.installed,
-            own: state.is_running(),
+            installed: Some(service.installed),
+            // Another path may lead to the same program.
+            program: match service.is_this_program {
+                Some(true) => Some(self.program.display().to_string()),
+                _ => service.program.clone(),
+            },
+            own,
         }
+    }
+
+    /// Forgets what starts at login, in case somebody else has changed it.
+    pub async fn look_again(&self) {
+        self.state.lock().await.service = None;
     }
 
     /// Starts the background service.
@@ -102,8 +121,8 @@ impl Keeper {
         let result = match owner {
             // Somebody may have removed the service in the meantime.
             Owner::System => {
-                state.installed = self.is_installed().await;
-                match state.installed {
+                state.service = self.service().await;
+                match state.service.as_ref().map(|service| service.installed) {
                     Some(false) => self.start_own(&mut state).await,
                     _ => self.succeed(&["service", "restart"]).await.map(drop),
                 }
@@ -128,7 +147,7 @@ impl Keeper {
     /// more. In both cases, the background service is running afterwards.
     pub async fn set_login(&self, on: bool) -> Result<(), Failure> {
         let mut state = self.state.lock().await;
-        state.installed = None;
+        state.service = None;
         let result = if on {
             self.end_own(&mut state).await;
             let installed = self.succeed(&["service", "install"]).await;
@@ -140,6 +159,20 @@ impl Keeper {
         let running = self.keep_running(&mut state).await;
         result.and(running).map_err(|details| Failure {
             trouble: Trouble::LoginFailed,
+            details,
+        })
+    }
+
+    /// Lets the system start the background service of this app instead of another copy. The
+    /// data directory stays the same, and with it the key, the settings and the devices.
+    pub async fn replace(&self) -> Result<(), Failure> {
+        let mut state = self.state.lock().await;
+        state.service = None;
+        self.end_own(&mut state).await;
+        let replaced = self.succeed(&["service", "install", "--replace"]).await;
+        let running = self.keep_running(&mut state).await;
+        replaced.and(running).map_err(|details| Failure {
+            trouble: Trouble::ReplaceFailed,
             details,
         })
     }
@@ -173,15 +206,15 @@ impl Keeper {
         self.end_own(&mut *self.state.lock().await).await;
     }
 
-    async fn is_installed(&self) -> Option<bool> {
+    async fn service(&self) -> Option<ServiceStatus> {
         let output = self.succeed(&["service", "status", "--json"]).await.ok()?;
-        let status: ServiceStatus = serde_json::from_str(&output).ok()?;
-        Some(status.installed)
+        serde_json::from_str(&output).ok()
     }
 
     /// Starts the background service if nobody else does.
     async fn keep_running(&self, state: &mut State) -> Result<(), String> {
-        if self.is_installed().await == Some(true) || self.client.id().await.is_ok() {
+        let service = self.service().await;
+        if service.is_some_and(|service| service.installed) || self.client.id().await.is_ok() {
             return Ok(());
         }
         self.start_own(state).await

@@ -181,6 +181,8 @@ names! {
         CheckOtherCopy,
         CheckVersionGood,
         CheckVersionBad,
+        CheckVersionCopy,
+        CheckVersionManual,
         CheckServiceGood,
         CheckServiceManual,
         CheckServiceBad,
@@ -215,6 +217,7 @@ names! {
         LanguageChinese,
         SettingsLoginHint,
         SettingsLoginOther,
+        SettingsLoginPlace,
         SettingsNotify,
         SettingsNotifyHint,
         SettingsHide,
@@ -250,6 +253,14 @@ names! {
         FixOther,
         FixSettings,
         FixRestart,
+        FixReplace,
+        // Using this app instead of another copy
+        ReplaceTitle,
+        ReplaceWhat,
+        ReplaceKeeps,
+        ReplaceOther,
+        ReplaceWhere,
+        ReplaceDone,
     }
 }
 
@@ -259,6 +270,10 @@ names! {
         ServiceStopped,
         ServiceFailed,
         ServiceOlder,
+        ServiceOlderCopy,
+        ServiceOlderPlace,
+        ServiceOlderManual,
+        ReplaceFailed,
         ServiceNewer,
         ServiceForeign,
         WrongPlace,

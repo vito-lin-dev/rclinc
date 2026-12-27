@@ -104,13 +104,14 @@ jobs:
             screen=(dbus-run-session -- xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24')
           fi
           "${screen[@]}" scripts/check-gui.sh
-      # The switch in the settings, for real, on a machine without a user.
+      # What the interface changes at login, for real, on a machine without a user. One after
+      # the other, because there is only one service.
       - name: Real service
         if: ${{ !cancelled() }}
         working-directory: crates/rclinc-gui
         env:
           RCLINC_REAL_SERVICE: 1
-        run: cargo test --test driver --locked -- --ignored --nocapture the_switch
+        run: cargo test --test driver --locked -- --ignored --nocapture --test-threads=1 the_switch
 
   # The programs as a release would have them, kept with the run.
   build:

@@ -22,7 +22,7 @@ pub use effect::{
     Seen, Step, Surroundings, Tab,
 };
 pub use model::Model;
-pub use service::{Loss, Plan, Situation, decide};
+pub use service::{Loss, Origin, Plan, Situation, decide};
 pub use settings::{Change, Settings, SettingsError};
 pub use text::{Language, Text, Trouble};
 pub use view::{

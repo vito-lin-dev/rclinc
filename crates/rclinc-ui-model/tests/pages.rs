@@ -203,7 +203,47 @@ fn every_state_says_what_it_should() {
             vec![CheckMany, CheckKeyBad, CheckServiceManual],
         ),
         ("checked other copy", vec![CheckOne, CheckOtherCopy]),
-        ("settings other copy", vec![SettingsLoginOther]),
+        (
+            "replacing",
+            vec![
+                ReplaceTitle,
+                ReplaceWhat,
+                ReplaceKeeps,
+                ReplaceOther,
+                ReplaceWhere,
+                Cancel,
+                FixReplace,
+            ],
+        ),
+        ("replacing working", vec![ReplaceTitle, Working]),
+        ("replaced", vec![ReplaceDone]),
+        ("copy missing", vec![TryAgain, FixReplace]),
+        ("settings with own copy", vec![LoginSwitch]),
+        (
+            "settings with another copy",
+            vec![SettingsLoginOther, FixReplace],
+        ),
+        (
+            "settings with another copy, from an image",
+            vec![SettingsLoginOther, SettingsLoginPlace],
+        ),
+        ("settings with a copy started by hand", vec![LoginSwitch]),
+        (
+            "version of own copy",
+            vec![CheckVersionBad, FixRestart, CheckOwnCopy],
+        ),
+        (
+            "version of another copy",
+            vec![CheckVersionCopy, FixReplace, CheckOtherCopy],
+        ),
+        (
+            "version of another copy, from an image",
+            vec![CheckVersionCopy, SettingsLoginPlace],
+        ),
+        (
+            "version of a copy started by hand",
+            vec![CheckVersionManual],
+        ),
         (
             "Settings",
             vec![
@@ -239,6 +279,10 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
     use Trouble::*;
     for (name, trouble) in [
         ("service older", ServiceOlder),
+        ("service older copy", ServiceOlderCopy),
+        ("service older place", ServiceOlderPlace),
+        ("service older manual", ServiceOlderManual),
+        ("not replaced", ReplaceFailed),
         ("service newer", ServiceNewer),
         ("service not started", ServiceFailed),
         ("service stopped", ServiceStopped),
@@ -280,6 +324,29 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
                 }
             }
         }
+    }
+}
+
+/// The background service of this app can only take the place of another copy that starts at
+/// login, and only if this app will still be there.
+#[test]
+fn only_another_copy_can_be_replaced_and_only_from_a_lasting_place() {
+    let expected = [
+        "copy missing",
+        "service older copy",
+        "settings with another copy",
+        "version of another copy",
+    ];
+    for language in BOTH {
+        let mut offered = Vec::new();
+        for (name, model) in samples(language).all() {
+            let buttons = buttons(&model.view(NOW));
+            if buttons.iter().any(|it| it.action == Action::AskReplace) {
+                offered.push(name);
+            }
+        }
+        offered.sort();
+        assert_eq!(offered, expected);
     }
 }
 

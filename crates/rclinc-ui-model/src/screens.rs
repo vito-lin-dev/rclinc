@@ -106,6 +106,10 @@ impl Model {
                 self.starting_over(&mut blocks);
                 "StartingOver".to_owned()
             }
+            Page::Replacing => {
+                self.replacing(now, &mut blocks);
+                "Replacing".to_owned()
+            }
             Page::Closing => {
                 blocks.push(title(self.say_text(Text::NoticeClosed)));
                 blocks.push(text(self.say_text(Text::NoticeClosedBody)));
@@ -292,11 +296,17 @@ impl Model {
             Trouble::ServiceStopped | Trouble::ServiceForeign => {
                 vec![(Text::FixStart, Action::StartService)]
             }
-            Trouble::ServiceFailed => vec![(Text::TryAgain, Action::StartService)],
-            // An update has replaced the program it starts.
-            Trouble::ServiceOlder if self.owner() != Owner::Other => {
-                vec![(Text::FixRestart, Action::RestartService)]
+            // The other copy may have been removed.
+            Trouble::ServiceFailed if self.can_replace() => vec![
+                (Text::TryAgain, Action::StartService),
+                (Text::FixReplace, Action::AskReplace),
+            ],
+            Trouble::ServiceFailed | Trouble::ServiceOlderPlace | Trouble::ServiceOlderManual => {
+                vec![(Text::TryAgain, Action::StartService)]
             }
+            Trouble::ServiceOlder => vec![(Text::FixRestart, Action::RestartService)],
+            Trouble::ServiceOlderCopy => vec![(Text::FixReplace, Action::AskReplace)],
+            Trouble::ReplaceFailed => vec![(Text::TryAgain, Action::Replace)],
             Trouble::Removed | Trouble::Exhausted | Trouble::Refused => {
                 vec![(Text::StartOver, Action::AskStartOver)]
             }
@@ -766,6 +776,14 @@ impl Model {
                 }))
             }),
         });
+        let is_bad = |name| {
+            let mut kinds = kinds.iter();
+            kinds.any(|(kind, checks)| *kind == name && !is_good(checks))
+        };
+        // Otherwise, there is a button above.
+        if is_bad("version") && self.link == Link::Up {
+            self.other_version(blocks);
+        }
         let items = kinds.into_iter().map(|(kind, checks)| {
             let is_good = is_good(&checks);
             let mut lines: Vec<_> = checks
@@ -795,6 +813,33 @@ impl Model {
         });
     }
 
+    /// What helps if the background service has another version.
+    fn other_version(&self, blocks: &mut Vec<Block>) {
+        let (text, action) = match self.owner() {
+            _ if self.starts_other_copy() => return self.offer_replacing(blocks),
+            Owner::System | Owner::Interface => (Text::FixRestart, Action::RestartService),
+            Owner::Other => return,
+        };
+        blocks.push(Block::Buttons {
+            buttons: vec![main_button(self.say_text(text), action)],
+        });
+    }
+
+    /// The button for using this app instead of another copy, or why there is none.
+    fn offer_replacing(&self, blocks: &mut Vec<Block>) {
+        if !self.can_replace() {
+            blocks.push(hint(self.say_text(Text::SettingsLoginPlace)));
+            return;
+        }
+        blocks.push(Block::Buttons {
+            buttons: vec![button(self.say_text(Text::FixReplace), Action::AskReplace)],
+        });
+    }
+
+    fn can_replace(&self) -> bool {
+        self.around.lasting && self.starts_other_copy()
+    }
+
     fn finding(&self, kind: &str, is_good: bool) -> Text {
         let is_alone = self
             .status
@@ -802,6 +847,12 @@ impl Model {
             .is_some_and(|status| status.members <= 1);
         let is_running = self.link == Link::Up;
         let (good, bad) = match kind {
+            "version" if self.starts_other_copy() => {
+                (Text::CheckVersionGood, Text::CheckVersionCopy)
+            }
+            "version" if self.owner() == Owner::Other => {
+                (Text::CheckVersionGood, Text::CheckVersionManual)
+            }
             "version" => (Text::CheckVersionGood, Text::CheckVersionBad),
             "daemon" if is_running => (Text::CheckServiceGood, Text::CheckServiceManual),
             "daemon" => (Text::CheckServiceGood, Text::CheckServiceBad),
@@ -848,8 +899,9 @@ impl Model {
             options: languages.into(),
         });
         let starts_at_login = self.seen.installed == Some(true);
-        if starts_at_login && self.is_other_copy() == Some(true) {
+        if self.starts_other_copy() {
             blocks.push(hint(self.say_text(Text::SettingsLoginOther)));
+            self.offer_replacing(blocks);
         } else {
             blocks.push(switch(
                 Text::LoginSwitch,
@@ -923,6 +975,26 @@ impl Model {
             buttons: vec![
                 button(self.say_text(Text::Cancel), Action::Dismiss),
                 danger(self.say_text(Text::StartOver), Action::StartOver),
+            ],
+        });
+    }
+
+    fn replacing(&self, now: Duration, blocks: &mut Vec<Block>) {
+        blocks.push(title(self.say_text(Text::ReplaceTitle)));
+        for what in [Text::ReplaceWhat, Text::ReplaceKeeps, Text::ReplaceOther] {
+            blocks.push(text(self.say_text(what)));
+        }
+        if let Some(program) = &self.seen.program {
+            let program = [("program", program.as_str())];
+            blocks.push(hint(self.language().fill(Text::ReplaceWhere, &program)));
+        }
+        if self.aftermath(now, blocks) {
+            return;
+        }
+        blocks.push(Block::Buttons {
+            buttons: vec![
+                button(self.say_text(Text::Cancel), Action::Dismiss),
+                main_button(self.say_text(Text::FixReplace), Action::Replace),
             ],
         });
     }
