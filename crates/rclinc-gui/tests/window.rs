@@ -5,6 +5,8 @@ use std::{
     fs,
     path::Path,
     process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
 };
 
 /// See `self_test.rs`.
@@ -35,6 +37,19 @@ fn self_test(home: &Path) -> Output {
     command.output().unwrap()
 }
 
+/// Reads a file. On Windows, the processes of the web view end a little later than the
+/// program and lock some files until then.
+fn read(path: &Path) -> Vec<u8> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match fs::read(path) {
+            Ok(content) => return content,
+            Err(error) if Instant::now() > end => panic!("{}: {error}", path.display()),
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 /// Looks for `needle` in all files below `directory`. Returns how many there are.
 fn search(directory: &Path, needle: &[u8]) -> usize {
     let mut count = 0;
@@ -45,7 +60,7 @@ fn search(directory: &Path, needle: &[u8]) -> usize {
         if kind.is_dir() {
             count += search(&path, needle);
         } else if kind.is_file() {
-            let content = fs::read(&path).unwrap();
+            let content = read(&path);
             let found = content.windows(needle.len()).any(|window| window == needle);
             assert!(!found, "found in {}", path.display());
             count += 1;
