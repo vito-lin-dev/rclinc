@@ -5,7 +5,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rclinc_client::LoggedEvent;
+use rclinc_client::{EventKind, LoggedEvent};
 use rclinc_core::{Event, Severity};
 
 /// How many events `rclinc events` can show.
@@ -20,7 +20,7 @@ pub(crate) struct EventLog {
 }
 
 impl EventLog {
-    pub(crate) fn record(&mut self, event: &Event) {
+    pub(crate) fn record(&mut self, event: &Event, kind: EventKind) {
         let warning = event.severity() == Severity::Warning;
         if warning {
             tracing::warn!("{event}");
@@ -30,13 +30,15 @@ impl EventLog {
         if self.recent.len() == CAPACITY {
             self.recent.pop_front();
         }
-        self.count += 1;
         let time = SystemTime::now().duration_since(UNIX_EPOCH);
         self.recent.push_back(LoggedEvent {
             time: time.map_or(0, |time| time.as_secs()),
             warning,
             text: event.to_string(),
+            kind,
+            number: self.count,
         });
+        self.count += 1;
     }
 
     pub(crate) fn to_vec(&self) -> Vec<LoggedEvent> {

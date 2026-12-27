@@ -24,7 +24,6 @@ mod reset;
 mod rotation;
 mod service;
 mod subscribers;
-mod terminal;
 
 pub use config::Config;
 pub use daemon::{ClipboardFactory, Daemon, DaemonSetup};

@@ -1,12 +1,12 @@
 //! Collects what the daemon tells about itself.
 
 use rclinc_client::{
-    ClipboardReport, ExtensionReport, GroupReport, HistoryReport, NotifyReport, PathReport,
-    PeerReport, StatusReport,
+    ClipboardReport, DeviceLabel, EventKind, ExtensionReport, GroupReport, HistoryReport,
+    JoinProblem, NotifyReport, PathReport, PeerReport, StatusReport,
 };
 use rclinc_clipboard::{Extension, notify::NotifyStatus};
-use rclinc_core::{DeviceId, Engine, GroupStatus};
-use rclinc_net::{PathKind, PeerPath};
+use rclinc_core::{DeviceId, Engine, Event, GroupStatus, PairingError};
+use rclinc_net::{JoinError, PathKind, PeerPath};
 
 pub(crate) fn notifications(status: NotifyStatus) -> NotifyReport {
     match status {
@@ -30,6 +30,70 @@ fn path(path: PeerPath) -> PathReport {
         relayed: path.kind == PathKind::Relay,
         remote: path.remote,
         rtt: path.rtt,
+    }
+}
+
+/// Turns an event into words of this crate.
+pub(crate) fn event(event: &Event, engine: &Engine) -> EventKind {
+    let label = |id: &DeviceId| DeviceLabel {
+        id: *id,
+        name: engine.membership().joined(id).map(|it| it.name.clone()),
+    };
+    match event {
+        Event::DeviceJoined { device, .. } if *device == engine.id() => EventKind::ThisDeviceJoined,
+        Event::DeviceJoined {
+            device,
+            introducer,
+            introducer_revoked,
+            ..
+        } => EventKind::DeviceJoined {
+            device: label(device),
+            introducer: label(introducer),
+            introducer_revoked: *introducer_revoked,
+        },
+        Event::DeviceRevoked { device, issuer } => EventKind::DeviceRevoked {
+            device: label(device),
+            issuer: label(issuer),
+        },
+        Event::LocalDeviceRevoked => EventKind::ThisDeviceRevoked,
+        Event::NonMemberRejected { device } => EventKind::StrangerRefused {
+            device: label(device),
+        },
+        Event::PairingFailed { device, error } => EventKind::PairingFailed {
+            device: label(device),
+            wrong_code: *error == PairingError::WrongCode,
+        },
+        Event::JoinFailed { peer, .. } => EventKind::JoinFailed {
+            device: label(peer),
+        },
+        Event::WrongDevice { device, address } => EventKind::WrongDevice {
+            device: label(device),
+            address: *address,
+        },
+        Event::MembershipRefused { peer, .. }
+        | Event::RecordsDropped { peer, .. }
+        | Event::ItemDropped { peer, .. }
+        | Event::ProtocolViolation { peer, .. } => EventKind::Misbehaved {
+            device: label(peer),
+        },
+        Event::ClockExhausted => EventKind::ClockExhausted,
+    }
+}
+
+pub(crate) fn join_problem(error: &JoinError) -> JoinProblem {
+    match error {
+        JoinError::NobodyFound => JoinProblem::NobodyFound,
+        JoinError::NobodyReachable { .. } => JoinProblem::NobodyReachable,
+        JoinError::NobodyOpen { .. } => JoinProblem::NobodyOpen,
+        JoinError::NoDiscovery => JoinProblem::NoDiscovery,
+        JoinError::Unreachable => JoinProblem::Unreachable,
+        JoinError::WrongDevice => JoinProblem::WrongDevice,
+        JoinError::NotOpen => JoinProblem::NotOpen,
+        JoinError::Failed(PairingError::WrongCode) => JoinProblem::WrongCode,
+        JoinError::Failed(PairingError::Refused) => JoinProblem::Refused,
+        JoinError::Failed(
+            PairingError::Malformed | PairingError::Interrupted | PairingError::WindowClosed,
+        ) => JoinProblem::Interrupted,
     }
 }
 

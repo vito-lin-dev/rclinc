@@ -20,6 +20,7 @@ pub use protocol::{
     CONTROL_VERSION, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic,
 };
 pub use report::{
-    ClipboardReport, Diagnosis, ExtensionReport, GroupReport, HistoryReport, LoggedEvent,
-    NotifyReport, PairingReport, PathReport, PeerReport, RelayReport, StatusReport,
+    ClipboardReport, DeviceLabel, Diagnosis, EventKind, ExtensionReport, GroupReport,
+    HistoryReport, JoinProblem, LoggedEvent, NotifyReport, PairingReport, PathReport, PeerReport,
+    RelayReport, StatusReport,
 };

@@ -1,5 +1,5 @@
-//! Text for a terminal. Texts and names come from elsewhere and may contain sequences
-//! that a terminal would obey instead of showing them.
+//! Text from elsewhere, made fit to be shown. Texts and names may contain sequences that a
+//! terminal would obey instead of showing them, or that change the order of a line.
 
 use std::borrow::Cow;
 
@@ -25,7 +25,7 @@ fn symbol(c: char) -> char {
 }
 
 /// Replaces everything a terminal might obey, except line breaks and tabs, by symbols.
-pub(crate) fn harmless(text: &str) -> Cow<'_, str> {
+pub fn harmless(text: &str) -> Cow<'_, str> {
     let is_bad = |c| is_active(c) && c != '\n' && c != '\t';
     if !text.contains(is_bad) {
         return Cow::Borrowed(text);
@@ -36,7 +36,7 @@ pub(crate) fn harmless(text: &str) -> Cow<'_, str> {
 
 /// The beginning of `text` on a single line that is at most `columns` wide. Returns its
 /// width as well.
-pub(crate) fn fit(text: &str, columns: usize) -> (String, usize) {
+pub fn fit(text: &str, columns: usize) -> (String, usize) {
     let mut line = String::new();
     let mut width = 0;
     // The length of `line` and its width when there was still space for the sign.

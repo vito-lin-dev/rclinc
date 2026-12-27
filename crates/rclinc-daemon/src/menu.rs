@@ -4,7 +4,9 @@
 use rclinc_core::ClipText;
 use zeroize::Zeroizing;
 
-use crate::{control::HistoryReport, terminal::fit};
+use rclinc_core::display::fit;
+
+use crate::control::HistoryReport;
 
 /// Lines around the entries: one for the search above, one for the help below.
 const FRAME: usize = 2;

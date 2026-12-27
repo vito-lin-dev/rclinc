@@ -10,7 +10,7 @@ use rclinc_core::{Command, DeviceId, DeviceName, PairingCode, PeerAddr};
 use serde::{Deserialize, Serialize};
 
 use crate::report::{
-    Diagnosis, HistoryReport, LoggedEvent, PairingReport, PeerReport, StatusReport,
+    Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport, StatusReport,
 };
 
 /// Goes up whenever a request, an answer or a [`Topic`] changes in any way, because their
@@ -61,6 +61,8 @@ pub enum Request {
         /// New name for this device, if it should change.
         name: Option<DeviceName>,
     },
+    /// Why the last [`Request::PairJoin`] has failed, for programs.
+    JoinProblem,
     /// End the daemon.
     Stop,
     /// Everything `rclinc doctor` wants to know.
@@ -105,6 +107,8 @@ pub enum Response {
     PairingCode(PairingCode),
     /// Answer to [`Request::PairStatus`].
     Pairing(PairingReport),
+    /// Answer to [`Request::JoinProblem`]: nothing if there was no attempt or it worked.
+    JoinProblem(Option<JoinProblem>),
     /// Answer to [`Request::PairJoin`]: joining through this member.
     Paired(DeviceId),
     /// A text of the history is in the clipboard again.

@@ -241,6 +241,10 @@ enabled = true     # tell you about changes to the group, on Linux and macOS
 [windows]
 exclude_from_history = false   # keep received texts out of Win+V
 
+[gui]              # only for the graphical interface
+# language = "zh-TW"      # en or zh-TW; by default that of the system
+hide_previews = false   # show texts of the history only on request
+
 [discovery]
 mdns = true        # find devices on the local network
 dns = true         # find devices anywhere through iroh's public DNS service
@@ -542,6 +546,8 @@ Also good to know:
 | `crates/rclinc-clipboard` | Clipboard backends and everything else that depends on the platform |
 | `crates/rclinc-client` | Talks to a running daemon, for every other program |
 | `crates/rclinc-daemon` | The program |
+| `crates/rclinc-ui-model` | What the graphical interface shows, in two languages, without a window |
+| `crates/rclinc-gui` | The graphical interface, in a workspace of its own |
 | `gnome-extension` | GNOME Shell extension |
 
 - `scripts/check.sh` checks format and lints and runs all tests. It neither

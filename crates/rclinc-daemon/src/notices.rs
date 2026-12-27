@@ -1,20 +1,9 @@
 //! Which events the user is told about, in which words, and how often.
 
-use std::{
-    collections::VecDeque,
-    time::{Duration, Instant},
-};
+use std::time::Instant;
 
 use rclinc_clipboard::notify::Notice;
-use rclinc_core::{DeviceId, Event, Membership};
-
-use crate::terminal::harmless;
-
-/// No more than this many notices within [`WINDOW`].
-const LIMIT: usize = 5;
-
-/// See [`LIMIT`].
-const WINDOW: Duration = Duration::from_secs(60);
+use rclinc_core::{DeviceId, Event, Membership, display::harmless};
 
 /// What to tell the user of the device `own` about an event, if anything.
 ///
@@ -82,63 +71,35 @@ pub(crate) fn describe(event: &Event, own: DeviceId, members: &Membership) -> Op
 
 /// Lets only so many notices through and sums up the rest.
 #[derive(Debug, Default)]
-pub(crate) struct Limiter {
-    /// When the last ones were let through, oldest first.
-    sent: VecDeque<Instant>,
-    held_back: usize,
-}
+pub(crate) struct Limiter(rclinc_core::Limiter<Instant>);
 
 impl Limiter {
     /// Returns the notice if it may be shown now. Otherwise it only counts.
     pub(crate) fn offer(&mut self, notice: Notice, now: Instant) -> Option<Notice> {
-        // What is held back already comes first.
-        if self.held_back > 0 || self.free_at().is_some_and(|time| now < time) {
-            self.held_back += 1;
-            return None;
-        }
-        self.count(now);
-        Some(notice)
+        self.0.offer(now).then_some(notice)
     }
 
     /// When [`Self::summary`] will have something.
     pub(crate) fn summary_at(&self) -> Option<Instant> {
-        self.free_at().filter(|_| self.held_back > 0)
+        self.0.summary_at()
     }
 
     /// One notice for all that were held back, once there is room for it.
     pub(crate) fn summary(&mut self, now: Instant) -> Option<Notice> {
-        self.summary_at().filter(|time| *time <= now)?;
-        self.count(now);
-        let (count, plural) = match std::mem::take(&mut self.held_back) {
-            1 => (1, ""),
-            count => (count, "s"),
-        };
+        let count = self.0.summary(now)?;
+        let plural = if count == 1 { "" } else { "s" };
         Some(Notice {
             title: "More has happened",
             body: format!("{count} other event{plural}. `rclinc events` shows them."),
             urgent: false,
         })
     }
-
-    /// When the next notice may be shown, if there is anything to wait for.
-    fn free_at(&self) -> Option<Instant> {
-        let full = self.sent.len() == LIMIT;
-        self.sent
-            .front()
-            .filter(|_| full)
-            .map(|time| *time + WINDOW)
-    }
-
-    fn count(&mut self, now: Instant) {
-        if self.sent.len() == LIMIT {
-            self.sent.pop_front();
-        }
-        self.sent.push_back(now);
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use rclinc_core::{Command, DeviceKey, DeviceName, Engine, PairingError, PersistentState};
 
     use super::*;

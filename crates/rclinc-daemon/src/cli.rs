@@ -21,7 +21,8 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
-    PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, parse_address,
+    PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, display::harmless,
+    parse_address,
 };
 use rclinc_net::{NetConfig, PublicDns};
 use tracing_subscriber::{
@@ -44,7 +45,6 @@ use crate::{
     reset::{CONFIRMATION, Reset},
     rotation::LogFile,
     service,
-    terminal::harmless,
 };
 
 /// Share the text clipboard between your own computers.
@@ -726,7 +726,7 @@ async fn run_daemon(path: &Path, public_dns: PublicDns) -> anyhow::Result<()> {
 fn print(response: Response) -> anyhow::Result<()> {
     let text = match response {
         Response::Failed(reason) => bail!(reason),
-        Response::Done | Response::Diagnosis(_) => return Ok(()),
+        Response::Done | Response::Diagnosis(_) | Response::JoinProblem(_) => return Ok(()),
         Response::Id(id) => format!("{id}\n"),
         Response::Addresses { addresses, .. } if addresses.is_empty() => {
             bail!("this device knows no address of its own")
@@ -1135,6 +1135,8 @@ mod tests {
             time,
             warning: true,
             text: "x".to_owned(),
+            kind: rclinc_client::EventKind::ClockExhausted,
+            number: 0,
         };
         let age = |time| format_event(&event(time), 100_000);
         assert_eq!(age(99_999), "  1s ago  WARN  x\n");

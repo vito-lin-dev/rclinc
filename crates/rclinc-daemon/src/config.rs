@@ -19,6 +19,8 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     /// `[discovery]`
     pub discovery: DiscoveryConfig,
+    /// `[gui]`
+    pub gui: GuiConfig,
     /// `[network]`
     pub network: NetworkConfig,
     /// `[notify]`
@@ -88,6 +90,27 @@ impl Default for DiscoveryConfig {
             dns: true,
         }
     }
+}
+
+/// Settings of the graphical interface. The daemon only checks them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GuiConfig {
+    /// The language, if it should not be that of the system.
+    pub language: Option<GuiLanguage>,
+    /// Show texts of the history only on request.
+    pub hide_previews: bool,
+}
+
+/// A language of the graphical interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum GuiLanguage {
+    /// English.
+    #[serde(rename = "en")]
+    English,
+    /// Traditional Chinese.
+    #[serde(rename = "zh-TW")]
+    TraditionalChinese,
 }
 
 /// Where to listen.
@@ -248,6 +271,14 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_of_the_graphical_interface_are_accepted() {
+        let gui = Config::parse("[gui]\nlanguage = \"zh-TW\"\nhide_previews = true");
+        let gui = gui.unwrap().gui;
+        assert_eq!(gui.language, Some(GuiLanguage::TraditionalChinese));
+        assert!(gui.hide_previews && !Config::default().gui.hide_previews);
+    }
+
+    #[test]
     fn the_direction_has_three_values() {
         let direction = |text: &str| Config::parse(text).map(|config| config.sync.direction);
         assert_eq!(direction("").unwrap(), Direction::Both);
@@ -325,6 +356,7 @@ mod tests {
             "[network]\nbind = \"localhost\"",
             "[clipboard]\nbackend = \"x12\"",
             "[windows]\nx = 1",
+            "[gui]\nlanguage = \"fr\"",
         ] {
             assert!(Config::parse(mistake).is_err(), "{mistake}");
         }

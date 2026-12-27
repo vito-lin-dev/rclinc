@@ -49,6 +49,8 @@ pub struct StatusReport {
 pub struct Diagnosis {
     /// Version of the program the daemon runs.
     pub version: String,
+    /// Where that program is, if that can be found out.
+    pub program: Option<String>,
     /// The same as for `rclinc status`.
     pub status: StatusReport,
     /// Where this device can be reached.
@@ -194,6 +196,104 @@ pub struct LoggedEvent {
     pub time: u64,
     /// Whether the event deserves attention.
     pub warning: bool,
-    /// What happened.
+    /// What happened, for people who read English and know the terms.
     pub text: String,
+    /// The same for programs.
+    pub kind: EventKind,
+    /// How many events there were before this one.
+    pub number: u64,
+}
+
+/// What happened, for programs that have words of their own for it. Never contains clipboard
+/// text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventKind {
+    /// A device joined the group. Not used for this device.
+    DeviceJoined {
+        /// The new device.
+        device: DeviceLabel,
+        /// Who let it in.
+        introducer: DeviceLabel,
+        /// Whether that member has been revoked.
+        introducer_revoked: bool,
+    },
+    /// A device was revoked.
+    DeviceRevoked {
+        /// The revoked device.
+        device: DeviceLabel,
+        /// Who revoked it.
+        issuer: DeviceLabel,
+    },
+    /// This device joined the group.
+    ThisDeviceJoined,
+    /// This device was revoked. Comes after a [`EventKind::DeviceRevoked`] about it.
+    ThisDeviceRevoked,
+    /// A connection from a device outside the group was refused.
+    StrangerRefused {
+        /// That device.
+        device: DeviceLabel,
+    },
+    /// Pairing with a one-time code failed. The code is void.
+    PairingFailed {
+        /// The device at the other end.
+        device: DeviceLabel,
+        /// Whether the code was wrong, as far as that can be told.
+        wrong_code: bool,
+    },
+    /// Joining a group failed after the code was accepted.
+    JoinFailed {
+        /// The member that was contacted.
+        device: DeviceLabel,
+    },
+    /// Another device answered at the address that was set for a member.
+    WrongDevice {
+        /// The member.
+        device: DeviceLabel,
+        /// The address.
+        address: SocketAddr,
+    },
+    /// A member sent something wrong, which was dropped.
+    Misbehaved {
+        /// The member.
+        device: DeviceLabel,
+    },
+    /// The logical clock cannot advance any more, so nothing can be shared.
+    ClockExhausted,
+}
+
+/// A device in an event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceLabel {
+    /// Its id.
+    pub id: DeviceId,
+    /// Its name, if it is or was a member. The name is only a claim, so never show it alone.
+    pub name: Option<DeviceName>,
+}
+
+/// Why the last attempt to pair by entering a code has failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinProblem {
+    /// The search found no other device on the local network.
+    NobodyFound,
+    /// It found devices, but could not connect to any.
+    NobodyReachable,
+    /// It reached devices, but none of them accepts a code.
+    NobodyOpen,
+    /// The search is turned off.
+    NoDiscovery,
+    /// The given device does not answer.
+    Unreachable,
+    /// Another device answers at the given address.
+    WrongDevice,
+    /// The given device does not accept a code at the moment.
+    NotOpen,
+    /// The code was wrong.
+    WrongCode,
+    /// The connection broke or the other device did not follow the protocol.
+    Interrupted,
+    /// The code was right, but the group does not accept this device.
+    Refused,
+    /// Something about this device: it is in a group already, was revoked, or is still
+    /// trying.
+    NotPossible,
 }

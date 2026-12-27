@@ -17,7 +17,9 @@ use tokio::{io::AsyncReadExt, time::timeout};
 use crate::{
     connection::{Connection, ConnectionError},
     protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic},
-    report::{Diagnosis, HistoryReport, LoggedEvent, PairingReport, PeerReport, StatusReport},
+    report::{
+        Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport, StatusReport,
+    },
 };
 
 /// More than any [`Topic`] needs.
@@ -115,6 +117,9 @@ requests! {
     /// network. Returns the member that let this device in.
     pair_join(code: PairingCode, peer: Option<PeerAddr>, name: Option<DeviceName>) =
         Request::PairJoin { code, peer, name }, Response::Paired(member) => member, DeviceId;
+    /// Why the last [`Client::pair_join`] has failed.
+    join_problem() = Request::JoinProblem,
+        Response::JoinProblem(problem) => problem, Option<JoinProblem>;
     /// Ends the daemon.
     stop() = Request::Stop, Response::Done => (), ();
     /// What is needed to find out why something does not work.

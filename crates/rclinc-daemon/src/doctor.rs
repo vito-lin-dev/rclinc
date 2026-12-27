@@ -694,6 +694,7 @@ mod tests {
     fn healthy() -> Diagnosis {
         Diagnosis {
             version: "1.0".to_owned(),
+            program: None,
             status: StatusReport {
                 id: id(1),
                 name: DeviceName::new("here").unwrap(),

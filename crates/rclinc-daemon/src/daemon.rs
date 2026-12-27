@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::Context;
+use rclinc_client::JoinProblem;
 use rclinc_clipboard::{
     ClipboardBackend, ClipboardChange, Health, OnChange, notify::Notifier,
     platform::ControlListener,
@@ -121,6 +122,7 @@ impl Daemon {
             limiter: Limiter::default(),
             sponsoring: None,
             joins: JoinSet::new(),
+            join_problem: None,
             peers: Peers::default(),
             started: Instant::now(),
             subscribers,
@@ -206,6 +208,8 @@ struct Running {
     sponsoring: Option<Sponsoring>,
     /// An attempt to pair by entering a code. At most one.
     joins: JoinSet<Joined>,
+    /// Why the last one failed.
+    join_problem: Option<JoinProblem>,
     subscribers: Subscribers,
     /// What the subscribers know, if there are any.
     announced: Option<Snapshot>,
@@ -335,7 +339,8 @@ impl Running {
 
     /// Remembers what happened and tells the user if it matters.
     fn on_event(&mut self, event: &Event) {
-        self.events.record(event);
+        self.events
+            .record(event, report::event(event, &self.engine));
         let notice = notices::describe(event, self.engine.id(), self.engine.membership());
         let now = Instant::now().into_std();
         if let Some(notice) = notice.and_then(|notice| self.limiter.offer(notice, now)) {
@@ -446,6 +451,7 @@ impl Running {
             }
             GroupStatus::Uninitialized { .. } => None,
         };
+        self.join_problem = problem.is_some().then_some(JoinProblem::NotPossible);
         if let Some(problem) = problem {
             let _ = sender.send(Response::Failed(problem));
             return;
@@ -474,7 +480,10 @@ impl Running {
             sender,
         } = joined.context("pairing crashed")?;
         let response = match result {
-            Err(error) => Response::Failed(error.to_string()),
+            Err(error) => {
+                self.join_problem = Some(report::join_problem(&error));
+                Response::Failed(error.to_string())
+            }
             Ok(sponsor) => {
                 // Not earlier: a failed attempt changes nothing.
                 self.engine.set_name(name);
@@ -611,6 +620,9 @@ impl Running {
         let relays = self.network.relays().into_iter();
         Diagnosis {
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            program: std::env::current_exe()
+                .ok()
+                .map(|path| path.display().to_string()),
             status: self.status(),
             addresses: self.network.addresses(),
             mdns: self.settings.mdns,
@@ -639,6 +651,7 @@ impl Running {
             Request::Events => Response::Events(self.events.to_vec()),
             // The control channel does the rest.
             Request::Subscribe => Response::Done,
+            Request::JoinProblem => Response::JoinProblem(self.join_problem),
             Request::PairStart => self.start_sponsoring(),
             Request::PairStatus => Response::Pairing(self.pairing_report()),
             Request::PairStop => {
@@ -716,6 +729,7 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         | Request::PairStatus
         | Request::PairStop
         | Request::PairJoin { .. }
+        | Request::JoinProblem
         | Request::Stop
         | Request::Diagnose
         | Request::Subscribe => {

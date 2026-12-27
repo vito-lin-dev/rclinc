@@ -11,11 +11,13 @@ pub mod codec;
 mod connection;
 mod device;
 mod direction;
+pub mod display;
 mod engine;
 mod event;
 mod hex;
 mod history;
 mod item;
+mod limiter;
 mod membership;
 mod message;
 mod pairing;
@@ -35,6 +37,7 @@ pub use item::{
     ClipText, ContentHash, HashPrefix, Item, ItemError, MAX_TEXT_BYTES, ParseHashPrefixError,
     Refusal, Sensitivity, check_local_text,
 };
+pub use limiter::Limiter;
 pub use membership::{
     MAX_RECORDS, Member, Membership, MembershipChange, MembershipError, Revocation,
 };

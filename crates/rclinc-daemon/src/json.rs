@@ -232,6 +232,8 @@ mod tests {
             time,
             warning,
             text: "x".to_owned(),
+            kind: rclinc_client::EventKind::ClockExhausted,
+            number: 0,
         };
         vec![event(5, true), event(6, false)]
     }
