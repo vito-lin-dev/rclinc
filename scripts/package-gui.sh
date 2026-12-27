@@ -85,7 +85,19 @@ fi
 # In a directory that iCloud keeps, signing fails: set CARGO_TARGET_DIR to another one then.
 bundle=${CARGO_TARGET_DIR:-$gui/target}/$target/release/bundle
 rm -rf "$bundle"
-(cd "$gui" && cargo tauri build --target "$target" --bundles "$bundles" "${options[@]}" -- --locked)
+(cd "$gui" && cargo tauri build --target "$target" --no-bundle "${options[@]}" -- --locked)
+
+# macOS sometimes keeps the new disk image busy for longer than Tauri waits. Then it only helps
+# to pack once more. Other systems do not need this, and a real mistake should show at once.
+attempts=1
+[ "$system" != macos ] || attempts=3
+until (cd "$gui" && cargo tauri bundle --target "$target" --bundles "$bundles" "${options[@]}"); do
+    attempts=$((attempts - 1))
+    [ "$attempts" -gt 0 ] || exit 1
+    echo "packing failed, trying again" >&2
+    sleep 10
+    rm -rf "$bundle"
+done
 
 mkdir -p "$package"
 name=rclinc-$version

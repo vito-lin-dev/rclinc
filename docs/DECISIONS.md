@@ -680,3 +680,6 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   keeps programs for x64 open while they run.
 - **"Delete the application data" in the uninstaller for Windows also deletes the keys.** Tauri
   shows this choice and only knows the directory of the web view. It is off by default.
+- **On macOS, packing is tried up to three times.** Once, the CI could not eject the temporary
+  disk image ("Resource busy"), although Tauri tries three times itself. Building is a step of
+  its own, so that nothing is compiled again.
