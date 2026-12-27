@@ -390,10 +390,13 @@ impl Running {
     /// Whoever wanted to show notifications cannot.
     fn take_over_notices(&mut self, event: u64) -> Response {
         self.subscribers.nobody_notifies();
-        for (number, notice) in std::mem::take(&mut self.entrusted) {
-            if number >= event {
-                self.tell(notice);
-            }
+        // If there are several requests, they may come in any order, so the notices before that
+        // one stay.
+        let from = self
+            .entrusted
+            .partition_point(|(number, _)| *number < event);
+        for (_, notice) in self.entrusted.split_off(from) {
+            self.tell(notice);
         }
         Response::Done
     }

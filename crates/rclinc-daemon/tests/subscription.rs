@@ -259,12 +259,14 @@ async fn the_daemon_takes_over_what_a_subscriber_cannot_show() {
     // The first one was shown, the second was not.
     client.take_over_notices(first + 1).await.unwrap();
     assert_eq!([2, 3, 4].map(|number| told(&device, number)), [0, 1, 1]);
-    // Asking twice does not repeat them.
-    client.take_over_notices(first).await.unwrap();
+    // It was not shown either, but that arrives later. Asking again does not repeat them.
+    for _ in 0..2 {
+        client.take_over_notices(first).await.unwrap();
+    }
     add(&device, 5).await;
     assert_eq!(
         [2, 3, 4, 5].map(|number| told(&device, number)),
-        [0, 1, 1, 1]
+        [1, 1, 1, 1]
     );
 
     // With the next one, everything starts again.
