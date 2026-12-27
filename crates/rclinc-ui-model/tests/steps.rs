@@ -148,6 +148,64 @@ fn joined(number: u64) -> LoggedEvent {
 
 // ---- first setup
 
+/// The system may ask something as soon as the background service starts.
+#[test]
+fn nothing_starts_before_the_first_page_has_been_read() {
+    let samples = samples();
+    let around = Surroundings {
+        is_new: true,
+        ..samples.surroundings()
+    };
+    let (model, effects) = Model::start(around, Ok(Settings::default()));
+    let mut app = App::new(model);
+    assert_eq!(effects, [Effect::Connect { later: false }]);
+    let nobody = Seen::default();
+    let later = [Effect::Connect { later: true }];
+    for _ in 0..3 {
+        assert_eq!(app.lose(Loss::NotRunning, nobody), later);
+        app.now += Duration::from_secs(60);
+    }
+    assert_eq!(*app.page(), Page::Setup(Step::Welcome));
+    assert!(app.says(Text::QuestionsLinux));
+    let mut quitting = App::new(app.model.clone());
+    assert_eq!(quitting.act(Action::AskQuit), [Effect::Quit]);
+
+    let now = [Effect::Connect { later: false }];
+    assert_eq!(app.act(Action::Setup(Step::Name)), now);
+    let start = [Effect::Start(Owner::Interface)];
+    assert_eq!(app.lose(Loss::NotRunning, nobody), start);
+    // Nobody can go further than this before it runs.
+    app.typing(Action::TakeName, &[("name", "laptop")]);
+    assert!(app.says(Text::StateStarting) && !app.says(Text::KindFirst));
+    app.handle(Input::Connected {
+        events: 0,
+        seen: OWN,
+    });
+    assert!(app.says(Text::KindFirst));
+    assert_eq!(app.act(Action::AskQuit), [Effect::ShowWindow]);
+}
+
+/// Somebody else may have started it, for example in a terminal.
+#[test]
+fn a_service_that_runs_already_is_used_on_a_new_computer_too() {
+    let samples = samples();
+    let around = Surroundings {
+        is_new: true,
+        ..samples.surroundings()
+    };
+    let (model, _) = Model::start(around, Ok(Settings::default()));
+    let mut app = App::new(model);
+    app.handle(Input::Connected {
+        events: 0,
+        seen: SERVICE,
+    });
+    app.answer(
+        Purpose::Refresh,
+        Response::Status(Box::new(samples.status())),
+    );
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+}
+
 #[test]
 fn the_first_device_gets_a_group_and_a_code() {
     let mut app = App::fresh();

@@ -67,6 +67,7 @@ impl Samples {
             program: Some("/opt/rclinc".to_owned()),
             lasting: true,
             knows_closing: false,
+            is_new: false,
         }
     }
 

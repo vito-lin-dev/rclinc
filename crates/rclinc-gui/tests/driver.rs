@@ -117,6 +117,7 @@ impl Interface {
             program: Some(program.display().to_string()),
             lasting: true,
             knows_closing: false,
+            is_new: false,
         };
         let keeper = Keeper::new(data_dir, true, program, open_at_login);
         let driver = Driver::run(

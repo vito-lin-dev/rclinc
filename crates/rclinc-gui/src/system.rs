@@ -48,7 +48,7 @@ fn computer() -> String {
 }
 
 /// What the model has to know about this computer.
-pub(crate) fn surroundings(program: &Path, knows_closing: bool) -> Surroundings {
+pub(crate) fn surroundings(data_dir: &Path, program: &Path, knows_closing: bool) -> Surroundings {
     let locale = sys_locale::get_locale().unwrap_or_default();
     let is_in_image = env::var_os("APPIMAGE").is_some();
     Surroundings {
@@ -59,6 +59,10 @@ pub(crate) fn surroundings(program: &Path, knows_closing: bool) -> Surroundings 
         program: Some(program.display().to_string()),
         lasting: !is_in_image && is_lasting(program),
         knows_closing,
+        // Either would be there after the first start of the background service.
+        is_new: !["identity.key", "state"]
+            .map(|file| data_dir.join(file).exists())
+            .contains(&true),
     }
 }
 
@@ -156,9 +160,12 @@ mod tests {
 
     #[test]
     fn the_computer_is_known() {
-        let surroundings = surroundings(Path::new("/usr/bin/rclinc"), true);
-        assert!(!surroundings.computer.is_empty());
-        assert!(surroundings.knows_closing);
+        let directory = tempfile::tempdir().unwrap();
+        let read = || surroundings(directory.path(), Path::new("/usr/bin/rclinc"), true);
+        assert!(!read().computer.is_empty());
+        assert!(read().knows_closing && read().is_new);
+        std::fs::write(directory.path().join("state"), "").unwrap();
+        assert!(!read().is_new);
     }
 
     #[test]

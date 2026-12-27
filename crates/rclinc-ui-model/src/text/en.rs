@@ -35,7 +35,7 @@ pub(super) fn text(text: Text) -> &'static str {
             "macOS may ask whether rclinc may find devices on your local network, and whether it may accept incoming network connections. Choose \"Allow\" both times. Otherwise your devices may not find each other."
         }
         Text::QuestionsWindows => {
-            "Windows may ask whether rclinc may communicate on your network. Allow it for private networks. Otherwise your devices may not find each other."
+            "Windows may ask whether public and private networks may access this app. Choose \"Allow\". Otherwise your devices may not find each other. Under \"Show more\" you can choose private networks only."
         }
         Text::QuestionsLinux => {
             "If this computer uses a firewall, it may have to let rclinc through before your devices find each other."

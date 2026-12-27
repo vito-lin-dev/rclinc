@@ -131,6 +131,7 @@ impl Model {
             Ok(settings) => (settings, None),
             Err(reason) => (Settings::default(), Some(reason)),
         };
+        let is_new = around.is_new;
         let model = Self {
             name: around.computer.clone(),
             plan_login: around.lasting,
@@ -148,9 +149,12 @@ impl Model {
             copies: Vec::new(),
             events: Vec::new(),
             diagnosis: None,
-            page: Page::Tab(Tab::Recent),
+            page: match is_new {
+                true => Page::Setup(Step::Welcome),
+                false => Page::Tab(Tab::Recent),
+            },
             behind: Page::Tab(Tab::Recent),
-            in_setup: false,
+            in_setup: is_new,
             busy: None,
             problem: None,
             message: None,
@@ -224,6 +228,7 @@ impl Model {
             Input::Visited => vec![Effect::ShowWindow],
             Input::Connected { events, seen } => {
                 self.link = Link::Up;
+                self.around.is_new = false;
                 self.seen = seen;
                 (self.was_connected, self.started, self.since) = (true, false, None);
                 (self.next_event, self.is_mute) = (events, false);
@@ -328,6 +333,10 @@ impl Model {
         if self.link == Link::Up {
             self.link = Link::Lost;
             self.since = None;
+        }
+        if self.around.is_new && loss == Loss::NotRunning {
+            // Nothing starts before the user has read the first page.
+            return vec![Effect::Connect { later: true }];
         }
         let since = *self.since.get_or_insert(now);
         let situation = Situation {
@@ -639,6 +648,9 @@ impl Model {
                 self.name = field(NAME).unwrap_or(std::mem::take(&mut self.name));
                 self.other_id = field(ID).unwrap_or(std::mem::take(&mut self.other_id));
                 self.page = Page::Setup(step);
+                if std::mem::take(&mut self.around.is_new) {
+                    return vec![Effect::Connect { later: false }];
+                }
             }
             Action::TakeName => {
                 self.name = field(NAME).unwrap_or_default();
@@ -740,6 +752,8 @@ impl Model {
             }
             Action::StartOver => {}
 
+            // Nothing goes on running.
+            Action::AskQuit if self.around.is_new => return vec![Effect::Quit],
             Action::AskQuit => {
                 if !matches!(self.page, Page::Quitting | Page::Closing) {
                     self.behind = self.page.clone();

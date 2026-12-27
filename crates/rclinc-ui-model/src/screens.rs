@@ -204,6 +204,9 @@ impl Model {
         };
         let status = match (&self.link, &self.status) {
             (Link::Down(problem), _) => return trouble(problem.trouble),
+            (Link::Starting, _) if self.around.is_new => {
+                return say(Mood::Quiet, Text::StateSetUp, None);
+            }
             (Link::Lost, _) => return say(Mood::Busy, Text::StateReconnecting, None),
             (Link::Starting, _) | (Link::Up, None) => {
                 return say(Mood::Busy, Text::StateStarting, None);
@@ -979,6 +982,11 @@ impl Model {
                 });
                 blocks.push(hint(self.say_text(Text::NameHint)));
                 vec![back(Step::Welcome), main(Text::Next, Action::TakeName)]
+            }
+            // Whoever is fast has to wait for the background service.
+            Step::Kind if self.link == Link::Starting => {
+                blocks.push(text(self.say_text(Text::StateStarting)));
+                vec![back(Step::Name)]
             }
             Step::Kind => {
                 blocks.push(text(self.say_text(Text::KindHint)));

@@ -341,4 +341,7 @@ pub struct Surroundings {
     pub lasting: bool,
     /// Whether the user has been told that closing the window does not end the program.
     pub knows_closing: bool,
+    /// Whether rclinc has never run on this computer. The system may ask something when the
+    /// background service starts for the first time, and the first page explains that before.
+    pub is_new: bool,
 }

@@ -97,7 +97,7 @@ pub fn main() -> anyhow::Result<()> {
         window.show()?;
     }
     let program = system::program()?;
-    let surroundings = system::surroundings(&program, knows_closing(&directory));
+    let surroundings = system::surroundings(&data_dir, &program, knows_closing(&directory));
     let keeper = Keeper::new(&data_dir, is_special, program, open_at_login);
     let keeper = Arc::new(keeper);
     let stage = Arc::new(window::Real::new(app.handle(), screen));

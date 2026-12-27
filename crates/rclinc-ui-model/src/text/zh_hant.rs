@@ -35,7 +35,7 @@ pub(super) fn text(text: Text) -> &'static str {
             "macOS 可能會詢問是否允許 rclinc 尋找區域網路上的裝置，以及是否接受傳入的網路連線。兩者都請選「允許」，否則你的裝置可能找不到彼此。"
         }
         Text::QuestionsWindows => {
-            "Windows 可能會詢問是否允許 rclinc 在網路上通訊。請允許「私人網路」，否則你的裝置可能找不到彼此。"
+            "Windows 可能會詢問是否允許公開和私人網路存取這個應用程式。請按「允許」，否則你的裝置可能找不到彼此。按「顯示較多」可以只選私人網路。"
         }
         Text::QuestionsLinux => {
             "如果這台電腦有開啟防火牆，可能要先允許 rclinc 通過，你的裝置才找得到彼此。"
