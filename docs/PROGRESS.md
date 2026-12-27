@@ -576,3 +576,17 @@ runs on the CI, still expected the complete log.
   over a running background service.
 - The release workflow adds the five files and their checksums. It signs if there are
   certificates, which has never been tried.
+
+## G7 Tests, documents and the report
+
+- An independent review of the whole branch found twelve problems. All are corrected, each with
+  a test where one was possible.
+- The interface was tried in the virtual machine with Windows, from the installer on. That found
+  four more, also corrected: the firewall asked before the explanation, two about updating, and
+  the uninstaller kept data that it offers to delete.
+- On 2026-12-27 the owner decided that the window is always light.
+- [REPORT-phase5.md](REPORT-phase5.md) says what works, what differs from the specification and
+  what nobody has tried. Everything that needs a person is in parts 16 to 18 of
+  [VERIFY.md](VERIFY.md).
+- A person still has to try the interface on macOS, Linux and a physical computer with
+  Windows. Nothing has been merged or released.

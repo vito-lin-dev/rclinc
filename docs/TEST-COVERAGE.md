@@ -6,15 +6,15 @@
 
 ## 數量
 
-Linux 與 Windows 取自 CI 執行編號 51980593238（`14845df`）的「Tests」步驟。那次執行的 macOS 一直在排隊，所以 macOS 取自同一份程式碼在開發機上的結果。最後一次在 macOS 上通過的 CI 是 51974653161（`5be8ec2`），沒有之後新增的 4 項：
+Linux 與 Windows 取自 CI 執行編號 52055412411（`fec444f`）的「Tests」步驟。那次執行的 macOS 一直在排隊，所以 macOS 取自同一份程式碼在開發機上的結果。最後一次在 macOS 上通過的 CI 是 52052111673（`040005a`），沒有之後新增的 3 項：
 
 | 平台 | 執行 | 預設忽略 | 合計 |
 | --- | --- | --- | --- |
-| macOS | 340 | 9 | 349 |
-| Linux | 337 | 11 | 348 |
-| Windows | 320 | 12 | 332 |
+| macOS | 424 | 9 | 433 |
+| Linux | 421 | 11 | 432 |
+| Windows | 404 | 12 | 416 |
 
-三個平台合起來有 359 項不同的測試，324 項在每個平台都存在，其餘 35 項如下。
+三個平台合起來有 443 項不同的測試，408 項在每個平台都存在，其餘 35 項如下。
 
 ## 沒有在三個平台都執行的測試
 
@@ -39,9 +39,9 @@ Linux 與 Windows 取自 CI 執行編號 51980593238（`14845df`）的「Tests�
 | --- | --- |
 | `a_change_is_reported_before_what_was_asked_for_after_it` | 測試 Windows 後端如何等待其他程式複製完。在 CI 的「Real clipboard」步驟執行 |
 | `a_program_that_copies_in_two_steps_is_not_disturbed` | 同上 |
-| `line_breaks_become_those_of_windows_and_back` | 只有 Windows 後端轉換換行。在 CI 的「Real clipboard」步驟執行；轉換本身的 4 項測試在三個平台都執行 |
 | `invariant_s8_key_file_is_private_on_windows` | 檢查 Windows 的存取控制清單 |
-| `platform::windows::access::tests::the_system_and_administrators_are_no_other_people` | 同上 |
+| `line_breaks_become_those_of_windows_and_back` | 只有 Windows 後端轉換換行。在 CI 的「Real clipboard」步驟執行；轉換本身的 4 項測試在三個平台都執行 |
+| `platform::windows::access::tests::the_system_and_administrators_are_no_other_people` | 檢查 Windows 的存取控制清單 |
 | `platform::windows::tests::a_connection_to_the_previous_daemon_delays_the_next_one_only_briefly` | 測試 Windows 專用的程式碼：named pipe |
 | `platform::windows::tests::invariant_s11_control_pipe_is_private` | 同上 |
 | `platform::windows::tests::the_own_user_can_connect_and_nobody_can_take_the_name` | 同上 |
@@ -89,6 +89,28 @@ Linux 與 Windows 取自 CI 執行編號 51980593238（`14845df`）的「Tests�
 
 GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行過。
 
+### 圖形介面
+
+圖形介面是獨立的工作區，測試不在上面的數字內。`scripts/check-gui.sh` 執行 21 項，三個平台的 CI 在每次推送都執行，結果相同；另有 1 項只在 CI 執行：
+
+| 測試 | 內容 |
+| --- | --- |
+| `tests/driver.rs`（7 項） | 以 Tauri 的模擬環境執行整個程式，只是沒有網頁。其中 2 項使用真正的 `rclinc`：由圖形介面啟動 daemon，以及圖形介面失敗時不留下 daemon |
+| `tests/security.rs`（6 項） | S20 到 S22 中不需要視窗就能檢查的部分 |
+| `tests/instance.rs` 與程式內的測試（6 項） | 第二次開啟時叫出原本的視窗、由安裝程式結束開著的視窗、暫存位置的判斷、通知的文字 |
+| `tests/window.rs`（2 項） | 自我測試不使用預設的資料目錄。另一項預設忽略（「needs a screen」）：在真正的視窗中顯示每個畫面的兩種語言，讀回文字比對。Linux 上使用虛擬螢幕 |
+| `the_switch_in_the_settings_changes_what_starts_at_login` | 會改變這台電腦登入時啟動的程式，只在三個平台的 CI 執行（「Real service」步驟） |
+
+安裝檔由 `scripts/test-package-gui.sh` 測試，只在 CI 執行：
+
+| 安裝檔 | 做了什麼 |
+| --- | --- |
+| macOS（兩種架構） | 掛載映像檔、複製應用程式、檢查簽章的狀態、執行 `rclinc --version` 與自我測試 |
+| Linux 的 `.deb` 與 AppImage | 安裝、執行 `rclinc --version` 與自我測試、移除 |
+| Windows | 安裝、執行 `rclinc --version` 與自我測試、在服務與視窗執行時重新安裝、先移除舊版的更新、移除、依使用者的選擇刪除資料，以及不影響另一份 rclinc 的服務 |
+
+這些測試都沒有看到真正的桌面：圖示、通知、系統的詢問視窗與安裝程式的畫面不在其中。
+
 另外，`scripts/check-extension.sh` 的 12 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，在 Linux CI 上執行。
 
 ## 安全不變量
@@ -107,13 +129,16 @@ GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行�
 | S8 | 私鑰受到保護 | 有 | 有 | 有 | Unix 檢查檔案權限 0600；Windows 檢查存取控制清單只有目前的使用者 |
 | S9 | 配對視窗與短碼 | 有 | 有 | 有 | |
 | S10 | D-Bus 介面不能讀取剪貼簿 | 有 | 有 | 不適用 | 只用於 GNOME。以點對點連線測試，不是真實的 session bus |
-| S11 | 控制通道只限同一個使用者 | 有 | 有 | 有 | Unix 檢查 socket 與目錄的權限；Windows 檢查 named pipe 的存取控制清單。Windows 另外在虛擬機中以第二個帳號實測過，macOS 與 Linux 沒有 |
+| S11 | 控制通道只限同一個使用者 | 有 | 有 | 有 | Unix 檢查 socket 與目錄的權限；Windows 檢查 named pipe 的存取控制清單。Windows 另外在虛擬機中以第二個帳號實測過，macOS 與 Linux 沒有。訂閱使用同一個通道，另有一項測試 |
 | S12 | 竄改的成員紀錄整筆丟棄 | 有 | 有 | 有 | |
 | S13 | 盡力把文字所在的記憶體歸零 | 沒有 | 沒有 | 沒有 | 規格指定以程式碼審查確認 |
 | S14 | 時間戳不重複使用，先儲存再送出 | 有 | 有 | 有 | |
 | S15 | 被撤銷裝置的項目消失而且不再接受 | 有 | 有 | 有 | |
 | S16 | 暫停與同步方向不影響紀錄、撤銷與清除的處理和轉送 | 有 | 有 | 有 | |
 | S17 | 暫停或 `receive-only` 時，本機剪貼簿的內容不進歷史也不送出 | 有 | 有 | 有 | 各後端交接時機的測試只在 macOS 與 Linux，Windows 後端沒有這類延遲讀取 |
-| S18 | 通知、`doctor` 與 `service` 的輸出不含剪貼簿內容 | 有 | 有 | 有 | 通知由替身收集。`service` 只執行 `status` 與 `--dry-run`。`reset` 也包含在內 |
-| S19 | 其他裝置的字串不會被當成指令、腳本或終端機控制碼 | 有 | 有 | 有 | macOS 另外以真正的 AppleScript 確認參數原樣傳遞；Linux 通知的部分在 macOS 與 Linux 測試 |
+| S18 | 通知、`doctor` 與 `service` 的輸出不含剪貼簿內容 | 有 | 有 | 有 | 通知由替身收集，圖形介面的通知也是。`service` 只執行 `status` 與 `--dry-run`。`reset` 也包含在內 |
+| S19 | 其他裝置的字串不會被當成指令、腳本或終端機控制碼 | 有 | 有 | 有 | macOS 另外以真正的 AppleScript 確認參數原樣傳遞；Linux 通知的部分在 macOS 與 Linux 測試。圖形介面顯示的名稱與文字不含控制字元 |
+| S20 | 圖形介面不解讀外來的文字 | 有 | 有 | 有 | 檢查網頁的原始碼與內容安全政策，並在真正的視窗中顯示含有標記的文字 |
+| S21 | 圖形介面不保存剪貼簿內容 | 有 | 有 | 有 | 自我測試之後搜尋整個資料目錄與網頁元件的目錄 |
+| S22 | 網頁只能使用列出的指令 | 有 | 有 | 有 | 以 Tauri 的模擬環境確認其他指令被拒絕 |
 | S23 | 身分檔與狀態檔不一致時不啟動，也不改動檔案 | 有 | 有 | 有 | 三種情況各有測試，並比對整個目錄 |
