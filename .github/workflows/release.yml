@@ -1,4 +1,5 @@
-# Publishes a release when the owner pushes a tag such as v0.1.0. Nothing else starts it.
+# Publishes a release when the owner pushes a tag such as v0.1.0, or a pre-release for one
+# such as v0.1.0-rc.1. Nothing else starts it.
 # docs/RELEASING.md describes the steps around it.
 name: Release
 
@@ -29,22 +30,12 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v5
         with:
-          path: files
+          path: target/files
           merge-multiple: true
-      - name: Checksums
-        working-directory: files
-        run: |
-          sha256sum rclinc-* | tee SHA256SUMS
-          # Archives for four systems, two disk images, one installer and two packages.
-          [ "$(wc -l < SHA256SUMS)" = 9 ]
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" files/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --title "rclinc $GITHUB_REF_NAME" \
-            --notes "See CHANGELOG.md for the changes and docs/INSTALL.md for how to install."
+        run: scripts/publish.sh "$GITHUB_REF_NAME" target/files

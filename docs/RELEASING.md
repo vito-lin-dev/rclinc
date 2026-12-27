@@ -6,9 +6,92 @@
 
 發佈是公開的，而且標籤一旦被別人抓走就收不回來。版本號不要重複使用：發現問題時修正後發佈 `0.1.1`。
 
+## 候選版
+
+正式發佈之前，先以候選版試一次整個流程。標籤是 `v<版本>-rc.<編號>`，例如 `v0.1.0-rc.1`，流程與正式版相同，差別只有：
+
+- GitHub 上標成 pre-release，不會成為「Latest」。頁面說明這是測試用的候選版。
+- 程式的版本仍是 `0.1.0`，檔名也與正式版相同。`rclinc --version` 的 `commit` 那一行可以分辨兩者。
+- 不更新 Homebrew。`scripts/update-formula.sh` 會拒絕候選版的標籤。
+- `CHANGELOG.md` 的 `(not released yet)` 先不改。
+
+**狀態：標籤的檢查與 `--prerelease` 有測試（`scripts/test-scripts.sh`，以替身代替 `gh`），但真正建立 release 的那一步還沒有執行過。**
+
+下面的指令都在 rclinc 的專案目錄執行，需要已登入的 `gh`。
+
+1. 把 `phase-5` 合併進 `main`。`--ff-only` 保證沒有別的修改混進來；它拒絕時不要改用其他方式，先看 `main` 多了什麼。
+
+   ```bash
+   git fetch origin
+   ```
+
+   ```bash
+   git switch main
+   ```
+
+   ```bash
+   git merge --ff-only origin/phase-5
+   ```
+
+   ```bash
+   git push origin main
+   ```
+
+2. 等 `main` 的 CI。預期：最後印出 `success`。被取消的工作在 Actions 頁面重新執行，不算通過。
+
+   ```bash
+   gh run watch "$(gh run list --workflow ci.yml --branch main --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status --interval 30 && echo success
+   ```
+
+3. 確認標籤符合版本。預期：印出 `0.1.0`。
+
+   ```bash
+   scripts/version.sh v0.1.0-rc.1
+   ```
+
+4. 建立並推送標籤。**推送之後就會公開發佈候選版。** 只推送這一個標籤，不要用 `git push --tags`。
+
+   ```bash
+   git tag -a v0.1.0-rc.1 -m "rclinc 0.1.0, candidate 1"
+   ```
+
+   ```bash
+   git push origin v0.1.0-rc.1
+   ```
+
+5. 等 `Release` 完成，大約 20 分鐘。剛推送時可能還查不到，過幾秒再執行一次。
+
+   ```bash
+   gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status --interval 30 && echo success
+   ```
+
+6. 確認結果。預期：`true`，以及[第 3 節](#3-確認-release)列出的十個檔案。
+
+   ```bash
+   gh release view v0.1.0-rc.1 --json isPrerelease,assets --jq '.isPrerelease, .assets[].name'
+   ```
+
+7. 下載並核對校驗碼。預期：九行都是 `OK`。
+
+   ```bash
+   gh release download v0.1.0-rc.1 --dir target/rc.1
+   ```
+
+   ```bash
+   (cd target/rc.1 && shasum -a 256 -c SHA256SUMS)
+   ```
+
+8. 用這些檔案做 [VERIFY.md](VERIFY.md) 第 10 部分的下載項目與第 16 部分。請用瀏覽器下載要試的那一個，系統才會像對待一般使用者一樣顯示警告。
+
+發現問題時，在 `main` 修正，再從第 2 步開始發佈 `v0.1.0-rc.2`。不要移動已經推送的標籤。要收回一個候選版時，下面的指令會刪除它的 release 與 GitHub 上的標籤；已經下載的人仍然保有檔案。
+
+```bash
+gh release delete v0.1.0-rc.1 --cleanup-tag
+```
+
 ## 1. 發佈之前
 
-1. `phase-4` 已合併進 `main` 並推送。
+1. 要發佈的修改都已合併進 `main` 並推送，而且[候選版](#候選版)試用過，沒有需要修正的問題。
 2. 在 GitHub 的 Actions 頁面確認 `main` 最新的 commit **每一個工作**都是綠色，包含四個 `binary` 與四個 `installer` 工作。被取消的不算通過。
 3. 依 [VERIFY.md](VERIFY.md) 至少在自己的電腦做完第 14 部分（升級）與第 11 部分（自動啟動）。
 4. `CHANGELOG.md` 把 `(not released yet)` 換成日期。README「Known limitations」中的「There is no release yet」與 INSTALL.md 開頭的狀態說明也要改。
@@ -20,6 +103,8 @@
 ```bash
 scripts/version.sh v0.1.0
 ```
+
+預期：印出 `0.1.0`。候選版的標籤也會通過這個檢查，所以請看清楚打的是哪一個。
 
 ```bash
 scripts/check.sh

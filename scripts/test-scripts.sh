@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests scripts/version.sh, scripts/update-formula.sh and the search for the commit in a copy,
-# without the network.
+# Tests scripts/version.sh, scripts/update-formula.sh, scripts/publish.sh and the search for
+# the commit in a copy, without the network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,7 +30,12 @@ expect() {
 
 version=$(scripts/version.sh)
 [ "$(scripts/version.sh "v$version")" = "$version" ] || fail "the right tag is refused"
-for tag in "$version" "v$version.1" "v9$version" ""; do
+for tag in "v$version-rc.1" "v$version-rc.12"; do
+    [ "$(scripts/version.sh "$tag")" = "$version" ] || fail "the candidate $tag is refused"
+done
+for tag in "$version" "v$version.1" "v9$version" "" "v$version-rc1" "v$version-rc." \
+    "v$version-rc.0" "v$version-rc.01" "v$version-rc.1.2" "v$version-beta.1" "v9$version-rc.1" \
+    "v$version-rc.1 " "$version-rc.1"; do
     ! scripts/version.sh "$tag" 2> /dev/null || fail "the tag '$tag' is accepted"
 done
 
@@ -62,11 +67,46 @@ done
 [ "$(others)" = "$before" ] || fail "another file has changed"
 
 updated=$(cat "$formula")
-for tag in main v1 'v1.0.0"' v1.0.0-rc1; do
+for tag in main v1 'v1.0.0"' v1.0.0-rc1 v1.0.0-rc.1; do
     ! scripts/update-formula.sh "$tag" archive 2> /dev/null || fail "$tag is accepted"
 done
 ! scripts/update-formula.sh v2.0.0 missing 2> /dev/null || fail "a missing archive is accepted"
 [ "$(cat "$formula")" = "$updated" ] || fail "a failed update has changed the formula"
+
+# Publishing, with a `gh` that only writes down what it was asked for.
+mkdir fake packages
+cat > fake/gh << 'END'
+#!/bin/sh
+printf '%s\n' "$@" > asked
+END
+chmod +x fake/gh
+# publish <tag>, as the CI does it
+publish() {
+    rm -f asked packages/SHA256SUMS
+    PATH="$PWD/fake:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=owner/name \
+        scripts/publish.sh "$1" packages > /dev/null 2>&1
+}
+asked() {
+    [ -f asked ] && grep -q -F -x -e "$1" asked
+}
+for number in 1 2 3 4 5 6 7 8; do echo "$number" > "packages/rclinc-$number"; done
+! publish "v$version" || fail "a release with a missing package"
+[ ! -e asked ] || fail "a release with a missing package was created"
+echo 9 > packages/rclinc-9
+publish "v$version" || fail "a release cannot be published"
+for word in create "v$version" --verify-tag owner/name packages/SHA256SUMS packages/rclinc-9; do
+    asked "$word" || fail "the release has no $word"
+done
+! asked --prerelease || fail "a release is marked as a pre-release"
+(cd packages && shasum -a 256 -c SHA256SUMS > /dev/null) || fail "the checksums are wrong"
+publish "v$version-rc.1" || fail "a candidate cannot be published"
+asked "v$version-rc.1" || fail "the candidate has another tag"
+asked --prerelease || fail "a candidate is not marked as a pre-release"
+! publish "v$version-beta.1" || fail "a wrong tag is published"
+[ ! -e asked ] || fail "a release with a wrong tag was created"
+! PATH="$PWD/fake:$PATH" GITHUB_ACTIONS= scripts/publish.sh "v$version" packages 2> /dev/null ||
+    fail "a release can be published outside of the CI"
+[ ! -e asked ] || fail "a release was created outside of the CI"
 
 # What the build script says about the commit. It must never fail.
 commit() {

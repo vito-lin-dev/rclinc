@@ -701,3 +701,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   a line of `doctor`, and expect the commit as well now.
 - **Two builds of the same version from different commits count as different** in `doctor` and
   in "Check". That is how one finds out that an update has not taken effect.
+- **Tags of candidates are `v<version>-rc.<number>`** and become pre-releases on GitHub. The
+  programs and files keep the plain version, because the installer for Windows only knows
+  numbers and the final build should be the one that was tried. The commit tells them apart.
+- **`scripts/publish.sh` creates the release**, not lines in the workflow, so that a test can run
+  it with a stand-in for `gh`. It refuses to run outside of the CI.
+- **"Check" has a third sentence about being found from other networks.** Shortly after the
+  start, the daemon does not know yet whether it reaches the public servers, and neither "can be
+  found" nor "is turned off" would be true.
