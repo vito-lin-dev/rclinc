@@ -779,6 +779,22 @@ fn quitting_says_what_ends_before_it_does() {
     }
 }
 
+/// Otherwise the only way out of the question would be to say yes.
+#[test]
+fn closing_the_window_during_a_question_leads_back_to_it_and_out_of_it() {
+    let mut app = App::running(SERVICE);
+    app.act(Action::Go(Tab::Settings));
+    app.act(Action::AskStartOver);
+    app.handle(Input::Closed);
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::StartingOver);
+    app.act(Action::AskQuit);
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::StartingOver);
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::Tab(Tab::Settings));
+}
+
 // ---- notifications
 
 fn notes(effects: &[Effect]) -> Vec<&str> {

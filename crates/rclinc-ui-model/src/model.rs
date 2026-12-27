@@ -96,8 +96,8 @@ pub struct Model {
     pub(crate) diagnosis: Option<Diagnosis>,
 
     pub(crate) page: Page,
-    /// The page to return to from a question that can come at any time.
-    behind: Page,
+    /// The pages to return to from questions, the last one first. One can come during another.
+    behind: Vec<Page>,
     /// Whether the first setup is not over yet.
     in_setup: bool,
     /// What the user waits for.
@@ -153,7 +153,7 @@ impl Model {
                 true => Page::Setup(Step::Welcome),
                 false => Page::Tab(Tab::Recent),
             },
-            behind: Page::Tab(Tab::Recent),
+            behind: Vec::new(),
             in_setup: is_new,
             busy: None,
             problem: None,
@@ -429,6 +429,7 @@ impl Model {
         self.joining = None;
         self.name = self.around.computer.clone();
         self.page = Page::Tab(Tab::Recent);
+        self.behind.clear();
     }
 
     /// Takes the answer to a request.
@@ -592,12 +593,25 @@ impl Model {
             }
             return effects;
         }
-        if self.page != Page::Quitting {
-            self.behind = std::mem::replace(&mut self.page, Page::Closing);
-            return Vec::new();
+        if self.page == Page::Quitting {
+            self.page = Page::Closing;
+        } else {
+            self.ask(Page::Closing);
         }
-        self.page = Page::Closing;
         Vec::new()
+    }
+
+    /// Shows a question. [`Self::dismiss`] leads back.
+    fn ask(&mut self, question: Page) {
+        // Two quick clicks are only one question.
+        if self.page != question {
+            self.behind
+                .push(std::mem::replace(&mut self.page, question));
+        }
+    }
+
+    fn go_back(&mut self) {
+        self.page = self.behind.pop().unwrap_or(Page::Tab(Tab::Recent));
     }
 
     /// Leaves a question.
@@ -605,11 +619,11 @@ impl Model {
         match self.page {
             Page::Closing => {
                 self.around.knows_closing = true;
-                self.page = self.behind.clone();
+                self.go_back();
                 vec![Effect::RememberClosing, Effect::HideWindow]
             }
             Page::Quitting | Page::StartingOver => {
-                self.page = self.behind.clone();
+                self.go_back();
                 Vec::new()
             }
             Page::Removing(_) => {
@@ -639,6 +653,7 @@ impl Model {
         match action {
             Action::Go(tab) => {
                 self.revealed.clear();
+                self.behind.clear();
                 self.page = Page::Tab(tab);
             }
             Action::Open => return vec![Effect::ShowWindow],
@@ -742,9 +757,7 @@ impl Model {
                 return vec![Effect::Save(Change::Direction(direction))];
             }
             Action::SetLocalOnly(on) => return vec![Effect::Save(Change::LocalOnly(on))],
-            Action::AskStartOver => {
-                self.behind = std::mem::replace(&mut self.page, Page::StartingOver);
-            }
+            Action::AskStartOver => self.ask(Page::StartingOver),
             Action::StartOver if self.page == Page::StartingOver => {
                 self.busy = Some(Text::Working);
                 self.expect_start(now);
@@ -755,10 +768,10 @@ impl Model {
             // Nothing goes on running.
             Action::AskQuit if self.around.is_new => return vec![Effect::Quit],
             Action::AskQuit => {
-                if !matches!(self.page, Page::Quitting | Page::Closing) {
-                    self.behind = self.page.clone();
+                match self.page {
+                    Page::Quitting | Page::Closing => self.page = Page::Quitting,
+                    _ => self.ask(Page::Quitting),
                 }
-                self.page = Page::Quitting;
                 return vec![Effect::ShowWindow];
             }
             Action::Quit => return vec![Effect::Quit],
