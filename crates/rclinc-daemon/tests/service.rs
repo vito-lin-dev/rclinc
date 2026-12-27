@@ -122,6 +122,9 @@ fn a_dry_run_says_that_there_is_a_service_already() {
         command.env_remove("XDG_CONFIG_HOME");
         succeed(command)
     };
+    // Nobody can tell what that starts.
+    let expected = "{\"installed\":true,\"running\":false,\"schema\":1}\n";
+    assert_eq!(run(&["status", "--json"]), expected);
     let output = run(&["install", "--dry-run"]);
     assert!(output.contains("exists already"), "{output}");
     assert!(!output.contains("\nwrite "), "{output}");
@@ -129,6 +132,55 @@ fn a_dry_run_says_that_there_is_a_service_already() {
     let (remove, write) = (output.find("\nremove "), output.find("\nwrite "));
     assert!(remove.is_some() && remove < write, "{output}");
     assert_eq!(fs::read_to_string(&file).unwrap(), "made by hand");
+}
+
+#[test]
+fn the_status_tells_which_program_the_service_starts() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let home = tempfile::tempdir().unwrap();
+    let own = env!("CARGO_BIN_EXE_rclinc");
+    // Windows has no file for it.
+    let write = |program: &str| {
+        let data_dir = data_dir.display();
+        let (file, content) = if cfg!(target_os = "macos") {
+            let arguments = [program, "--data-dir", &data_dir.to_string()]
+                .map(|argument| format!("<string>{argument}</string>"));
+            let arguments = arguments.concat();
+            let content = format!("<key>ProgramArguments</key><array>{arguments}</array>");
+            ("Library/LaunchAgents/local.rclinc.daemon.plist", content)
+        } else {
+            let content = format!("ExecStart=\"{program}\" --data-dir \"{data_dir}\" daemon");
+            (".config/systemd/user/rclinc.service", content)
+        };
+        let file = home.path().join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, content).unwrap();
+    };
+    if cfg!(windows) {
+        return;
+    }
+    for (program, is_own) in [(own, true), ("/other/rclinc", false)] {
+        write(program);
+        let run = |arguments: &[&str]| {
+            let mut command = service(&data_dir, arguments);
+            command.env("HOME", home.path());
+            command.env_remove("XDG_CONFIG_HOME");
+            succeed(command)
+        };
+        let status = run(&["status"]);
+        assert!(
+            status.contains(&format!("program    {program}\n")),
+            "{status}"
+        );
+        let status = run(&["status", "--json"]);
+        for part in [
+            format!("\"program\":\"{program}\""),
+            format!("\"is_this_program\":{is_own}"),
+        ] {
+            assert!(status.contains(&part), "{status}");
+        }
+    }
 }
 
 #[test]

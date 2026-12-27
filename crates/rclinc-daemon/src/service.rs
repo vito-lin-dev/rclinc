@@ -188,8 +188,9 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
             service.data_dir.display()
         ));
     }
-    let installed = match definition(&service)? {
-        Some(text) if service.is_ours(&text) == Some(false) => {
+    let definition = definition(&service)?;
+    let installed = match &definition {
+        Some(text) if service.is_ours(text) == Some(false) => {
             "installed, but for another data directory"
         }
         Some(_) => "installed",
@@ -199,18 +200,45 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
         true => "running",
         false => "not running",
     };
+    let program = definition.and_then(|text| service.program_in(&text));
+    let program = program.map(|program| format!("program    {}\n", program.display()));
     Ok(format!(
-        "service    {installed}\ndaemon     {running}\n{}",
+        "service    {installed}\ndaemon     {running}\n{}{}",
+        program.unwrap_or_default(),
         places(&service)
     ))
 }
 
-/// Whether there is a service for `data_dir`, and whether the daemon is running.
-pub(crate) async fn state(data_dir: &Path) -> anyhow::Result<(bool, bool)> {
+/// What starts the daemon for a data directory at login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AtLogin {
+    Nothing,
+    /// This program.
+    This(PathBuf),
+    /// Another copy of it.
+    Other(PathBuf),
+    /// The settings do not tell which program, as for some that were written by hand.
+    Unclear,
+}
+
+/// Finds that out, without changing anything.
+pub(crate) fn at_login(data_dir: &Path) -> anyhow::Result<AtLogin> {
     let service = describe(data_dir, own_program()?)?;
     let definition = definition(&service)?;
-    let installed = definition.is_some_and(|text| service.is_ours(&text) != Some(false));
-    Ok((installed, is_running(&service.data_dir).await))
+    let Some(text) = definition.filter(|text| service.is_ours(text) != Some(false)) else {
+        return Ok(AtLogin::Nothing);
+    };
+    Ok(match service.program_in(&text) {
+        Some(program) if is_same_file(&program, &service.program) => AtLogin::This(program),
+        Some(program) => AtLogin::Other(program),
+        None => AtLogin::Unclear,
+    })
+}
+
+/// Whether both lead to the same file. One that does not exist is only the same as itself.
+fn is_same_file(one: &Path, other: &Path) -> bool {
+    one == other
+        || matches!((one.canonicalize(), other.canonicalize()), (Ok(one), Ok(other)) if one == other)
 }
 
 /// Stops the daemon, however it was started. A service stays set up. Returns what to tell
@@ -257,9 +285,7 @@ pub(crate) async fn restart(
 
 /// Whether there is a service for `data_dir`. Nothing if that cannot be found out.
 pub(crate) fn exists(data_dir: &Path) -> Option<bool> {
-    let service = describe(data_dir, own_program().ok()?).ok()?;
-    let definition = definition(&service).ok()?;
-    Some(definition.is_some_and(|text| service.is_ours(&text) != Some(false)))
+    Some(at_login(data_dir).ok()? != AtLogin::Nothing)
 }
 
 /// The service that runs the daemon for a data directory.

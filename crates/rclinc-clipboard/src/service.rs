@@ -247,6 +247,36 @@ impl Service {
         }
     }
 
+    /// Which `rclinc` the definition starts. Nothing if that cannot be told, as for some that
+    /// were written by hand. `definition` is the same as for [`Self::is_ours`].
+    pub fn program_in(&self, definition: &str) -> Option<PathBuf> {
+        if !is_exact(definition) {
+            return None;
+        }
+        match self.manager {
+            Manager::Launchd { .. } => {
+                let (_, arguments) = definition.split_once("<key>ProgramArguments</key>")?;
+                let (_, program) = arguments.split_once("<string>")?;
+                let (program, _) = program.split_once("</string>")?;
+                let program = program.replace("&lt;", "<").replace("&gt;", ">");
+                Some(program.replace("&amp;", "&").into())
+            }
+            Manager::Systemd => {
+                let mut lines = definition.lines();
+                let line = lines.find_map(|line| line.trim_start().strip_prefix("ExecStart="))?;
+                from_unit(line.trim_start(), &self.home)
+            }
+            Manager::RunKey => {
+                // The launcher, with the program next to it.
+                let launcher = definition.split('"').nth(1)?;
+                let directory = launcher.len().checked_sub(LAUNCHER.len())?;
+                let name = launcher.get(directory..)?;
+                name.eq_ignore_ascii_case(LAUNCHER)
+                    .then(|| format!("{}rclinc.exe", &launcher[..directory]).into())
+            }
+        }
+    }
+
     /// Whether to stop and start the service for work on our data directory, also if
     /// [`Self::is_ours`] cannot tell. `is_default` says whether a daemon uses this directory
     /// unless it is told otherwise, `is_running` whether one runs there now.
@@ -382,6 +412,39 @@ fn in_xml(path: &Path) -> Result<String, ServiceError> {
 fn in_unit_quotes(path: &Path) -> Result<String, ServiceError> {
     let text = text(path)?.replace('\\', r"\\").replace('"', "\\\"");
     Ok(text.replace('%', "%%").replace('$', "$$"))
+}
+
+/// The first word of a command line of systemd, the opposite of [`in_unit_quotes`]. Nothing
+/// if it contains something that only systemd understands.
+fn from_unit(line: &str, home: &Path) -> Option<PathBuf> {
+    let (is_quoted, line) = match line.strip_prefix('"') {
+        Some(rest) => (true, rest),
+        None => (false, line),
+    };
+    let mut program = String::new();
+    let mut letters = line.chars();
+    loop {
+        match letters.next() {
+            Some('"') if is_quoted => break,
+            None if is_quoted => return None,
+            None => break,
+            Some(letter) if !is_quoted && letter.is_whitespace() => break,
+            Some('\\') => match letters.next()? {
+                letter @ ('\\' | '"') => program.push(letter),
+                _ => return None,
+            },
+            Some('%') => match letters.next()? {
+                '%' => program.push('%'),
+                'h' => program.push_str(home.to_str()?),
+                _ => return None,
+            },
+            Some('$') if letters.next()? == '$' => program.push('$'),
+            Some('$') => return None,
+            Some(letter) => program.push(letter),
+        }
+    }
+    // Others have a special sign in front, or are looked for in the usual directories.
+    program.starts_with('/').then(|| program.into())
 }
 
 impl fmt::Display for CommandLine {
@@ -610,6 +673,47 @@ mod tests {
             by_hand.is_ours("ExecStart=rclinc --data-dir \"%h/clip\""),
             None
         );
+    }
+
+    #[test]
+    fn the_program_of_a_service_is_recognised() {
+        for path in ["/usr/bin/rclinc", r#"/a&b<c>"d"/50%/$HOME/\n &lt;/rclinc"#] {
+            for manager in [launchd(), Manager::Systemd] {
+                let service = service(manager, path, "/data");
+                let definition = service.definition().unwrap();
+                assert_eq!(service.program_in(&definition), Some(path.into()));
+            }
+        }
+        let windows = service(Manager::RunKey, "/程式/rclinc.exe", "/data");
+        let definition = windows.definition().unwrap();
+        let expected = Some(PathBuf::from("/程式/rclinc.exe"));
+        assert_eq!(windows.program_in(&definition), expected);
+        let printed = "    rclinc    REG_SZ    \"C:\\Old\\RClinc-Background.exe\" \"C:\\d\"\r\n";
+        let expected = Some(PathBuf::from(r"C:\Old\rclinc.exe"));
+        assert_eq!(windows.program_in(printed), expected);
+
+        let linux = service(Manager::Systemd, "/bin/rclinc", "/data");
+        let expected = Some(PathBuf::from("/home/someone/.cargo/bin/rclinc"));
+        let by_hand = "[Service]\nExecStart=%h/.cargo/bin/rclinc daemon\n";
+        assert_eq!(linux.program_in(by_hand), expected);
+        let macos = service(launchd(), "/bin/rclinc", "/data");
+        for (service, unclear) in [
+            (&linux, "ExecStart=rclinc daemon"),
+            (&linux, "ExecStart=-/bin/rclinc daemon"),
+            (&linux, "ExecStart=%t/rclinc daemon"),
+            (&linux, "ExecStart=\"/bin/rclinc"),
+            (&linux, "ExecStart=/$X/rclinc"),
+            (&linux, "ExecStart=/\u{fffd}/rclinc"),
+            (&macos, "<string>/bin/rclinc</string>"),
+            (&windows, "\"C:\\other.exe\" \"C:\\d\""),
+            (&windows, "\"資料\" \"C:\\d\""),
+        ] {
+            assert_eq!(service.program_in(unclear), None, "{unclear}");
+        }
+        for service in [&linux, &macos, &windows] {
+            assert_eq!(service.program_in(""), None);
+            assert_eq!(service.program_in("made by hand"), None);
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ use crate::control::{
     GroupReport, HistoryReport, LoggedEvent, NotifyReport, PeerReport, Response, StatusReport,
 };
 
-use crate::doctor::Finding;
+use crate::{doctor::Finding, service::AtLogin};
 
 /// Goes up when a field disappears or changes its name or meaning.
 const SCHEMA: u32 = 1;
@@ -44,8 +44,14 @@ pub(crate) fn from_findings(findings: &[Finding]) -> Value {
 }
 
 /// Answer to `rclinc service status`.
-pub(crate) fn service(installed: bool, running: bool) -> Value {
-    json!({ "schema": SCHEMA, "installed": installed, "running": running })
+pub(crate) fn service(at_login: &AtLogin, running: bool) -> Value {
+    let installed = *at_login != AtLogin::Nothing;
+    let mut service = json!({ "schema": SCHEMA, "installed": installed, "running": running });
+    if let AtLogin::This(program) | AtLogin::Other(program) = at_login {
+        service["program"] = json!(program.display().to_string());
+        service["is_this_program"] = json!(matches!(at_login, AtLogin::This(_)));
+    }
+    service
 }
 
 fn list<T>(items: &[T], convert: impl Fn(&T) -> Value) -> Vec<Value> {
@@ -410,7 +416,9 @@ mod tests {
             (&json!(1), &json!("fail"))
         );
         names(&findings, &mut found);
-        names(&service(true, false), &mut found);
+        let service = service(&AtLogin::Other("/bin/rclinc".into()), false);
+        assert_eq!(service["is_this_program"], json!(false));
+        names(&service, &mut found);
         let document = include_str!("../../../docs/JSON.md");
         let rows = document.lines().filter_map(|line| line.strip_prefix("| `"));
         let described: BTreeSet<_> = rows

@@ -439,7 +439,7 @@ async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<(
     let facts = Facts {
         version: env!("CARGO_PKG_VERSION"),
         daemon,
-        installed: service::exists(data_dir),
+        at_login: service::at_login(data_dir).ok(),
         key_private: DataDir::key_is_private(data_dir).map_err(|error| error.to_string()),
         identity: DataDir::check_identity(data_dir).map_err(|error| format!("{error:#}")),
         control_private: control_private.map_err(|error| error.to_string()),
@@ -521,8 +521,9 @@ async fn serve(
         }
         ServiceCommand::Uninstall { dry_run } => service::uninstall(data_dir, dry_run).await,
         ServiceCommand::Status { json: true, .. } => {
-            let (installed, running) = service::state(data_dir).await?;
-            Ok(format!("{}\n", json::service(installed, running)))
+            let at_login = service::at_login(data_dir)?;
+            let running = service::is_running(data_dir).await;
+            Ok(format!("{}\n", json::service(&at_login, running)))
         }
         ServiceCommand::Status { dry_run, .. } => service::status(data_dir, dry_run).await,
         ServiceCommand::Stop { dry_run } => service::stop(data_dir, is_default, dry_run).await,

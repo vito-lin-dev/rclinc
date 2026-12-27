@@ -132,6 +132,8 @@ the command then ends with exit code 1. Each check:
 | --- | --- | --- |
 | `installed` | boolean | Whether there is a service for this data directory |
 | `running` | boolean | Whether a daemon answers, no matter how it was started |
+| `program` | string | The program that the service starts. Missing if there is no service, or if somebody wrote its settings by hand in a way that rclinc cannot read |
+| `is_this_program` | boolean | Whether that is the program you have just run, and not another copy. Missing together with `program` |
 
 ## Redacted reports
 

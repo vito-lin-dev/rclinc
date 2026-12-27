@@ -16,6 +16,7 @@ use rclinc_net::{NetConfig, RelayChoice};
 use crate::{
     Config,
     control::{Diagnosis, GroupReport, PathReport, PeerReport, StatusReport},
+    service::AtLogin,
 };
 
 /// How bad it is.
@@ -54,8 +55,8 @@ pub(crate) struct Facts {
     /// Version of this program.
     pub(crate) version: &'static str,
     pub(crate) daemon: DaemonFacts,
-    /// Whether the daemon starts at login, unless that cannot be found out.
-    pub(crate) installed: Option<bool>,
+    /// What starts at login, unless that cannot be found out.
+    pub(crate) at_login: Option<AtLogin>,
     /// Whether nobody else can use the private key. `None` if there is no key yet.
     pub(crate) key_private: Result<Option<bool>, String>,
     /// Whether key and state belong together.
@@ -215,7 +216,7 @@ fn fail(check: &'static str, text: impl Into<String>, advice: impl Into<String>)
 /// Judges the facts. Checks that need a daemon are left out if there is none.
 pub(crate) fn examine(facts: &Facts, words: &mut Words) -> Vec<Finding> {
     let mut findings = vec![
-        check_version(facts),
+        check_version(facts, words),
         check_daemon(facts, words),
         check_key(facts, words),
     ];
@@ -234,7 +235,19 @@ pub(crate) fn examine(facts: &Facts, words: &mut Words) -> Vec<Finding> {
     findings
 }
 
-fn check_version(facts: &Facts) -> Finding {
+/// How to get rid of a daemon of another version.
+fn replace_daemon(facts: &Facts, words: &mut Words) -> Option<String> {
+    let Some(AtLogin::Other(program)) = &facts.at_login else {
+        return None;
+    };
+    Some(format!(
+        "Another copy starts at login: {}. Update that one, or let this one take its place with \
+         `rclinc service install --replace`. Restarting does not help.",
+        words.text(&program.display().to_string())
+    ))
+}
+
+fn check_version(facts: &Facts, words: &mut Words) -> Finding {
     let own = facts.version;
     match &facts.daemon {
         DaemonFacts::NotRunning => ok("version", format!("{own}; no daemon to compare with")),
@@ -247,18 +260,23 @@ fn check_version(facts: &Facts) -> Finding {
                 "this program is {own}, but the daemon is {}",
                 daemon.version
             ),
-            "Restart the daemon after an update.",
+            replace_daemon(facts, words)
+                .unwrap_or_else(|| "Restart the daemon after an update.".to_owned()),
         ),
         DaemonFacts::Unclear(_) => warn(
             "version",
             format!("{own}; the version of the daemon is not known"),
-            "It is probably older or newer than this program. Restart it.",
+            replace_daemon(facts, words).unwrap_or_else(|| {
+                "It is probably older or newer than this program. Restart it.".to_owned()
+            }),
         ),
     }
 }
 
 fn check_daemon(facts: &Facts, words: &mut Words) -> Finding {
-    match (&facts.daemon, facts.installed) {
+    let installed = facts.at_login.as_ref();
+    let installed = installed.map(|at_login| *at_login != AtLogin::Nothing);
+    match (&facts.daemon, installed) {
         (DaemonFacts::Running(_), Some(true)) => ok("daemon", "running, and starts at login"),
         (DaemonFacts::Running(_), Some(false)) => warn(
             "daemon",
@@ -272,7 +290,7 @@ fn check_daemon(facts: &Facts, words: &mut Words) -> Finding {
         (DaemonFacts::Unclear(reason), _) => fail(
             "daemon",
             format!("does not answer properly: {}", words.text(reason)),
-            "Restart the daemon.",
+            replace_daemon(facts, words).unwrap_or_else(|| "Restart the daemon.".to_owned()),
         ),
         (DaemonFacts::NotRunning, installed) => fail(
             "daemon",
@@ -735,7 +753,7 @@ mod tests {
         Facts {
             version: "1.0",
             daemon,
-            installed: Some(true),
+            at_login: Some(AtLogin::This("/bin/rclinc".into())),
             key_private: Ok(Some(true)),
             identity: Ok(()),
             control_private: Ok(Some(true)),
@@ -806,6 +824,42 @@ mod tests {
         expect(&unclear, "version", Warn, "not known");
     }
 
+    /// Neither the daemon nor the computer has to be restarted then: the same would come back.
+    #[test]
+    fn a_daemon_of_another_copy_is_to_be_updated_or_replaced() {
+        let other = |daemon| Facts {
+            at_login: Some(AtLogin::Other(format!("{HOME}/bin/rclinc").into())),
+            ..facts(daemon)
+        };
+        let mut old = healthy();
+        old.version = "0.9".to_owned();
+        for (daemon, checks) in [
+            (DaemonFacts::Running(Box::new(old)), &["version"][..]),
+            (
+                DaemonFacts::Unclear("silence".to_owned()),
+                &["version", "daemon"],
+            ),
+        ] {
+            let other = other(daemon.clone());
+            for check in checks {
+                let (_, text) = look(&other, check);
+                assert!(text.contains("service install --replace"), "{text}");
+                assert!(text.contains("/home/someone/bin/rclinc"), "{text}");
+                let (_, own) = look(&facts(daemon.clone()), check);
+                assert!(
+                    own.contains("Restart") && !own.contains("--replace"),
+                    "{own}"
+                );
+            }
+            let mut words = Words::new(true, Some(Path::new(HOME)));
+            let text = format(&examine(&other, &mut words));
+            assert!(text.contains("<home>/bin/rclinc") && !text.contains(HOME));
+        }
+        // The same version does no harm.
+        let same = other(DaemonFacts::Running(Box::new(healthy())));
+        expect(&same, "version", Good, "the same as the daemon");
+    }
+
     #[test]
     fn a_missing_daemon_is_pointed_out_and_the_rest_is_still_checked() {
         let mut facts = facts(DaemonFacts::NotRunning);
@@ -815,14 +869,14 @@ mod tests {
         let findings = all(&facts);
         let checks: Vec<_> = findings.iter().map(|finding| finding.check).collect();
         assert_eq!(checks, ["version", "daemon", "key", "settings"]);
-        facts.installed = Some(false);
+        facts.at_login = Some(AtLogin::Nothing);
         expect(&facts, "daemon", Fail, "service install");
 
         let mut facts = running(|_| {});
         expect(&facts, "daemon", Good, "starts at login");
-        facts.installed = Some(false);
+        facts.at_login = Some(AtLogin::Nothing);
         expect(&facts, "daemon", Warn, "does not start at login");
-        facts.installed = None;
+        facts.at_login = None;
         expect(&facts, "daemon", Good, "could not be found out");
         facts.daemon = DaemonFacts::Unclear("silence".to_owned());
         expect(&facts, "daemon", Fail, "silence");
