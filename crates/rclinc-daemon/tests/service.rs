@@ -77,6 +77,7 @@ fn a_dry_run_shows_everything_and_changes_nothing() {
         &["install", "--dry-run", "--replace"][..],
         &["uninstall", "--dry-run"],
         &["status", "--dry-run"],
+        &["status", "--json"],
     ] {
         let mut command = service(&data_dir, arguments);
         // So that the settings of whoever runs this do not matter.
@@ -87,6 +88,11 @@ fn a_dry_run_shows_everything_and_changes_nothing() {
             assert!(output.contains(data_dir.to_str().unwrap()), "{output}");
             // Tests run from the build directory.
             assert!(output.contains("is in a build directory"), "{output}");
+        }
+        if arguments[1] == "--json" {
+            let expected = "{\"installed\":false,\"running\":false,\"schema\":1}\n";
+            assert_eq!(output, expected);
+            continue;
         }
         assert!(output.contains("rclinc"), "{output}");
     }
@@ -160,6 +166,23 @@ fn a_service_for_another_data_directory_is_left_alone() {
     assert!(status.contains("for another data directory"), "{status}");
 }
 
+#[test]
+fn restarting_needs_a_service() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let home = tempfile::tempdir().unwrap();
+    let mut command = service(&data_dir, &["restart", "--dry-run"]);
+    command.env("HOME", home.path());
+    command.env_remove("XDG_CONFIG_HOME");
+    let output = command.output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        text(&output).contains("there is no service"),
+        "{}",
+        text(&output)
+    );
+}
+
 /// The daemon runs without anybody waiting for it, and ends when it is asked to.
 #[tokio::test]
 async fn the_background_program_runs_the_daemon_until_it_is_stopped() {
@@ -219,6 +242,17 @@ fn the_service_starts_and_stops_the_daemon() {
         assert_eq!(status(), running, "nothing has changed");
         println!("{}", succeed(service(&data_dir, &["install", "--replace"])));
         assert_eq!(status(), running);
+
+        println!("{}", succeed(service(&data_dir, &["restart", "--dry-run"])));
+        println!("{}", succeed(service(&data_dir, &["restart"])));
+        assert_eq!(status(), running);
+        let log = fs::read_to_string(data_dir.join("daemon.log")).unwrap();
+        assert!(log.contains("daemon stopped"), "{log}");
+        let state = succeed(service(&data_dir, &["status", "--json"]));
+        assert!(
+            state.contains("\"installed\":true,\"running\":true"),
+            "{state}"
+        );
 
         // A new identity, with the same service.
         let id = || succeed(rclinc(&data_dir, &["id"]));

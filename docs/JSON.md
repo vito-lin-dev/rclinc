@@ -1,7 +1,7 @@
 # JSON output
 
-`rclinc status`, `peers`, `history`, `events` and `doctor` accept `--json`. They then print one
-JSON object on a single line instead of the text for people.
+`rclinc status`, `peers`, `history`, `events`, `doctor` and `service status` accept `--json`. They
+then print one JSON object on a single line instead of the text for people.
 
 ```bash
 rclinc status --json
@@ -126,6 +126,15 @@ the command then ends with exit code 1. Each check:
 | `text` | string | What was found, for people |
 | `advice` | string or null | What to do about it, for people; `null` if it is `ok` |
 
-With `--redact`, ids, names, addresses, relays and your home directory are replaced by
+## `rclinc service status --json`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `installed` | boolean | Whether there is a service for this data directory |
+| `running` | boolean | Whether a daemon answers, no matter how it was started |
+
+## Redacted reports
+
+With `rclinc doctor --redact`, ids, names, addresses, relays and your home directory are replaced by
 `<device-1>`, `<name-1>`, `<address-1>`, `<relay-1>` and `<home>`. Within one report, the
 same number always means the same thing.

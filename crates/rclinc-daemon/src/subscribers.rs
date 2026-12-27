@@ -16,6 +16,8 @@ const QUEUE_LENGTH: usize = 64;
 
 struct Subscriber {
     number: u64,
+    /// Whether it shows notifications.
+    notifies: bool,
     topics: mpsc::Sender<Topic>,
     /// Tells the connection when this subscriber is dropped.
     _present: oneshot::Sender<()>,
@@ -26,6 +28,8 @@ struct List {
     subscribers: Vec<Subscriber>,
     /// How many there have been so far.
     count: u64,
+    /// How many events there have been.
+    events: u64,
     /// Whether the daemon has ended.
     closed: bool,
 }
@@ -38,6 +42,7 @@ pub(crate) struct Subscribers(Arc<Mutex<List>>);
 /// dropped.
 pub(crate) struct Queue {
     number: u64,
+    events: u64,
     topics: mpsc::Receiver<Topic>,
     cut_off: Option<oneshot::Receiver<()>>,
     subscribers: Subscribers,
@@ -49,26 +54,44 @@ impl Subscribers {
     }
 
     /// Returns nothing if there are too many.
-    pub(crate) fn add(&self) -> Option<Queue> {
+    pub(crate) fn add(&self, notifies: bool) -> Option<Queue> {
         let mut list = self.list();
         if list.closed || list.subscribers.len() >= MAX_SUBSCRIBERS {
             return None;
         }
         list.count += 1;
-        let number = list.count;
+        let (number, events) = (list.count, list.events);
         let (sender, topics) = mpsc::channel(QUEUE_LENGTH);
         let (present, cut_off) = oneshot::channel();
         list.subscribers.push(Subscriber {
             number,
+            notifies,
             topics: sender,
             _present: present,
         });
         Some(Queue {
             number,
+            events,
             topics,
             cut_off: Some(cut_off),
             subscribers: self.clone(),
         })
+    }
+
+    /// Counts an event, and says whether a subscriber tells the user about it. Every event is
+    /// either counted before somebody subscribes, or left to that subscriber.
+    pub(crate) fn takes_event(&self, number: u64) -> bool {
+        let mut list = self.list();
+        list.events = number + 1;
+        list.subscribers.iter().any(|it| it.notifies)
+    }
+
+    /// From now on, the daemon shows the notifications itself.
+    pub(crate) fn nobody_notifies(&self) {
+        let mut list = self.list();
+        list.subscribers
+            .iter_mut()
+            .for_each(|it| it.notifies = false);
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -90,6 +113,11 @@ impl Subscribers {
 }
 
 impl Queue {
+    /// How many events there had been before.
+    pub(crate) fn events(&self) -> u64 {
+        self.events
+    }
+
     /// The next announcement.
     pub(crate) async fn next(&mut self) -> Option<Topic> {
         self.topics.recv().await
@@ -120,7 +148,10 @@ mod tests {
     #[tokio::test]
     async fn whoever_does_not_keep_up_is_cut_off_and_the_others_stay() {
         let subscribers = Subscribers::default();
-        let (mut slow, mut fast) = (subscribers.add().unwrap(), subscribers.add().unwrap());
+        let (mut slow, mut fast) = (
+            subscribers.add(false).unwrap(),
+            subscribers.add(false).unwrap(),
+        );
         let cut_off = slow.cut_off();
         for _ in 0..QUEUE_LENGTH {
             subscribers.announce(Topic::History);
@@ -137,14 +168,14 @@ mod tests {
     fn there_is_room_again_when_somebody_leaves() {
         let subscribers = Subscribers::default();
         let mut queues: Vec<_> = (0..MAX_SUBSCRIBERS)
-            .map(|_| subscribers.add().unwrap())
+            .map(|_| subscribers.add(false).unwrap())
             .collect();
-        assert!(subscribers.add().is_none());
+        assert!(subscribers.add(false).is_none());
         queues.pop();
-        assert!(subscribers.add().is_some());
+        assert!(subscribers.add(false).is_some());
         queues.clear();
         assert!(subscribers.is_empty());
         subscribers.close();
-        assert!(subscribers.add().is_none());
+        assert!(subscribers.add(false).is_none());
     }
 }

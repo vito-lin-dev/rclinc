@@ -268,6 +268,15 @@ enum ServiceCommand {
         /// Only show what would be looked at.
         #[arg(long)]
         dry_run: bool,
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long, conflicts_with = "dry_run")]
+        json: bool,
+    },
+    /// Stop the daemon and start it again, for example after a change of the settings.
+    Restart {
+        /// Only show which commands run.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -334,7 +343,9 @@ pub fn main() -> anyhow::Result<()> {
             Subcommands::Pick => choose(&data_dir).await,
             Subcommands::Doctor { notify: true, .. } => show_test_notice().await,
             Subcommands::Doctor { json, redact, .. } => diagnose(&data_dir, json, redact).await,
-            Subcommands::Service { command } => write_out(&serve(&data_dir, command).await?),
+            Subcommands::Service { command } => {
+                write_out(&serve(&data_dir, is_default, command).await?)
+            }
             Subcommands::Reset { yes, dry_run } => {
                 let reset = Reset::plan(&data_dir, is_default).await?;
                 start_over(reset, yes, dry_run).await
@@ -484,7 +495,11 @@ async fn show_test_notice() -> anyhow::Result<()> {
     )
 }
 
-async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<String> {
+async fn serve(
+    data_dir: &Path,
+    is_default: bool,
+    command: ServiceCommand,
+) -> anyhow::Result<String> {
     match command {
         ServiceCommand::Install {
             binary,
@@ -499,7 +514,14 @@ async fn serve(data_dir: &Path, command: ServiceCommand) -> anyhow::Result<Strin
             service::install(data_dir, options).await
         }
         ServiceCommand::Uninstall { dry_run } => service::uninstall(data_dir, dry_run).await,
-        ServiceCommand::Status { dry_run } => service::status(data_dir, dry_run).await,
+        ServiceCommand::Status { json: true, .. } => {
+            let (installed, running) = service::state(data_dir).await?;
+            Ok(format!("{}\n", json::service(installed, running)))
+        }
+        ServiceCommand::Status { dry_run, .. } => service::status(data_dir, dry_run).await,
+        ServiceCommand::Restart { dry_run } => {
+            service::restart(data_dir, is_default, dry_run).await
+        }
     }
 }
 
@@ -726,7 +748,10 @@ async fn run_daemon(path: &Path, public_dns: PublicDns) -> anyhow::Result<()> {
 fn print(response: Response) -> anyhow::Result<()> {
     let text = match response {
         Response::Failed(reason) => bail!(reason),
-        Response::Done | Response::Diagnosis(_) | Response::JoinProblem(_) => return Ok(()),
+        Response::Done
+        | Response::Diagnosis(_)
+        | Response::JoinProblem(_)
+        | Response::Subscribed { .. } => return Ok(()),
         Response::Id(id) => format!("{id}\n"),
         Response::Addresses { addresses, .. } if addresses.is_empty() => {
             bail!("this device knows no address of its own")

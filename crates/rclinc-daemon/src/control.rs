@@ -72,8 +72,8 @@ async fn answer(
     // From here on nothing is missed: the daemon compares with the state in which it finds
     // the request below.
     let mut queue = None;
-    if request == Request::Subscribe {
-        queue = subscribers.add();
+    if let Request::Subscribe { notifies } = request {
+        queue = subscribers.add(notifies);
         if queue.is_none() {
             let reason = "too many programs are watching the daemon already".to_owned();
             return respond(&mut connection, &Response::Failed(reason)).await;
@@ -82,7 +82,11 @@ async fn answer(
     let patience = request.patience();
     let (sender, response) = oneshot::channel();
     requests.send((request, sender)).await?;
-    let response = timeout(patience, response).await??;
+    let mut response = timeout(patience, response).await??;
+    if let Some(queue) = &queue {
+        let events = queue.events();
+        response = Response::Subscribed { events };
+    }
     respond(&mut connection, &response).await?;
     match queue {
         Some(queue) => announce(connection.into_stream(), queue).await,

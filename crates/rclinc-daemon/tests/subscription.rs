@@ -3,14 +3,14 @@
 
 mod support;
 
-use std::time::Duration;
+use std::{cell::Cell, time::Duration};
 
 use rclinc_client::{
     Client, ClientError, Connection, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response,
     Subscription, Topic,
 };
 use rclinc_clipboard::platform::{ControlStream, control_is_private};
-use rclinc_core::{ClipText, Command, Pause, Sensitivity};
+use rclinc_core::{ClipText, Command, DeviceId, Pause, Sensitivity};
 use rclinc_net::MemoryLookup;
 use support::{Device, MARKER, PATIENCE, pair_manually, two_devices};
 use tokio::{io::AsyncReadExt, time::timeout};
@@ -19,7 +19,7 @@ use tokio::{io::AsyncReadExt, time::timeout};
 const MAX_SUBSCRIBERS: usize = 8;
 
 async fn subscribe(device: &Device) -> Subscription {
-    Client::new(device.path()).subscribe().await.unwrap()
+    Client::new(device.path()).subscribe(false).await.unwrap()
 }
 
 /// Waits until `topic` is announced, whatever else is.
@@ -33,10 +33,10 @@ async fn wait_for(subscription: &mut Subscription, topic: Topic) {
 /// Subscribes and returns what arrives as it is.
 async fn subscribe_raw(device: &Device) -> ControlStream {
     let mut connection = Connection::open(device.path()).await.unwrap().unwrap();
-    let request = Request::Subscribe;
+    let request = Request::Subscribe { notifies: false };
     connection.send(&request, MAX_REQUEST_BYTES).await.unwrap();
     let response: Response = connection.receive(MAX_RESPONSE_BYTES).await.unwrap();
-    assert_eq!(response, Response::Done);
+    assert!(matches!(response, Response::Subscribed { .. }));
     connection.into_stream()
 }
 
@@ -120,7 +120,7 @@ async fn clients_that_do_not_read_are_cut_off_and_disturb_nobody() {
     for _ in 1..MAX_SUBSCRIBERS {
         stuck.push(subscribe_raw(&a).await);
     }
-    match client.subscribe().await {
+    match client.subscribe(false).await {
         Err(ClientError::Refused(reason)) => assert!(reason.contains("too many"), "{reason}"),
         other => panic!("{other:?}"),
     }
@@ -138,7 +138,7 @@ async fn clients_that_do_not_read_are_cut_off_and_disturb_nobody() {
         }
         rounds += 100;
         assert!(rounds < 10_000, "nobody was cut off");
-        another = client.subscribe().await.ok();
+        another = client.subscribe(false).await.ok();
     }
     println!("somebody was cut off after {rounds} rounds");
     let mut received = Vec::new();
@@ -160,9 +160,9 @@ async fn a_client_that_leaves_makes_room() {
     for _ in 0..MAX_SUBSCRIBERS {
         watching.push(subscribe(&device).await);
     }
-    assert!(client.subscribe().await.is_err());
+    assert!(client.subscribe(false).await.is_err());
     watching.pop();
-    support::eventually(async || client.subscribe().await.is_ok()).await;
+    support::eventually(async || client.subscribe(false).await.is_ok()).await;
     device.stop().await;
 }
 
@@ -177,7 +177,97 @@ async fn invariant_s11_a_subscription_uses_the_private_channel() {
     assert!(control_is_private(device.path()).unwrap());
     device.stop().await;
     assert!(matches!(
-        Client::new(device.path()).subscribe().await,
+        Client::new(device.path()).subscribe(false).await,
         Err(ClientError::NotRunning)
     ));
+}
+
+/// A device with a group, and a function that causes an event worth a notice.
+async fn sponsor() -> (Device, impl AsyncFn(&Device, u8)) {
+    let device = Device::new(&MemoryLookup::new()).await;
+    device.command(Command::Init { name: None }).await;
+    let add = async |device: &Device, number: u8| {
+        let new = DeviceId::from_bytes([number; 32]);
+        let name = support::name(&format!("device {number}"));
+        let device_and_name = Command::AddMember {
+            device: new.into(),
+            name,
+        };
+        device.command(device_and_name).await;
+    };
+    (device, add)
+}
+
+/// How often the user was told about the device with this number.
+fn told(device: &Device, number: u8) -> usize {
+    let notices = device.notifier.notices().into_iter();
+    let name = format!("device {number} ");
+    notices.filter(|notice| notice.body.contains(&name)).count()
+}
+
+#[tokio::test]
+async fn either_the_daemon_or_one_subscriber_shows_notifications() {
+    let (mut device, add) = sponsor().await;
+    let client = Client::new(device.path());
+    // Watching alone changes nothing.
+    let watcher = client.subscribe(false).await.unwrap();
+    add(&device, 2).await;
+    assert_eq!(told(&device, 2), 1);
+
+    let first = client.subscribe(true).await.unwrap();
+    let count = client.events().await.unwrap().len() as u64;
+    assert_eq!(first.events(), count);
+    let second = client.subscribe(true).await.unwrap();
+    add(&device, 3).await;
+    assert_eq!(told(&device, 3), 0);
+    // It is one of those the subscriber has to look at.
+    let events = client.events().await.unwrap();
+    assert_eq!(events.last().unwrap().number, first.events());
+
+    // Another one is still there.
+    drop(first);
+    add(&device, 4).await;
+    assert_eq!(told(&device, 4), 0);
+
+    drop(second);
+    // The daemon notices that a moment later. Devices are added until it has.
+    let number = Cell::new(5);
+    support::eventually(async || {
+        number.update(|number| number + 1);
+        add(&device, number.get()).await;
+        told(&device, number.get()) == 1
+    })
+    .await;
+    assert_eq!((told(&device, 3), told(&device, 4)), (0, 0));
+    drop(watcher);
+    device.stop().await;
+}
+
+#[tokio::test]
+async fn the_daemon_takes_over_what_a_subscriber_cannot_show() {
+    let (mut device, add) = sponsor().await;
+    let client = Client::new(device.path());
+    let subscription = client.subscribe(true).await.unwrap();
+    let first = subscription.events();
+    for number in [2, 3, 4] {
+        add(&device, number).await;
+        assert_eq!(told(&device, number), 0);
+    }
+    // The first one was shown, the second was not.
+    client.take_over_notices(first + 1).await.unwrap();
+    assert_eq!([2, 3, 4].map(|number| told(&device, number)), [0, 1, 1]);
+    // Asking twice does not repeat them.
+    client.take_over_notices(first).await.unwrap();
+    add(&device, 5).await;
+    assert_eq!(
+        [2, 3, 4, 5].map(|number| told(&device, number)),
+        [0, 1, 1, 1]
+    );
+
+    // With the next one, everything starts again.
+    let again = client.subscribe(true).await.unwrap();
+    add(&device, 6).await;
+    assert_eq!(told(&device, 6), 0);
+    drop((subscription, again));
+    device.stop().await;
 }

@@ -43,6 +43,11 @@ pub(crate) fn from_findings(findings: &[Finding]) -> Value {
     json!({ "schema": SCHEMA, "checks": list(findings, check) })
 }
 
+/// Answer to `rclinc service status`.
+pub(crate) fn service(installed: bool, running: bool) -> Value {
+    json!({ "schema": SCHEMA, "installed": installed, "running": running })
+}
+
 fn list<T>(items: &[T], convert: impl Fn(&T) -> Value) -> Vec<Value> {
     items.iter().map(convert).collect()
 }
@@ -405,6 +410,7 @@ mod tests {
             (&json!(1), &json!("fail"))
         );
         names(&findings, &mut found);
+        names(&service(true, false), &mut found);
         let document = include_str!("../../../docs/JSON.md");
         let rows = document.lines().filter_map(|line| line.strip_prefix("| `"));
         let described: BTreeSet<_> = rows

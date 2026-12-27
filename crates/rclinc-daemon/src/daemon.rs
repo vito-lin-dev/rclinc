@@ -1,6 +1,7 @@
 //! The running daemon: one task that feeds the engine and does what it says.
 
 use std::{
+    collections::VecDeque,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -8,7 +9,8 @@ use std::{
 use anyhow::Context;
 use rclinc_client::JoinProblem;
 use rclinc_clipboard::{
-    ClipboardBackend, ClipboardChange, Health, OnChange, notify::Notifier,
+    ClipboardBackend, ClipboardChange, Health, OnChange,
+    notify::{Notice, Notifier},
     platform::ControlListener,
 };
 use rclinc_core::{
@@ -42,6 +44,10 @@ const CLOCK_CHECK: Duration = Duration::from_secs(5);
 /// The state of the clipboard and the path of a connection change without telling us. As
 /// long as somebody is watching, we look this often.
 const CHANGE_CHECK: Duration = Duration::from_secs(1);
+
+/// So many notices are kept in case the client that should have shown them cannot. More
+/// would not be shown one by one anyway.
+const MAX_ENTRUSTED: usize = 20;
 
 /// Creates the clipboard backend once the receiver of its reports is known.
 pub type ClipboardFactory = Box<dyn FnOnce(OnChange) -> Box<dyn ClipboardBackend> + Send>;
@@ -120,6 +126,7 @@ impl Daemon {
             events: EventLog::default(),
             notifier,
             limiter: Limiter::default(),
+            entrusted: VecDeque::new(),
             sponsoring: None,
             joins: JoinSet::new(),
             join_problem: None,
@@ -202,6 +209,9 @@ struct Running {
     events: EventLog,
     notifier: Box<dyn Notifier>,
     limiter: Limiter,
+    /// Notices that a subscriber should have shown, with the number of their event, in case it
+    /// cannot.
+    entrusted: VecDeque<(u64, Notice)>,
     /// What the network was last told.
     peers: Peers,
     /// The pairing code handed out last.
@@ -337,15 +347,42 @@ impl Running {
         }
     }
 
-    /// Remembers what happened and tells the user if it matters.
+    /// Remembers what happened and tells the user if it matters and nobody else does.
     fn on_event(&mut self, event: &Event) {
+        let number = self.events.count;
         self.events
             .record(event, report::event(event, &self.engine));
+        let is_taken = self.subscribers.takes_event(number);
         let notice = notices::describe(event, self.engine.id(), self.engine.membership());
+        let Some(notice) = notice else {
+            return;
+        };
+        if is_taken {
+            if self.entrusted.len() == MAX_ENTRUSTED {
+                self.entrusted.pop_front();
+            }
+            self.entrusted.push_back((number, notice));
+        } else {
+            self.tell(notice);
+        }
+    }
+
+    fn tell(&mut self, notice: Notice) {
         let now = Instant::now().into_std();
-        if let Some(notice) = notice.and_then(|notice| self.limiter.offer(notice, now)) {
+        if let Some(notice) = self.limiter.offer(notice, now) {
             self.notifier.send(notice);
         }
+    }
+
+    /// Whoever wanted to show notifications cannot.
+    fn take_over_notices(&mut self, event: u64) -> Response {
+        self.subscribers.nobody_notifies();
+        for (number, notice) in std::mem::take(&mut self.entrusted) {
+            if number >= event {
+                self.tell(notice);
+            }
+        }
+        Response::Done
     }
 
     fn on_net_event(&mut self, event: NetEvent) -> anyhow::Result<()> {
@@ -650,7 +687,9 @@ impl Running {
             },
             Request::Events => Response::Events(self.events.to_vec()),
             // The control channel does the rest.
-            Request::Subscribe => Response::Done,
+            // The control channel knows more about it.
+            Request::Subscribe { .. } => Response::Done,
+            Request::TakeOverNotices { event } => self.take_over_notices(event),
             Request::JoinProblem => Response::JoinProblem(self.join_problem),
             Request::PairStart => self.start_sponsoring(),
             Request::PairStatus => Response::Pairing(self.pairing_report()),
@@ -732,7 +771,8 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         | Request::JoinProblem
         | Request::Stop
         | Request::Diagnose
-        | Request::Subscribe => {
+        | Request::TakeOverNotices { .. }
+        | Request::Subscribe { .. } => {
             Response::Failed("the daemon is not running; start it with `rclinc daemon`".to_owned())
         }
     }

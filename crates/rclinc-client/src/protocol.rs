@@ -67,9 +67,19 @@ pub enum Request {
     Stop,
     /// Everything `rclinc doctor` wants to know.
     Diagnose,
-    /// Be told from now on when something changes. After [`Response::Done`], the daemon only
-    /// sends a [`Topic`] now and then, until either side ends the connection.
-    Subscribe,
+    /// Be told from now on when something changes. After [`Response::Subscribed`], the daemon
+    /// only sends a [`Topic`] now and then, until either side ends the connection.
+    Subscribe {
+        /// Whether the client shows notifications about events. The daemon shows none as long
+        /// as there is such a client (D59).
+        notifies: bool,
+    },
+    /// The client could not show a notification. The daemon shows those from this event on,
+    /// also if clients have said that they would.
+    TakeOverNotices {
+        /// The number of the first event the user has not been told about.
+        event: u64,
+    },
 }
 
 impl Request {
@@ -120,6 +130,12 @@ pub enum Response {
     },
     /// Answer to [`Request::Diagnose`].
     Diagnosis(Box<Diagnosis>),
+    /// Answer to [`Request::Subscribe`].
+    Subscribed {
+        /// How many events there have been. Notifications about those before are the
+        /// business of the daemon.
+        events: u64,
+    },
     /// The command was carried out.
     Done,
     /// The request failed for the given reason.

@@ -205,6 +205,37 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
     ))
 }
 
+/// Whether there is a service for `data_dir`, and whether the daemon is running.
+pub(crate) async fn state(data_dir: &Path) -> anyhow::Result<(bool, bool)> {
+    let service = describe(data_dir, own_program()?)?;
+    let definition = definition(&service)?;
+    let installed = definition.is_some_and(|text| service.is_ours(&text) != Some(false));
+    Ok((installed, is_running(&service.data_dir).await))
+}
+
+/// Stops the daemon and starts it again. Returns what to tell the user.
+pub(crate) async fn restart(
+    data_dir: &Path,
+    is_default: bool,
+    dry_run: bool,
+) -> anyhow::Result<String> {
+    let Some(service) = running(data_dir, is_default).await? else {
+        bail!("there is no service for this data directory; set it up with `service install`");
+    };
+    // Before anything is done, because it is needed at the end.
+    let start = service.start_steps()?;
+    if dry_run {
+        return Ok(show(&service.stop_steps()) + &show(&start));
+    }
+    service.stop().await?;
+    stop_daemon(data_dir, PATIENCE).await?;
+    service
+        .start()
+        .await
+        .context("the daemon has been stopped, but does not start again")?;
+    Ok("The daemon has been restarted.\n".to_owned())
+}
+
 /// Whether there is a service for `data_dir`. Nothing if that cannot be found out.
 pub(crate) fn exists(data_dir: &Path) -> Option<bool> {
     let service = describe(data_dir, own_program().ok()?).ok()?;

@@ -120,6 +120,8 @@ requests! {
     /// Why the last [`Client::pair_join`] has failed.
     join_problem() = Request::JoinProblem,
         Response::JoinProblem(problem) => problem, Option<JoinProblem>;
+    /// Lets the daemon show notifications from this event on, because the client cannot.
+    take_over_notices(event: u64) = Request::TakeOverNotices { event }, Response::Done => (), ();
     /// Ends the daemon.
     stop() = Request::Stop, Response::Done => (), ();
     /// What is needed to find out why something does not work.
@@ -149,12 +151,16 @@ impl Client {
     }
 
     /// Asks to be told when something changes. Whatever has changed before this returns is
-    /// not announced, so ask for the state afterwards.
-    pub async fn subscribe(&self) -> Result<Subscription, ClientError> {
-        let exchange = self.exchange(&Request::Subscribe);
+    /// not announced, so ask for the state afterwards. With `notifies`, the client shows
+    /// notifications about all events from [`Subscription::events`] on, and the daemon shows
+    /// none.
+    pub async fn subscribe(&self, notifies: bool) -> Result<Subscription, ClientError> {
+        let request = Request::Subscribe { notifies };
+        let exchange = self.exchange(&request);
         let result = timeout(TIMEOUT, exchange).await;
         match result.map_err(|_| ClientError::Timeout)?? {
-            (Response::Done, connection) => Ok(Subscription {
+            (Response::Subscribed { events }, connection) => Ok(Subscription {
+                events,
                 stream: connection.into_stream(),
                 received: Vec::new(),
             }),
@@ -184,12 +190,18 @@ impl Client {
 /// A connection on which the daemon tells what has changed. Dropping it ends it.
 #[derive(Debug)]
 pub struct Subscription {
+    events: u64,
     stream: ControlStream,
     /// Bytes that have arrived but do not make a whole message yet.
     received: Vec<u8>,
 }
 
 impl Subscription {
+    /// How many events there had been before.
+    pub fn events(&self) -> u64 {
+        self.events
+    }
+
     /// Waits for the next change. Nothing is lost if this is cancelled.
     ///
     /// An error means that there will be no more, because the daemon has ended or this side
