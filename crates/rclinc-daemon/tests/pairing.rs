@@ -123,7 +123,9 @@ async fn pairing_needs_a_member_on_one_side_and_a_stranger_on_the_other() {
     assert_failed(response, "does not belong to a group");
     let code = a.open_pairing().await;
     let response = a.enter_code(code.clone(), b_id).await;
-    assert_failed(response, "already belongs to a group");
+    assert_failed(response.clone(), "already belongs to a group");
+    // Groups cannot be merged, so this is what helps.
+    assert_failed(response, "run `rclinc reset` first");
     let response = b.enter_code(code, b_id).await;
     assert_failed(response, "the id of this device");
     assert_eq!(a.id().await, a_id);

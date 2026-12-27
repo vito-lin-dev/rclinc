@@ -497,7 +497,11 @@ impl Running {
             _ if sponsor.is_some_and(|peer| peer.device == self.engine.id()) => {
                 Some(CommandError::SameDevice.to_string())
             }
-            GroupStatus::Member => Some(CommandError::AlreadyInitialized.to_string()),
+            GroupStatus::Member => Some(format!(
+                "{}. To connect it to other devices, run `rclinc reset` first: it leaves its \
+                 group and gets a new id",
+                CommandError::AlreadyInitialized
+            )),
             GroupStatus::Revoked => Some(CommandError::Revoked.to_string()),
             GroupStatus::Uninitialized { .. } if !self.joins.is_empty() => {
                 Some("another attempt to pair is still running".to_owned())
