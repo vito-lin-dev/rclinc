@@ -132,7 +132,10 @@ fn every_state_says_what_it_should() {
             vec![WelcomeTitle, WelcomeWhat, WelcomePrivacy, QuestionsMac],
         ),
         ("setup Name", vec![NameTitle, NameLabel, NameHint]),
-        ("setup Kind", vec![KindTitle, KindFirst, KindJoin]),
+        (
+            "setup Kind",
+            vec![KindTitle, KindFirst, KindJoin, KindLater],
+        ),
         ("setup founding", vec![Working]),
         ("setup Join", vec![JoinTitle, JoinHow, CodeLabel, JoinOther]),
         ("setup other network", vec![JoinOtherHow, IdLabel]),
@@ -142,7 +145,14 @@ fn every_state_says_what_it_should() {
         ("setup Done", vec![DoneTitle, DoneMac, DoneStart]),
         (
             "adding code",
-            vec![AddHow, AddExpires, AddOther, AddOtherHow, AddLater],
+            vec![
+                AddHow,
+                AddExpires,
+                AddSetUp,
+                AddOther,
+                AddOtherHow,
+                AddLater,
+            ],
         ),
         ("adding done", vec![AddDone, AddAnother, AddFinish]),
         (
@@ -159,6 +169,7 @@ fn every_state_says_what_it_should() {
                 DeviceFirst,
                 DeviceRemove,
                 AddTitle,
+                MoveStart,
             ],
         ),
         (
@@ -272,6 +283,45 @@ fn every_state_says_what_it_should() {
             "starting over",
             vec![StartOverTitle, StartOverWhat, StartOverOld, StartOverFinal],
         ),
+        ("removed", vec![MoveStart, StartOver]),
+        ("devices after removal", vec![MoveStart]),
+        (
+            "moving",
+            vec![
+                MoveTitle,
+                MoveWhat,
+                MoveOthers,
+                StartOverOld,
+                MoveHint,
+                MoveHow,
+                CodeLabel,
+                JoinOther,
+                Cancel,
+                MoveConfirm,
+            ],
+        ),
+        (
+            "moving alone",
+            vec![MoveTitle, MoveWhat, MoveHow, Cancel, MoveConfirm],
+        ),
+        (
+            "moving after removal",
+            vec![MoveTitle, MoveRemoved, MoveHow, Cancel, MoveConfirm],
+        ),
+        ("moving other network", vec![JoinOtherHow, IdLabel]),
+        ("moving leaving", vec![MoveTitle, MoveRunning]),
+        ("moving joining", vec![MoveTitle, JoinRunning]),
+        (
+            "moving failed WrongCode",
+            vec![
+                MoveTitle, MoveLeft, MoveHow, CodeLabel, MoveFirst, JoinStart,
+            ],
+        ),
+        ("moved", vec![MoveDone, DevicesTitle, DeviceNear]),
+        (
+            "moved, but the other is off",
+            vec![DevicesTitle, StateJoining, StateJoiningHint],
+        ),
         ("closing", vec![NoticeClosed, NoticeClosedBody]),
         ("quitting", vec![QuitTitle, QuitService]),
         ("quitting own", vec![QuitTitle, QuitOwn]),
@@ -325,6 +375,18 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
         ("setup failed Interrupted", Interrupted),
         ("setup failed Refused", Refused),
         ("setup failed NotPossible", JoinImpossible),
+        ("moving bad code", CodeInvalid),
+        ("moving bad id", IdInvalid),
+        ("moving not started over", StartOverFailed),
+        ("moving failed NobodyFound", NobodyFound),
+        ("moving failed NobodyReachable", NobodyReachable),
+        ("moving failed NobodyOpen", NobodyOpen),
+        ("moving failed NoDiscovery", SearchOff),
+        ("moving failed WrongDevice", WrongDevice),
+        ("moving failed WrongCode", WrongCode),
+        ("moving failed Interrupted", Interrupted),
+        ("moving failed Refused", Refused),
+        ("moving failed NotPossible", JoinImpossible),
     ] {
         for (language, view) in both(name) {
             assert!(has_trouble(&view, language, trouble), "{name}: {view:#?}");
@@ -335,6 +397,64 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
             }
         }
     }
+}
+
+/// Only those that would lose this computer are named, and only what helps is said.
+#[test]
+fn moving_tells_what_happens_to_this_computer() {
+    for (name, others, silent) in [
+        ("moving", 6, vec![Text::MoveRemoved]),
+        (
+            "moving alone",
+            0,
+            vec![
+                Text::MoveRemoved,
+                Text::MoveOthers,
+                Text::StartOverOld,
+                Text::MoveHint,
+            ],
+        ),
+        (
+            "moving after removal",
+            0,
+            vec![
+                Text::MoveWhat,
+                Text::MoveOthers,
+                Text::StartOverOld,
+                Text::MoveHint,
+            ],
+        ),
+    ] {
+        for (language, view) in both(name) {
+            let lists = view.blocks.iter().filter_map(|block| match block {
+                Block::List { items, .. } => Some(items),
+                _ => None,
+            });
+            let named: Vec<_> = lists.flatten().map(|item| item.title.as_str()).collect();
+            assert_eq!(named.len(), others, "{name}");
+            for (number, shown) in (2..).zip(named) {
+                assert_eq!(shown, format!("laptop ({})", device(number).short()));
+            }
+            for text in silent.iter().chain(&[Text::MoveLeft]) {
+                assert!(!has(&view, language, *text), "{name}: {text:?}");
+            }
+        }
+    }
+}
+
+/// Whoever fails after the old identity is gone must not think that nothing has changed.
+#[test]
+fn a_failure_after_leaving_says_that_the_devices_have_been_left() {
+    let mut count = 0;
+    for language in BOTH {
+        for (name, model) in samples(language).all() {
+            let view = model.view(NOW);
+            let is_late = name.starts_with("moving failed");
+            assert_eq!(has(&view, language, Text::MoveLeft), is_late, "{name}");
+            count += usize::from(is_late);
+        }
+    }
+    assert_eq!(count, 18);
 }
 
 /// "Turned off" and "works" are not the same.

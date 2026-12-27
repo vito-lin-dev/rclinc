@@ -1,5 +1,7 @@
 //! What is known, and what follows from what happens.
 
+mod moving;
+
 use std::{collections::BTreeMap, time::Duration};
 
 use rclinc_client::{
@@ -21,6 +23,8 @@ use crate::{
     settings::{Change, Settings},
     text::{Language, Text, Trouble},
 };
+
+pub(crate) use moving::{Moving, Stage};
 
 /// How long a message about something that has worked stays.
 const MESSAGE_TIME: Duration = Duration::from_secs(6);
@@ -110,6 +114,8 @@ pub struct Model {
     pub(crate) in_other_network: bool,
     pub(crate) plan_login: bool,
     joining: Option<Request>,
+    /// How far connecting this computer to other devices than before has come.
+    pub(crate) moving: Option<Moving>,
     pub(crate) offer: Option<Offer>,
     pub(crate) search: String,
     /// Hidden texts the user wanted to see, by the beginning of their hash.
@@ -161,6 +167,7 @@ impl Model {
             other_id: String::new(),
             in_other_network: false,
             joining: None,
+            moving: None,
             offer: None,
             search: String::new(),
             revealed: BTreeMap::new(),
@@ -243,6 +250,12 @@ impl Model {
 
     /// Takes note of what has happened and says what to do.
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Effect> {
+        let effects = self.follow(input, now);
+        self.forget_moving();
+        effects
+    }
+
+    fn follow(&mut self, input: Input, now: Duration) -> Vec<Effect> {
         match input {
             Input::Act(action, fields) => self.act(action, &fields, now),
             Input::Closed => self.close(),
@@ -256,6 +269,7 @@ impl Model {
                 if std::mem::take(&mut self.has_new_settings) {
                     return self.restart(now);
                 }
+                let join = self.join_after_start(now);
                 [
                     Topic::Devices,
                     Topic::History,
@@ -265,12 +279,13 @@ impl Model {
                 .into_iter()
                 .flat_map(|topic| self.refresh(topic))
                 .chain([Effect::Ask(Purpose::Program, Request::Diagnose)])
+                .chain(join)
                 .collect()
             }
             Input::NoConnection(loss, seen) => self.reconnect(loss, seen, now),
             Input::Changed(topic) => self.refresh(topic),
             Input::Answered(purpose, Ok(response)) => self.accept(purpose, response, now),
-            Input::Answered(purpose, Err(reason)) => self.refuse(purpose, reason),
+            Input::Answered(purpose, Err(reason)) => self.refuse(purpose, reason, now),
             Input::Started(result) => {
                 let later = result.is_err();
                 if let Err(Failure { trouble, details }) = result {
@@ -315,9 +330,11 @@ impl Model {
             }
             Input::StartedOver(result) => {
                 self.busy = None;
-                match result {
-                    Ok(()) => self.forget_everything(),
-                    Err(reason) => self.fail(Trouble::StartOverFailed, reason),
+                if !self.has_left(&result, now) {
+                    match result {
+                        Ok(()) => self.forget_everything(),
+                        Err(reason) => self.fail(Trouble::StartOverFailed, reason),
+                    }
                 }
                 vec![Effect::Connect { later: false }]
             }
@@ -326,14 +343,16 @@ impl Model {
                 vec![Effect::LetNotify { event }]
             }
             Input::Tick => {
+                let mut effects = self.go_on_moving(now);
                 let Some(count) = self.limiter.summary(now) else {
-                    return Vec::new();
+                    return effects;
                 };
                 let (title, body) = notes::summary(self.language(), count);
                 let event = self
                     .next_event
                     .saturating_sub(u64::try_from(count).unwrap_or(0));
-                self.notify(title, body, event)
+                effects.extend(self.notify(title, body, event));
+                effects
             }
         }
     }
@@ -455,6 +474,15 @@ impl Model {
 
     /// After starting over, this is a new device.
     fn forget_everything(&mut self) {
+        self.forget_devices();
+        self.joining = None;
+        self.name = self.around.computer.clone();
+        self.page = Page::Tab(Tab::Recent);
+        self.behind.clear();
+    }
+
+    /// Whatever the background service said before starting over is no longer right.
+    fn forget_devices(&mut self) {
         self.status = None;
         self.devices.clear();
         self.copies.clear();
@@ -463,16 +491,12 @@ impl Model {
         self.diagnosis = None;
         self.report = None;
         self.offer = None;
-        self.joining = None;
-        self.name = self.around.computer.clone();
-        self.page = Page::Tab(Tab::Recent);
-        self.behind.clear();
     }
 
     /// Takes the answer to a request.
     fn accept(&mut self, purpose: Purpose, response: Response, now: Duration) -> Vec<Effect> {
         match (purpose, response) {
-            (Purpose::Refresh, Response::Status(status)) => self.take_status(*status),
+            (Purpose::Refresh, Response::Status(status)) => return self.take_status(*status, now),
             (Purpose::Refresh, Response::Peers(devices)) => self.devices = devices,
             (Purpose::Refresh, Response::History(copies)) => {
                 // The settings may have changed in between.
@@ -513,11 +537,14 @@ impl Model {
                     offer.outcome = outcome;
                 }
             }
+            (Purpose::Join, _) if self.has_joined(now) => {}
             (Purpose::Join, _) => {
                 self.busy = None;
                 self.joining = None;
                 self.page = self.after_devices();
             }
+            (Purpose::JoinProblem, Response::JoinProblem(problem))
+                if self.explain_failure(problem, now) => {}
             (Purpose::JoinProblem, Response::JoinProblem(problem)) => {
                 let trouble = problem.map_or(Trouble::RequestFailed, join_trouble);
                 if let Some(problem) = &mut self.problem {
@@ -538,13 +565,17 @@ impl Model {
     }
 
     /// Something that was asked did not work.
-    fn refuse(&mut self, purpose: Purpose, reason: String) -> Vec<Effect> {
+    fn refuse(&mut self, purpose: Purpose, reason: String, now: Duration) -> Vec<Effect> {
         match purpose {
             // The next change or the next connection asks again.
             Purpose::Refresh | Purpose::CodeState | Purpose::EndCode | Purpose::Program => {}
-            Purpose::JoinProblem => {}
+            Purpose::JoinProblem => {
+                self.explain_failure(None, now);
+            }
             Purpose::Join => {
-                self.fail(Trouble::RequestFailed, reason);
+                if !self.note_failure(&reason) {
+                    self.fail(Trouble::RequestFailed, reason);
+                }
                 return vec![Effect::Ask(Purpose::JoinProblem, Request::JoinProblem)];
             }
             Purpose::Copy | Purpose::Reveal(_) => self.fail(Trouble::EntryGone, reason),
@@ -555,7 +586,7 @@ impl Model {
         Vec::new()
     }
 
-    fn take_status(&mut self, status: StatusReport) {
+    fn take_status(&mut self, status: StatusReport, now: Duration) -> Vec<Effect> {
         let is_new = status.group == GroupReport::None;
         self.status = Some(status);
         let is_waiting = self.busy.is_some();
@@ -571,6 +602,7 @@ impl Model {
             }
             _ => {}
         }
+        self.go_on_moving(now)
     }
 
     fn take_events(&mut self, events: Vec<LoggedEvent>, now: Duration) -> Vec<Effect> {
@@ -663,6 +695,11 @@ impl Model {
                 self.go_back();
                 Vec::new()
             }
+            // Later, there is nothing to go back to.
+            Page::Moving if self.can_leave() => {
+                self.go_back();
+                Vec::new()
+            }
             Page::Removing(_) => {
                 self.page = Page::Tab(Tab::Devices);
                 Vec::new()
@@ -721,7 +758,16 @@ impl Model {
                 return command(Purpose::Found, Command::Init { name: Some(name) });
             }
             Action::OtherNetwork(on) => self.in_other_network = on,
-            Action::Join => return self.join(field(CODE), field(ID)),
+            Action::Join => {
+                if self.take_code(field(CODE), field(ID)) {
+                    return match self.moving {
+                        Some(_) => self.enter_code(now),
+                        None => self.send_join(),
+                    };
+                }
+            }
+            Action::JoinAgain if self.can_leave() => return self.leave(now),
+            Action::JoinAgain if self.moving.is_some() => return self.enter_code(now),
             Action::JoinAgain => {
                 self.page = Page::Setup(Step::Join);
                 return self.send_join();
@@ -743,6 +789,14 @@ impl Model {
                     return vec![Effect::Ask(Purpose::EndCode, Request::PairStop)];
                 }
             }
+            Action::AskMove => self.ask_to_move(),
+            // It would only be worse off if the background service does not work.
+            Action::Move if self.can_leave() && self.link == Link::Up => {
+                if self.take_code(field(CODE), field(ID)) {
+                    return self.leave(now);
+                }
+            }
+            Action::Move => {}
             Action::AskRemove(device) => self.page = Page::Removing(device),
             // Only what the question was about.
             Action::Remove(device) if self.page == Page::Removing(device) => {
@@ -842,7 +896,8 @@ impl Model {
         vec![Effect::SetLogin(on)]
     }
 
-    fn join(&mut self, code: Option<String>, id: Option<String>) -> Vec<Effect> {
+    /// Looks whether a code and an id can be right, and keeps them for joining.
+    fn take_code(&mut self, code: Option<String>, id: Option<String>) -> bool {
         let digits = code.unwrap_or_default();
         let digits = digits.chars().filter(|c| !c.is_whitespace() && *c != '-');
         // Some keyboards for Chinese type wide digits.
@@ -853,7 +908,7 @@ impl Model {
         let Ok(code) = digits.collect::<String>().parse::<PairingCode>() else {
             self.other_id = id.unwrap_or_default();
             self.problem = Some(Trouble::CodeInvalid.into());
-            return Vec::new();
+            return false;
         };
         let mut peer = None;
         if self.in_other_network {
@@ -862,13 +917,13 @@ impl Model {
                 Ok(found) => peer = Some(found),
                 Err(_) => {
                     self.problem = Some(Trouble::IdInvalid.into());
-                    return Vec::new();
+                    return false;
                 }
             }
         }
         let name = DeviceName::new(self.name.as_str()).ok();
         self.joining = Some(Request::PairJoin { code, peer, name });
-        self.send_join()
+        true
     }
 
     fn send_join(&mut self) -> Vec<Effect> {

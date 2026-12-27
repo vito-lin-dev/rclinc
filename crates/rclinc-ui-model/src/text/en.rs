@@ -50,6 +50,7 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::KindFirst => "Yes, this is the first one",
         Text::KindJoin => "No, connect to my other devices",
+        Text::KindLater => "You can change this later under \"Devices\".",
         Text::JoinTitle => "Connect to your devices",
         Text::JoinHow => {
             "On a computer where rclinc is set up already, open \"Devices\" and choose \"Add a device\". Then enter the six digits shown there."
@@ -93,6 +94,36 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::AddNewCode => "Get a new code",
         Text::AddLater => "Do this later",
         Text::AddFinish => "Done",
+        Text::AddSetUp => {
+            "If rclinc is set up on that computer already, open \"Devices\" there and choose \"Connect this computer to my other devices\"."
+        }
+        // Connecting to other devices than before
+        Text::MoveStart => "Connect this computer to my other devices",
+        Text::MoveTitle => "Connect to my other devices",
+        Text::MoveWhat => {
+            "Only this computer moves. It gets a new ID, and its recent copies are cleared. Its name and the settings stay."
+        }
+        Text::MoveRemoved => {
+            "The ID this computer had has been removed and cannot be used again. It gets a new one, and its recent copies are cleared. Its name and the settings stay."
+        }
+        Text::MoveOthers => {
+            "These devices do not come along, and no longer share anything with this computer:"
+        }
+        Text::MoveHint => {
+            "If it is the other computer that has no other devices, it is easier to do this there: choose \"Add a device\" here, and enter the code on that computer."
+        }
+        Text::MoveHow => {
+            "On the computer you want to connect to, open \"Devices\" and choose \"Add a device\". Then enter the six digits shown there."
+        }
+        Text::MoveConfirm => "Leave and connect",
+        Text::MoveRunning => {
+            "Getting a new ID, then connecting to your other devices. This can take up to a minute."
+        }
+        Text::MoveLeft => {
+            "This computer has left the devices it had, but is not connected to the others yet. Get a new code on the other computer and try again."
+        }
+        Text::MoveFirst => "Start with this computer",
+        Text::MoveDone => "Connected to your other devices.",
         // The state in one sentence
         Text::StateStarting => "rclinc is starting",
         Text::StateReconnecting => "Connecting to the background service again",
@@ -320,7 +351,7 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::StartOver => "Start over on this computer",
         Text::StartOverHint => {
-            "For a computer that has been removed, or that should belong to other devices."
+            "Sets this computer up again as if rclinc were new here. If you only want to connect it to other devices, open \"Devices\" and choose \"Connect this computer to my other devices\"."
         }
         Text::StartOverTitle => "Start over on this computer?",
         Text::StartOverWhat => {
@@ -430,7 +461,7 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
         Trouble::Removed => [
             "This computer has been removed",
             "Another of your devices removed it, so nothing is shared any more.",
-            "If you want to use it again, start over on this computer.",
+            "If you want to use it again, connect it to your other devices, or start over on this computer.",
         ],
         Trouble::Clipboard => [
             "rclinc cannot use the clipboard properly",

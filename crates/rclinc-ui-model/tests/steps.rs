@@ -871,6 +871,368 @@ fn starting_over_needs_a_second_yes_and_leads_to_the_setup() {
     assert_eq!(*app.page(), Page::Setup(Step::Welcome));
 }
 
+// ---- connecting a computer that is set up already to other devices
+
+/// How things are for a device in this relation to a group.
+fn status(group: GroupReport) -> Response {
+    Response::Status(Box::new(StatusReport {
+        group,
+        ..samples().status()
+    }))
+}
+
+/// On the page that explains it, with a name that is not that of the computer.
+fn about_to_move() -> App {
+    let mut app = App::running(service());
+    let named = StatusReport {
+        name: DeviceName::new("own name").unwrap(),
+        ..samples().status()
+    };
+    app.answer(Purpose::Refresh, Response::Status(Box::new(named)));
+    app.act(Action::Go(Tab::Devices));
+    assert_eq!(app.act(Action::AskMove), []);
+    assert_eq!(*app.page(), Page::Moving);
+    app
+}
+
+fn move_request(peer: Option<PeerAddr>) -> Effect {
+    let name = Some(DeviceName::new("own name").unwrap());
+    let code = code("012345");
+    Effect::Ask(Purpose::Join, Request::PairJoin { code, peer, name })
+}
+
+/// Has left the others, and enters the code with a new identity.
+fn moving(peer: Option<PeerAddr>) -> App {
+    let mut app = about_to_move();
+    let id = peer.map(|peer| peer.device.to_string()).unwrap_or_default();
+    app.act(Action::OtherNetwork(peer.is_some()));
+    let fields = [("code", "012345"), ("id", &*id)];
+    assert_eq!(app.typing(Action::Move, &fields), [Effect::StartOver]);
+    app.handle(Input::StartedOver(Ok(())));
+    let effects = app.handle(connected());
+    assert_eq!(effects.last(), Some(&move_request(peer)));
+    app.answer(Purpose::Refresh, status(GroupReport::None));
+    app
+}
+
+fn connected() -> Input {
+    Input::Connected {
+        events: 0,
+        seen: service(),
+    }
+}
+
+/// The background service could not join. Returns what the interface does next.
+fn fail_to_join(app: &mut App, problem: JoinProblem) -> Vec<Effect> {
+    let effects = app.refuse(Purpose::Join);
+    let question = Effect::Ask(Purpose::JoinProblem, Request::JoinProblem);
+    assert_eq!(effects, [question]);
+    app.answer(Purpose::JoinProblem, Response::JoinProblem(Some(problem)))
+}
+
+#[test]
+fn a_computer_moves_to_other_devices_in_one_go() {
+    let mut app = about_to_move();
+    assert!(app.says(Text::MoveWhat));
+    let effects = app.typing(Action::Move, &[("code", " 012 345 ")]);
+    assert_eq!(effects, [Effect::StartOver]);
+    // Something is going on all the time, and nothing leads to the first setup.
+    let on_the_way = |app: &App, text| {
+        assert_eq!(*app.page(), Page::Moving);
+        assert!(app.says(text) && app.troubles().is_empty());
+    };
+    on_the_way(&app, Text::MoveRunning);
+    app.lose(Loss::NotRunning, service());
+    on_the_way(&app, Text::MoveRunning);
+    // The new one may answer before the command that starts it has ended.
+    let effects = app.handle(connected());
+    assert!(!effects.contains(&move_request(None)));
+    app.answer(Purpose::Refresh, status(GroupReport::None));
+    on_the_way(&app, Text::MoveRunning);
+
+    let effects = app.handle(Input::StartedOver(Ok(())));
+    assert_eq!(effects, [Effect::Connect { later: false }]);
+    app.lose(Loss::NotRunning, service());
+    on_the_way(&app, Text::MoveRunning);
+    let effects = app.handle(connected());
+    assert_eq!(effects.last(), Some(&move_request(None)));
+    app.answer(Purpose::Refresh, status(GroupReport::None));
+    on_the_way(&app, Text::JoinRunning);
+    // Connecting once more does not enter the code once more.
+    assert!(!app.handle(connected()).contains(&move_request(None)));
+
+    app.answer(Purpose::Join, Response::Paired(device(2)));
+    app.answer(Purpose::Refresh, status(GroupReport::None));
+    on_the_way(&app, Text::JoinRunning);
+    app.answer(Purpose::Refresh, status(GroupReport::Joining(device(2))));
+    on_the_way(&app, Text::JoinRunning);
+    app.answer(Purpose::Refresh, status(GroupReport::Member));
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    assert!(app.says(Text::MoveDone));
+}
+
+#[test]
+fn the_news_of_having_moved_may_come_before_the_answer() {
+    let mut app = moving(None);
+    app.answer(Purpose::Refresh, status(GroupReport::Member));
+    assert_eq!(*app.page(), Page::Moving);
+    app.answer(Purpose::Join, Response::Paired(device(2)));
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    assert!(app.says(Text::MoveDone));
+}
+
+#[test]
+fn nothing_has_changed_after_a_move_was_cancelled() {
+    let mut app = about_to_move();
+    app.typing(Action::Move, &[("code", "1")]);
+    assert_eq!(app.act(Action::Dismiss), []);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    // The confirmation of a page that is not there any more does nothing.
+    assert_eq!(app.typing(Action::Move, &[("code", "012345")]), []);
+    assert_eq!(app.act(Action::JoinAgain), []);
+}
+
+#[test]
+fn a_move_with_a_wrong_format_changes_nothing() {
+    for (typed, id, trouble) in [
+        ("", "", Trouble::CodeInvalid),
+        ("12a456", "", Trouble::CodeInvalid),
+        ("012345", "abc", Trouble::IdInvalid),
+    ] {
+        let mut app = about_to_move();
+        app.act(Action::OtherNetwork(true));
+        let fields = [("code", typed), ("id", id)];
+        assert_eq!(app.typing(Action::Move, &fields), []);
+        assert_eq!(app.troubles(), [trouble]);
+        assert!(app.says(Text::MoveConfirm) && !app.says(Text::MoveLeft));
+        // The button of the message only removes that.
+        assert_eq!(app.act(Action::AskMove), []);
+        assert_eq!((app.troubles(), app.page()), (vec![], &Page::Moving));
+        let id = device(2);
+        let fields = [("code", "012345"), ("id", &*id.to_string())];
+        assert_eq!(app.typing(Action::Move, &fields), [Effect::StartOver]);
+    }
+}
+
+/// Return in a field sends this. It is not the confirmation.
+#[test]
+fn only_the_button_leaves_the_devices() {
+    let mut app = about_to_move();
+    let view = serde_json::to_value(app.model.view(NOW)).unwrap();
+    let fields = view["blocks"].as_array().unwrap().iter();
+    let fields: Vec<_> = fields.filter(|block| block["kind"] == "field").collect();
+    assert_eq!(fields.len(), 1);
+    assert!(fields[0]["submit"].is_null());
+    app.lose(Loss::NotRunning, service());
+    assert_eq!(app.typing(Action::Move, &[("code", "012345")]), []);
+}
+
+#[test]
+fn a_computer_that_could_not_leave_does_not_join() {
+    let mut app = about_to_move();
+    app.typing(Action::Move, &[("code", "012345")]);
+    let effects = app.handle(Input::StartedOver(Err("no".to_owned())));
+    assert_eq!(effects, [Effect::Connect { later: false }]);
+    assert_eq!(app.troubles(), [Trouble::StartOverFailed]);
+    assert!(!app.says(Text::MoveLeft));
+    assert!(!app.handle(connected()).contains(&move_request(None)));
+    app.answer(Purpose::Refresh, status(GroupReport::Member));
+    assert_eq!(app.troubles(), [Trouble::StartOverFailed]);
+    // Trying again does both.
+    assert_eq!(app.act(Action::JoinAgain), [Effect::StartOver]);
+    app.handle(Input::StartedOver(Ok(())));
+    let effects = app.handle(connected());
+    assert_eq!(effects.last(), Some(&move_request(None)));
+}
+
+/// Deleting the key and starting the service again are two steps.
+#[test]
+fn a_computer_that_has_left_in_spite_of_an_error_says_so() {
+    let mut app = about_to_move();
+    app.typing(Action::Move, &[("code", "012345")]);
+    app.handle(Input::StartedOver(Err("no".to_owned())));
+    app.handle(connected());
+    app.answer(Purpose::Refresh, status(GroupReport::None));
+    assert_eq!(*app.page(), Page::Moving);
+    assert!(app.says(Text::MoveLeft));
+    assert_eq!(app.act(Action::JoinAgain), [move_request(None)]);
+}
+
+#[test]
+fn after_leaving_each_failure_has_a_way_out_and_the_name_stays() {
+    use JoinProblem::*;
+    let again = Action::JoinAgain;
+    for (problem, trouble, way_out) in [
+        (
+            NobodyFound,
+            Trouble::NobodyFound,
+            Action::OtherNetwork(true),
+        ),
+        (NobodyReachable, Trouble::NobodyReachable, again.clone()),
+        (NobodyOpen, Trouble::NobodyOpen, Action::AskMove),
+        (NotOpen, Trouble::NobodyOpen, Action::AskMove),
+        (NoDiscovery, Trouble::SearchOff, Action::OtherNetwork(true)),
+        (WrongDevice, Trouble::WrongDevice, again.clone()),
+        (WrongCode, Trouble::WrongCode, Action::AskMove),
+        (Interrupted, Trouble::Interrupted, Action::AskMove),
+        (Refused, Trouble::Refused, Action::AskStartOver),
+        (NotPossible, Trouble::JoinImpossible, again),
+    ] {
+        let mut app = moving(None);
+        assert_eq!(fail_to_join(&mut app, problem), []);
+        app.answer(Purpose::Refresh, status(GroupReport::None));
+        assert_eq!(app.troubles(), [trouble]);
+        assert!(app.says(Text::MoveLeft) && app.says(Text::MoveFirst));
+        // Whether the code has been used or not, it is not entered again by itself.
+        app.now += Duration::from_secs(5);
+        assert_eq!(app.handle(Input::Tick), []);
+        // There is no way back.
+        app.act(Action::Dismiss);
+        assert_eq!(*app.page(), Page::Moving);
+
+        let effects = app.act(way_out.clone());
+        assert_eq!(app.troubles(), []);
+        match way_out {
+            Action::JoinAgain => {
+                assert_eq!(effects, [move_request(None)]);
+                fail_to_join(&mut app, problem);
+            }
+            Action::OtherNetwork(_) => {
+                assert!(app.says(Text::JoinOtherHow));
+                app.act(Action::OtherNetwork(false));
+            }
+            Action::AskStartOver => {
+                assert_eq!(*app.page(), Page::StartingOver);
+                app.act(Action::Dismiss);
+            }
+            _ => assert!(app.says(Text::CodeLabel)),
+        }
+        assert_eq!(app.typing(Action::Join, &[("code", "1")]), []);
+        assert_eq!(app.troubles(), [Trouble::CodeInvalid]);
+        let effects = app.typing(Action::Join, &[("code", "012345")]);
+        assert_eq!(effects, [move_request(None)]);
+        app.answer(Purpose::Join, Response::Paired(device(2)));
+        app.answer(Purpose::Refresh, status(GroupReport::Member));
+        assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    }
+}
+
+/// The background service has just started and may not be connected to the internet yet.
+#[test]
+fn a_device_that_does_not_answer_right_after_the_start_is_tried_again_for_a_minute() {
+    let peer = Some(PeerAddr::from(device(2)));
+    let mut app = moving(peer);
+    let mut attempts = 1;
+    loop {
+        // Each one takes as long as it may.
+        app.now += Duration::from_secs(10);
+        assert_eq!(fail_to_join(&mut app, JoinProblem::Unreachable), []);
+        if !app.troubles().is_empty() {
+            break;
+        }
+        assert!(app.says(Text::JoinRunning));
+        assert_eq!(app.handle(Input::Tick), []);
+        app.now += Duration::from_secs(2);
+        assert_eq!(app.handle(Input::Tick), [move_request(peer)]);
+        assert_eq!(app.handle(Input::Tick), []);
+        attempts += 1;
+    }
+    assert_eq!(attempts, 4);
+    assert!(app.now <= NOW + Duration::from_secs(60));
+    assert_eq!(app.troubles(), [Trouble::Unreachable]);
+    assert!(app.says(Text::MoveLeft));
+    app.now += Duration::from_secs(60);
+    assert_eq!(app.handle(Input::Tick), []);
+    // The user can still do that.
+    assert_eq!(app.act(Action::JoinAgain), [move_request(peer)]);
+}
+
+#[test]
+fn a_background_service_that_ends_while_joining_is_a_failure() {
+    let mut app = moving(None);
+    app.refuse(Purpose::Join);
+    app.refuse(Purpose::JoinProblem);
+    assert_eq!(app.troubles(), [Trouble::RequestFailed]);
+    assert!(app.says(Text::MoveLeft));
+}
+
+#[test]
+fn whoever_has_left_can_also_start_with_this_computer() {
+    let mut app = moving(None);
+    fail_to_join(&mut app, JoinProblem::WrongCode);
+    let name = Some(DeviceName::new("own name").unwrap());
+    let init = Command::Init { name };
+    assert_eq!(app.act(Action::Found), command(Purpose::Found, init));
+    app.answer(Purpose::Refresh, status(GroupReport::Member));
+    assert_eq!(*app.page(), Page::Moving);
+    app.answer(Purpose::Found, Response::Done);
+    assert_eq!(*app.page(), Page::Adding);
+    app.act(Action::EndAdding);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+}
+
+#[test]
+fn a_computer_that_was_removed_can_move_as_well() {
+    let mut app = App::running(service());
+    app.answer(Purpose::Refresh, status(GroupReport::Revoked));
+    assert_eq!(app.troubles(), [Trouble::Removed]);
+    assert!(app.says(Text::MoveStart) && app.says(Text::StartOver));
+    app.act(Action::AskMove);
+    assert!(app.says(Text::MoveRemoved) && !app.says(Text::MoveWhat));
+    let effects = app.typing(Action::Move, &[("code", "012345")]);
+    assert_eq!(effects, [Effect::StartOver]);
+}
+
+#[test]
+fn only_a_computer_that_is_set_up_can_move() {
+    let mut app = App::fresh();
+    app.act(Action::AskMove);
+    assert_eq!(*app.page(), Page::Setup(Step::Welcome));
+    app.answer(Purpose::Refresh, status(GroupReport::Joining(device(2))));
+    app.act(Action::AskMove);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+}
+
+/// The window can be closed at any time, and the rest goes on.
+#[test]
+fn closing_the_window_does_not_stop_a_move() {
+    let mut app = about_to_move();
+    app.typing(Action::Move, &[("code", "012345")]);
+    app.handle(Input::Closed);
+    assert_eq!(*app.page(), Page::Closing);
+    app.handle(Input::StartedOver(Ok(())));
+    let effects = app.handle(connected());
+    assert_eq!(effects.last(), Some(&move_request(None)));
+    app.answer(Purpose::Refresh, status(GroupReport::None));
+    app.answer(Purpose::Join, Response::Paired(device(2)));
+    app.answer(Purpose::Refresh, status(GroupReport::Member));
+    assert_eq!(*app.page(), Page::Closing);
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+}
+
+#[test]
+fn a_device_set_up_elsewhere_ends_the_move() {
+    let mut app = moving(None);
+    fail_to_join(&mut app, JoinProblem::NobodyFound);
+    app.answer(Purpose::Refresh, status(GroupReport::Member));
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+}
+
+/// Paired, but the other computer was turned off before it could send the list.
+#[test]
+fn a_list_that_does_not_come_is_not_waited_for_without_end() {
+    let mut app = moving(None);
+    app.answer(Purpose::Join, Response::Paired(device(2)));
+    app.answer(Purpose::Refresh, status(GroupReport::Joining(device(2))));
+    app.handle(Input::Tick);
+    assert_eq!(*app.page(), Page::Moving);
+    app.now += Duration::from_secs(60);
+    app.handle(Input::Tick);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    assert!(app.says(Text::StateJoiningHint) && !app.says(Text::MoveDone));
+}
+
 // ---- window
 
 #[test]

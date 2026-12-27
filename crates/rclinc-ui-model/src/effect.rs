@@ -46,6 +46,10 @@ pub enum Action {
     Add,
     /// Leave the page with the code.
     EndAdding,
+    /// Explain what it means to connect this computer to other devices than before.
+    AskMove,
+    /// Leave the devices so far, and join others with the code that was typed.
+    Move,
     /// Ask whether to remove a device.
     AskRemove(DeviceId),
     /// Remove the device that was asked about.
@@ -136,6 +140,8 @@ pub enum Page {
     Setup(Step),
     /// A pairing code for another device.
     Adding,
+    /// Connecting this computer to other devices than before.
+    Moving,
     /// Whether to remove a device.
     Removing(DeviceId),
     /// Whether to start over.

@@ -10,7 +10,7 @@ use rclinc_core::{DeviceId, Direction};
 
 use crate::{
     effect::{Action, Check, Owner, Page, Platform, Step, Tab},
-    model::{CODE, ID, Link, Model, NAME, Offer, Problem, SEARCH, milliseconds},
+    model::{CODE, ID, Link, Model, NAME, Offer, Problem, SEARCH, Stage, milliseconds},
     notes,
     text::{Language, Text, Trouble},
     view::{Block, Button, Details, Icon, Item, Line, Mood, Style, Tray, TrayItem, View},
@@ -97,6 +97,10 @@ impl Model {
             Page::Adding => {
                 self.adding(now, &mut blocks);
                 "Adding".to_owned()
+            }
+            Page::Moving => {
+                self.moving(now, &mut blocks);
+                "Moving".to_owned()
             }
             Page::Removing(device) => {
                 self.removing(*device, &mut blocks);
@@ -292,6 +296,7 @@ impl Model {
     /// Three sentences and the buttons that help.
     fn problem_block(&self, problem: &Problem) -> Block {
         let [what, why, fix] = self.language().trouble(problem.trouble);
+        let is_moving = self.page == Page::Moving;
         let buttons = match problem.trouble {
             Trouble::ServiceStopped | Trouble::ServiceForeign => {
                 vec![(Text::FixStart, Action::StartService)]
@@ -307,7 +312,11 @@ impl Model {
             Trouble::ServiceOlder => vec![(Text::FixRestart, Action::RestartService)],
             Trouble::ServiceOlderCopy => vec![(Text::FixReplace, Action::AskReplace)],
             Trouble::ReplaceFailed => vec![(Text::TryAgain, Action::Replace)],
-            Trouble::Removed | Trouble::Exhausted | Trouble::Refused => {
+            Trouble::Removed => vec![
+                (Text::MoveStart, Action::AskMove),
+                (Text::StartOver, Action::AskStartOver),
+            ],
+            Trouble::Exhausted | Trouble::Refused => {
                 vec![(Text::StartOver, Action::AskStartOver)]
             }
             Trouble::Clipboard => vec![(Text::FixCheck, Action::Check)],
@@ -320,15 +329,21 @@ impl Model {
             | Trouble::Unreachable
             | Trouble::WrongDevice
             | Trouble::JoinImpossible => vec![(Text::TryAgain, Action::JoinAgain)],
+            Trouble::NobodyOpen | Trouble::WrongCode | Trouble::Interrupted if is_moving => {
+                vec![(Text::FixCode, Action::AskMove)]
+            }
             Trouble::NobodyOpen | Trouble::WrongCode | Trouble::Interrupted => {
                 vec![(Text::FixCode, Action::Setup(Step::Join))]
             }
             Trouble::CodeExpired | Trouble::AddFailed => vec![(Text::AddNewCode, Action::Add)],
             Trouble::CheckFailed => vec![(Text::TryAgain, Action::Check)],
+            Trouble::StartOverFailed if is_moving => vec![(Text::TryAgain, Action::JoinAgain)],
             Trouble::StartOverFailed => vec![(Text::TryAgain, Action::AskStartOver)],
             Trouble::RequestFailed if self.page == Page::Adding => {
                 vec![(Text::TryAgain, Action::Add)]
             }
+            // There, this would leave the page.
+            _ if is_moving => vec![(Text::Dismiss, Action::AskMove)],
             _ => vec![(Text::Dismiss, Action::Dismiss)],
         };
         let buttons = buttons.into_iter();
@@ -543,7 +558,10 @@ impl Model {
             self.device_item(device, is_own, is_member && !is_busy)
         });
         let items: Vec<_> = items.collect();
-        if items.is_empty() {
+        if let GroupReport::Joining(_) = status.group {
+            blocks.push(text(self.say_text(Text::StateJoining)));
+            blocks.push(hint(self.say_text(Text::StateJoiningHint)));
+        } else if items.is_empty() {
             blocks.push(text(self.say_text(Text::StateSetUp)));
         } else {
             blocks.push(Block::List {
@@ -556,19 +574,28 @@ impl Model {
                 buttons: vec![main_button(self.say_text(Text::AddTitle), Action::Add)],
             });
         }
+        if (is_member || status.group == GroupReport::Revoked) && !is_busy {
+            blocks.push(Block::Buttons {
+                buttons: vec![button(self.say_text(Text::MoveStart), Action::AskMove)],
+            });
+        }
     }
 
-    fn device_item(&self, device: &PeerReport, is_own: bool, may_change: bool) -> Item {
+    /// The name of a device, with a part of the id if it is not the only one with that name.
+    fn shown_name(&self, device: &PeerReport) -> String {
         let name = device.name.as_str();
-        // Two with the same name could not be told apart otherwise.
         let same = self
             .devices
             .iter()
             .filter(|other| other.name == device.name);
-        let shown = match same.count() {
+        match same.count() {
             0 | 1 => name.to_owned(),
             _ => notes::device(device.id, Some(name)),
-        };
+        }
+    }
+
+    fn device_item(&self, device: &PeerReport, is_own: bool, may_change: bool) -> Item {
+        let shown = self.shown_name(device);
         let (mood, state) = match (device.online, &device.path) {
             _ if is_own => (None, Text::ThisComputer),
             (Some(true), Some(path)) if path.relayed => (Some(Mood::Good), Text::DeviceRelay),
@@ -612,6 +639,75 @@ impl Model {
                 lines: vec![line(origin), line(id)],
             }),
         }
+    }
+
+    /// Connecting this computer to other devices than before: what that means, and the code.
+    fn moving(&self, now: Duration, blocks: &mut Vec<Block>) {
+        blocks.push(title(self.say_text(Text::MoveTitle)));
+        let stage = self.moving.as_ref().map(|moving| moving.stage);
+        if stage == Some(Stage::Stranded) {
+            blocks.push(text(self.say_text(Text::MoveLeft)));
+        }
+        if let Link::Down(problem) = &self.link {
+            blocks.push(self.problem_block(problem));
+        }
+        if self.aftermath(now, blocks) {
+            return;
+        }
+        let buttons = if stage == Some(Stage::Stranded) {
+            blocks.push(text(self.say_text(Text::MoveHow)));
+            self.joining(Some(Action::Join), blocks);
+            vec![
+                button(self.say_text(Text::MoveFirst), Action::Found),
+                main_button(self.say_text(Text::JoinStart), Action::Join),
+            ]
+        } else {
+            self.before_moving(blocks);
+            blocks.push(text(self.say_text(Text::MoveHow)));
+            // Return must not be enough to leave the others.
+            self.joining(None, blocks);
+            vec![
+                button(self.say_text(Text::Cancel), Action::Dismiss),
+                main_button(self.say_text(Text::MoveConfirm), Action::Move),
+            ]
+        };
+        blocks.push(Block::Buttons { buttons });
+    }
+
+    /// What will be different afterwards.
+    fn before_moving(&self, blocks: &mut Vec<Block>) {
+        let Some(status) = &self.status else {
+            return;
+        };
+        if status.group == GroupReport::Revoked {
+            blocks.push(text(self.say_text(Text::MoveRemoved)));
+            return;
+        }
+        blocks.push(text(self.say_text(Text::MoveWhat)));
+        let others = self.devices.iter().filter(|device| device.id != status.id);
+        let items: Vec<_> = others
+            .map(|device| Item {
+                title: line(self.shown_name(device)),
+                ..Item::default()
+            })
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        blocks.push(text(self.say_text(Text::MoveOthers)));
+        blocks.push(Block::List {
+            label: line(self.say_text(Text::MoveOthers)),
+            items,
+        });
+        blocks.push(text(self.old_entry(status)));
+        blocks.push(hint(self.say_text(Text::MoveHint)));
+    }
+
+    /// What the others still list after this computer has got a new identity.
+    fn old_entry(&self, status: &StatusReport) -> String {
+        let device = notes::device(status.id, Some(status.name.as_str()));
+        self.language()
+            .fill(Text::StartOverOld, &[("device", &device)])
     }
 
     fn removing(&self, device: DeviceId, blocks: &mut Vec<Block>) {
@@ -690,6 +786,7 @@ impl Model {
         };
         let expires = self.language().fill(Text::AddExpires, &[("time", &time)]);
         blocks.push(hint(expires));
+        blocks.push(hint(self.say_text(Text::AddSetUp)));
         if let Some(status) = &self.status {
             blocks.push(Block::Details {
                 details: Details {
@@ -972,11 +1069,7 @@ impl Model {
         let status = self.status.as_ref();
         // The others do not list a computer that they have removed.
         if let Some(status) = status.filter(|status| status.group == GroupReport::Member) {
-            let device = notes::device(status.id, Some(status.name.as_str()));
-            let old = self
-                .language()
-                .fill(Text::StartOverOld, &[("device", &device)]);
-            blocks.push(text(old));
+            blocks.push(text(self.old_entry(status)));
         }
         blocks.push(text(self.say_text(Text::StartOverFinal)));
         if self.aftermath(Duration::MAX, blocks) {
@@ -1083,6 +1176,7 @@ impl Model {
             }
             Step::Kind => {
                 blocks.push(text(self.say_text(Text::KindHint)));
+                blocks.push(hint(self.say_text(Text::KindLater)));
                 let join = Action::Setup(Step::Join);
                 vec![
                     main(Text::KindFirst, Action::Found),
@@ -1091,7 +1185,8 @@ impl Model {
                 ]
             }
             Step::Join => {
-                self.joining(blocks);
+                blocks.push(text(self.say_text(Text::JoinHow)));
+                self.joining(Some(Action::Join), blocks);
                 vec![back(Step::Kind), main(Text::JoinStart, Action::Join)]
             }
             Step::Login => {
@@ -1127,14 +1222,14 @@ impl Model {
         });
     }
 
-    fn joining(&self, blocks: &mut Vec<Block>) {
-        blocks.push(text(self.say_text(Text::JoinHow)));
+    /// The fields for a code and an id. `submit` is what Return does in them.
+    fn joining(&self, submit: Option<Action>, blocks: &mut Vec<Block>) {
         blocks.push(Block::Field {
             id: CODE,
             label: line(self.say_text(Text::CodeLabel)),
             value: Line::default(),
             digits: true,
-            submit: Some(Action::Join),
+            submit: submit.clone(),
             change: None,
         });
         blocks.push(Block::Switch {
@@ -1150,7 +1245,7 @@ impl Model {
                 label: line(self.say_text(Text::IdLabel)),
                 value: line(&self.other_id),
                 digits: false,
-                submit: Some(Action::Join),
+                submit,
                 change: None,
             });
         }

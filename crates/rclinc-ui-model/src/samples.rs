@@ -544,6 +544,7 @@ impl Samples {
         all.push(("checked other copy".into(), other.clone()));
         let failed = Input::Checked(Err(self.reason.clone()));
         all.push(("check failed".into(), Self::after(checking, [failed])));
+        self.moving(all);
         let quiet = Input::Answered(Purpose::Refresh, Ok(Response::Events(Vec::new())));
         let quiet = Self::after(model.clone(), [quiet]);
         let quiet = Self::acting(quiet, [Action::Go(Tab::Check)]);
@@ -569,6 +570,89 @@ impl Samples {
         all.push(("quitting".into(), Self::acting(model, [Action::AskQuit])));
         let own = self.connected(self.status(), BY_INTERFACE);
         all.push(("quitting own".into(), Self::acting(own, [Action::AskQuit])));
+    }
+
+    /// Connecting a computer that is set up already to other devices.
+    fn moving(&self, all: &mut Vec<(String, Model)>) {
+        let asked = Self::acting(self.with(|_| {}), [Action::AskMove]);
+        all.push(("moving".into(), asked.clone()));
+        let mut alone = self.with(|status| (status.members, status.online) = (1, 0));
+        let only = self.devices().into_iter().take(1).collect();
+        let only = Input::Answered(Purpose::Refresh, Ok(Response::Peers(only)));
+        alone = Self::after(alone, [only]);
+        let alone = Self::acting(alone, [Action::AskMove]);
+        all.push(("moving alone".into(), alone));
+        let removed = self.with(|status| status.group = GroupReport::Revoked);
+        let devices = Self::acting(removed.clone(), [Action::Go(Tab::Devices)]);
+        all.push(("devices after removal".into(), devices));
+        let removed = Self::acting(removed, [Action::AskMove]);
+        all.push(("moving after removal".into(), removed));
+
+        let other = Self::acting(asked.clone(), [Action::OtherNetwork(true)]);
+        all.push(("moving other network".into(), other.clone()));
+        for (name, code, id) in [("code", "12345", ""), ("id", "123456", "abc")] {
+            let mut fields = text("code", code);
+            fields.extend(text("id", id));
+            let model = Self::after(other.clone(), [Input::Act(Action::Move, fields)]);
+            all.push((format!("moving bad {name}"), model));
+        }
+        let sent = Input::Act(Action::Move, text("code", "123456"));
+        let leaving = Self::after(asked, [sent]);
+        all.push(("moving leaving".into(), leaving.clone()));
+        let failed = Input::StartedOver(Err(self.reason.clone()));
+        let failed = Self::after(leaving.clone(), [failed]);
+        all.push(("moving not started over".into(), failed));
+
+        let status = |group| {
+            let status = StatusReport {
+                group,
+                members: 0,
+                online: 0,
+                ..self.status()
+            };
+            Input::Answered(Purpose::Refresh, Ok(Response::Status(Box::new(status))))
+        };
+        let seen = by_system(OWN_PROGRAM);
+        let started = [
+            Input::StartedOver(Ok(())),
+            Input::Connected { events: 0, seen },
+            status(GroupReport::None),
+        ];
+        let joining = Self::after(leaving, started);
+        all.push(("moving joining".into(), joining.clone()));
+        for problem in [
+            JoinProblem::NobodyFound,
+            JoinProblem::NobodyReachable,
+            JoinProblem::NobodyOpen,
+            JoinProblem::NoDiscovery,
+            JoinProblem::WrongDevice,
+            JoinProblem::WrongCode,
+            JoinProblem::Interrupted,
+            JoinProblem::Refused,
+            JoinProblem::NotPossible,
+        ] {
+            let failed = Input::Answered(Purpose::Join, Err(self.reason.clone()));
+            let why = Response::JoinProblem(Some(problem));
+            let why = Input::Answered(Purpose::JoinProblem, Ok(why));
+            let model = Self::after(joining.clone(), [failed, why]);
+            all.push((format!("moving failed {problem:?}"), model));
+        }
+        let paired = Input::Answered(Purpose::Join, Ok(Response::Paired(device(2))));
+        let paired = Self::after(joining, [paired]);
+        let member = StatusReport {
+            members: 7,
+            ..self.status()
+        };
+        let member = Response::Status(Box::new(member));
+        let arrived = [
+            Input::Answered(Purpose::Refresh, Ok(member)),
+            Input::Answered(Purpose::Refresh, Ok(Response::Peers(self.devices()))),
+        ];
+        let arrived = Self::after(paired.clone(), arrived);
+        all.push(("moved".into(), arrived));
+        let mut waiting = Self::after(paired, [status(GroupReport::Joining(device(2)))]);
+        waiting.handle(Input::Tick, NOW + Duration::from_secs(60));
+        all.push(("moved, but the other is off".into(), waiting));
     }
 
     /// With another copy of rclinc on the computer, or an old one.

@@ -48,6 +48,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::KindHint => "如果已經在另一台電腦設定過 rclinc，請把這台連接過去。",
         Text::KindFirst => "是，這是第一台",
         Text::KindJoin => "不是，連接我的其他裝置",
+        Text::KindLater => "選錯也沒關係，之後可以在「裝置」頁更改。",
         Text::JoinTitle => "連接你的裝置",
         Text::JoinHow => {
             "在已經設定好 rclinc 的電腦上，開啟「裝置」並選「加入新裝置」，再把那裡顯示的六位數字輸入到這裡。"
@@ -85,6 +86,32 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::AddNewCode => "取得新的配對碼",
         Text::AddLater => "以後再說",
         Text::AddFinish => "完成",
+        Text::AddSetUp => {
+            "如果那台電腦已經設定過 rclinc，請在它的「裝置」頁選「把這台連接到我的其他裝置」。"
+        }
+        // Connecting to other devices than before
+        Text::MoveStart => "把這台連接到我的其他裝置",
+        Text::MoveTitle => "連接到我的其他裝置",
+        Text::MoveWhat => {
+            "只有這台電腦會移過去。它會得到新的 ID，最近複製的內容會清除，名稱與設定會保留。"
+        }
+        Text::MoveRemoved => {
+            "這台電腦原本的 ID 已經被移除，不能再使用。它會得到新的 ID，最近複製的內容會清除，名稱與設定會保留。"
+        }
+        Text::MoveOthers => "這些裝置不會跟著過去，之後也不再與這台電腦同步：",
+        Text::MoveHint => {
+            "如果沒有連接其他裝置的是另一台電腦，在那台做比較簡單：在這台選「加入新裝置」，再到那台輸入配對碼。"
+        }
+        Text::MoveHow => {
+            "在要連接過去的那台電腦，開啟「裝置」並選「加入新裝置」，再把那裡顯示的六位數字輸入到這裡。"
+        }
+        Text::MoveConfirm => "離開並連接",
+        Text::MoveRunning => "正在取得新的 ID，接著會連接你的其他裝置，最多需要一分鐘。",
+        Text::MoveLeft => {
+            "這台已經離開原本的裝置，但還沒有連接成功。請在另一台取得新的配對碼，再試一次。"
+        }
+        Text::MoveFirst => "從這台開始",
+        Text::MoveDone => "已經連接到你的其他裝置。",
         // The state in one sentence
         Text::StateStarting => "rclinc 正在啟動",
         Text::StateReconnecting => "正在重新連線到背景服務",
@@ -265,7 +292,9 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::SettingsRestart => "更改最後三項設定時，背景服務會短暫重新啟動。",
         Text::StartOver => "在這台電腦上重新開始",
-        Text::StartOverHint => "適用於已經被移除，或要改為連接其他裝置的電腦。",
+        Text::StartOverHint => {
+            "這台電腦會像剛安裝時一樣重新設定。如果只是要連接其他裝置，請在「裝置」頁選「把這台連接到我的其他裝置」。"
+        }
         Text::StartOverTitle => "要在這台電腦上重新開始嗎？",
         Text::StartOverWhat => {
             "這台電腦會得到新的 ID，必須重新連接你的裝置，它最近複製的內容也會清除。你的其他裝置與設定都不受影響。"
@@ -368,7 +397,7 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
         Trouble::Removed => [
             "這台電腦已被移除",
             "你的另一台裝置移除了它，所以不會再分享任何內容。",
-            "如果要再次使用，請在這台電腦上重新開始。",
+            "如果要再次使用，請把它連接到你的其他裝置，或在這台電腦上重新開始。",
         ],
         Trouble::Clipboard => [
             "rclinc 無法正常使用剪貼簿",
