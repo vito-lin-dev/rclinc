@@ -51,7 +51,8 @@ function Assert-Running([string]$When) {
 }
 function Uninstall([string]$Arguments) {
     Run (Join-Path $folder 'uninstall.exe') $Arguments
-    # It may copy itself elsewhere and go on there.
+    # It may copy itself elsewhere and go on there, also after the programs are gone.
+    Wait-For 'the uninstaller' { -not (Get-Process | Where-Object Path -Like '*\~nsu*') }
     Wait-For 'removing the programs' { -not (Test-Path $rclinc) }
 }
 
