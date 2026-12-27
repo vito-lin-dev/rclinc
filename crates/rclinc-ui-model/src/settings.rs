@@ -147,18 +147,24 @@ impl Settings {
             }
             Change::LocalOnly(on) => {
                 section(&mut document, "discovery")?.insert("dns", value(!on));
-                let relay = section(&mut document, "relay")?;
-                // Whoever has listed relays of their own wants those back.
-                let has_own = relay
-                    .get("urls")
+                // Whoever has listed relays of their own wants those back. Meanwhile, they are
+                // elsewhere, because the background service refuses a list that is not used.
+                let places = [("relay", "urls"), ("gui", "own_relays")];
+                let [from, to] = if on { places } else { [places[1], places[0]] };
+                let list = section(&mut document, from.0)?.remove(from.1);
+                let has_list = list
+                    .as_ref()
                     .and_then(Item::as_array)
                     .is_some_and(|urls| !urls.is_empty());
-                let mode = match (on, has_own) {
+                if let Some(list) = list.filter(|_| has_list) {
+                    section(&mut document, to.0)?.insert(to.1, list);
+                }
+                let mode = match (on, has_list) {
                     (true, _) => "disabled",
                     (false, true) => "custom",
                     (false, false) => "default",
                 };
-                relay.insert("mode", value(mode));
+                section(&mut document, "relay")?.insert("mode", value(mode));
             }
         }
         Ok(document.to_string())
@@ -214,7 +220,7 @@ mod tests {
         let off = Settings::change(text, Change::LocalOnly(true)).unwrap();
         assert!(off.contains("disabled") && off.contains("https://relay.example"));
         let on = Settings::change(&off, Change::LocalOnly(false)).unwrap();
-        assert!(on.contains("\"custom\""), "{on}");
+        assert_eq!(on, text.to_owned() + "\n[discovery]\ndns = true\n\n[gui]\n");
     }
 
     #[test]

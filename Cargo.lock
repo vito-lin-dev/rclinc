@@ -3193,6 +3193,7 @@ dependencies = [
  "rclinc-clipboard",
  "rclinc-core",
  "rclinc-net",
+ "rclinc-ui-model",
  "serde",
  "serde_json",
  "tempfile",

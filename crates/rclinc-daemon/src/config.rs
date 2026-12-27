@@ -100,6 +100,8 @@ pub struct GuiConfig {
     pub language: Option<GuiLanguage>,
     /// Show texts of the history only on request.
     pub hide_previews: bool,
+    /// What `relay.urls` was before the interface turned relays off.
+    pub own_relays: Vec<String>,
 }
 
 /// A language of the graphical interface.
@@ -320,6 +322,39 @@ mod tests {
 
         assert!(network(&format!("[relay]\n{urls}")).is_err());
         assert!(network("[relay]\nmode = \"custom\"").is_err());
+    }
+
+    /// What the interface writes has to let the daemon start.
+    #[test]
+    fn the_settings_of_the_interface_are_valid() {
+        use rclinc_ui_model::{Change, Language, Settings};
+
+        let relays = "[relay]\nmode = \"custom\"\nurls = [\"https://relay.example/\"]\n";
+        for before in ["", "[relay]\nmode = \"default\"\nurls = []\n", relays] {
+            let mut text = before.to_owned();
+            let original = Config::parse(before).unwrap().network().unwrap();
+            for change in [
+                Change::Language(Some(Language::Chinese)),
+                Change::Language(Some(Language::English)),
+                Change::Language(None),
+                Change::HidePreviews(true),
+                Change::Notify(false),
+                Change::Direction(Direction::SendOnly),
+                Change::Direction(Direction::ReceiveOnly),
+                Change::Direction(Direction::Both),
+                Change::LocalOnly(true),
+                // As if it was pressed twice.
+                Change::LocalOnly(true),
+            ] {
+                text = Settings::change(&text, change).unwrap();
+                Config::parse(&text).unwrap().network().unwrap();
+            }
+            let local = Config::parse(&text).unwrap().network().unwrap();
+            assert_eq!((local.dns, local.relay), (false, RelayChoice::Disabled));
+            text = Settings::change(&text, Change::LocalOnly(false)).unwrap();
+            let network = Config::parse(&text).unwrap().network().unwrap();
+            assert_eq!((network.dns, network.relay), (true, original.relay));
+        }
     }
 
     #[test]

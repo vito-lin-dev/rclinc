@@ -20,6 +20,7 @@ publish = false
 
 [workspace.dependencies]
 rclinc-client = { path = "crates/rclinc-client", default-features = false }
+rclinc-ui-model = { path = "crates/rclinc-ui-model" }
 rclinc-core = { path = "crates/rclinc-core" }
 rclinc-clipboard = { path = "crates/rclinc-clipboard" }
 rclinc-net = { path = "crates/rclinc-net" }
