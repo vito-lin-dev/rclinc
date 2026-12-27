@@ -906,7 +906,9 @@ impl Model {
     fn starting_over(&self, blocks: &mut Vec<Block>) {
         blocks.push(title(self.say_text(Text::StartOverTitle)));
         blocks.push(text(self.say_text(Text::StartOverWhat)));
-        if let Some(status) = &self.status {
+        let status = self.status.as_ref();
+        // The others do not list a computer that they have removed.
+        if let Some(status) = status.filter(|status| status.group == GroupReport::Member) {
             let device = notes::device(status.id, Some(status.name.as_str()));
             let old = self
                 .language()

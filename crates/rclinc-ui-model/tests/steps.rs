@@ -665,6 +665,24 @@ fn a_setting_changed_during_a_restart_takes_effect_as_well() {
     assert!(!app.handle(connected).contains(&restart));
 }
 
+/// The others have removed it already.
+#[test]
+fn starting_over_after_a_removal_leaves_nothing_to_remove() {
+    let samples = samples();
+    let old = "(0101010101)";
+    for (group, expected) in [(GroupReport::Member, true), (GroupReport::Revoked, false)] {
+        let status = StatusReport {
+            group: group.clone(),
+            ..samples.status()
+        };
+        let mut app = App::new(samples.connected(status, SERVICE));
+        app.act(Action::AskStartOver);
+        assert_eq!(*app.page(), Page::StartingOver);
+        let page = serde_json::to_string(&app.model.view(NOW)).unwrap();
+        assert_eq!(page.contains(old), expected, "{group:?} {page}");
+    }
+}
+
 /// Not every desktop shows the icon, so everything in its menu is also in the window.
 #[test]
 fn the_window_can_do_what_the_menu_can() {
