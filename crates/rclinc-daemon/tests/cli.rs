@@ -6,10 +6,10 @@ mod support;
 
 use std::process::Stdio;
 
+use rclinc_client::Connection;
 use rclinc_clipboard::platform::ControlListener;
 use rclinc_core::{
     ClipText, Command as EngineCommand, DeviceId, MAX_TEXT_BYTES, PairingCode, Sensitivity,
-    codec::{HEADER_BYTES, decode_payload, encode_frame, payload_length},
 };
 use rclinc_daemon::control::{GroupReport, PairingReport, Request, Response};
 use rclinc_net::MemoryLookup;
@@ -255,17 +255,12 @@ async fn interrupting_pair_start_voids_the_code() {
 /// Takes the place of a daemon at the control channel.
 async fn answer_as_daemon(listener: ControlListener, answer: impl Fn(Request) -> Response) {
     loop {
-        let mut stream = listener.accept().await.unwrap();
-        let mut header = [0; HEADER_BYTES];
-        stream.read_exact(&mut header).await.unwrap();
-        let mut payload = vec![0; payload_length(header, 1024).unwrap()];
-        stream.read_exact(&mut payload).await.unwrap();
-        let response = answer(decode_payload(&payload).unwrap());
-        let frame = encode_frame(&response, 1024).unwrap();
-        stream.write_all(&frame).await.unwrap();
-        stream.flush().await.unwrap();
+        let stream = listener.accept().await.unwrap();
+        let mut connection = Connection::accept(stream).await.unwrap();
+        let response = answer(connection.receive(1024).await.unwrap());
+        connection.send(&response, 1024).await.unwrap();
         // Until the other side has read everything. On Windows, the rest would be lost.
-        let _ = stream.read(&mut header).await;
+        let _ = connection.into_stream().read_u8().await;
     }
 }
 

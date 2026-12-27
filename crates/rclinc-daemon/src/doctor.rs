@@ -8,7 +8,8 @@ use std::{
     path::Path,
 };
 
-use rclinc_clipboard::{Extension, platform::Firewall};
+use rclinc_client::ExtensionReport as Extension;
+use rclinc_clipboard::platform::Firewall;
 use rclinc_core::{DeviceId, Direction};
 use rclinc_net::{NetConfig, RelayChoice};
 

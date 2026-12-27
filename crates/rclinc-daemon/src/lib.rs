@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod background;
+mod changes;
 pub mod cli;
 mod config;
 pub mod control;
@@ -22,6 +23,7 @@ mod report;
 mod reset;
 mod rotation;
 mod service;
+mod subscribers;
 mod terminal;
 
 pub use config::Config;

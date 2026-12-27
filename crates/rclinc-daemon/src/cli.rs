@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
+use rclinc_client::{Client, ClientError};
 use rclinc_clipboard::{
     notify::{self, Notice},
     platform,
@@ -30,8 +31,8 @@ use tracing_subscriber::{
 use crate::{
     Daemon, DaemonSetup, DataDir,
     control::{
-        self, GroupReport, HistoryReport, LoggedEvent, NotifyReport, PairingReport, PeerReport,
-        Request, Response, StatusReport,
+        GroupReport, HistoryReport, LoggedEvent, NotifyReport, PairingReport, PeerReport, Request,
+        Response, StatusReport,
     },
     daemon::{answer_offline, now},
     doctor::{self, DaemonFacts, Facts, Level, Words},
@@ -409,11 +410,10 @@ async fn choose(data_dir: &Path) -> anyhow::Result<()> {
 /// Collects the facts for `doctor` without opening the data directory, which could
 /// convert files or create them.
 async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<()> {
-    let daemon = match control::request(data_dir, &Request::Diagnose).await {
-        Ok(None) => DaemonFacts::NotRunning,
-        Ok(Some(Response::Diagnosis(diagnosis))) => DaemonFacts::Running(diagnosis),
-        Ok(Some(_)) => DaemonFacts::Unclear("an unexpected answer".to_owned()),
-        Err(error) => DaemonFacts::Unclear(format!("{error:#}")),
+    let daemon = match Client::new(data_dir).diagnose().await {
+        Ok(diagnosis) => DaemonFacts::Running(Box::new(diagnosis)),
+        Err(ClientError::NotRunning) => DaemonFacts::NotRunning,
+        Err(error) => DaemonFacts::Unclear(format!("{:#}", anyhow!(error))),
     };
     let control_private = match daemon {
         DaemonFacts::NotRunning => Ok(None),
@@ -603,8 +603,9 @@ fn read_text(input: impl Read) -> anyhow::Result<ClipText> {
 
 /// Asks the running daemon, or works on the files if there is none.
 async fn ask(data_dir: &Path, request: Request) -> anyhow::Result<Response> {
-    if let Some(response) = control::request(data_dir, &request).await? {
-        return Ok(response);
+    match Client::new(data_dir).request(&request).await {
+        Err(ClientError::NotRunning) => {}
+        response => return Ok(response?),
     }
     match DataDir::open(data_dir)? {
         Ok(data_dir) => answer_offline(&data_dir, request),

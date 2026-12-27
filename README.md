@@ -540,6 +540,7 @@ Also good to know:
 | `crates/rclinc-core` | All rules, without any I/O |
 | `crates/rclinc-net` | Connections, membership check, pairing protocol |
 | `crates/rclinc-clipboard` | Clipboard backends and everything else that depends on the platform |
+| `crates/rclinc-client` | Talks to a running daemon, for every other program |
 | `crates/rclinc-daemon` | The program |
 | `gnome-extension` | GNOME Shell extension |
 

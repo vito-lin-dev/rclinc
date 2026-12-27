@@ -1,0 +1,222 @@
+//! A function for every request.
+
+use std::{
+    io,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
+
+use rclinc_clipboard::platform::ControlStream;
+use rclinc_core::{
+    Command, DeviceId, DeviceName, PairingCode, PeerAddr, Selection,
+    codec::{FrameError, HEADER_BYTES, decode_payload, payload_length},
+};
+use thiserror::Error;
+use tokio::{io::AsyncReadExt, time::timeout};
+
+use crate::{
+    connection::{Connection, ConnectionError},
+    protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic},
+    report::{Diagnosis, HistoryReport, LoggedEvent, PairingReport, PeerReport, StatusReport},
+};
+
+/// More than any [`Topic`] needs.
+const MAX_TOPIC_BYTES: usize = 16;
+
+/// Why there is no answer.
+#[derive(Debug, Error)]
+pub enum ClientError {
+    /// There is no daemon.
+    #[error("the daemon is not running")]
+    NotRunning,
+    /// The daemon speaks another version of the control channel. See
+    /// [`ConnectionError::Version`].
+    #[error(transparent)]
+    Version(ConnectionError),
+    /// There may be a daemon, but there is no connection to it.
+    #[error("cannot talk to the daemon")]
+    Unreachable(#[source] io::Error),
+    /// The connection broke, or what arrived makes no sense.
+    #[error("the daemon did not answer properly")]
+    Broken(#[source] ConnectionError),
+    /// It takes too long.
+    #[error("the daemon does not answer")]
+    Timeout,
+    /// The daemon refused the request or could not carry it out, for this reason.
+    #[error("{0}")]
+    Refused(String),
+    /// The answer belongs to another request.
+    #[error("the daemon gave an unexpected answer")]
+    Unexpected,
+}
+
+impl From<ConnectionError> for ClientError {
+    fn from(error: ConnectionError) -> Self {
+        match error {
+            ConnectionError::Version { .. } => Self::Version(error),
+            error => Self::Broken(error),
+        }
+    }
+}
+
+/// Asks the daemon that uses a certain data directory. Every request uses a connection of
+/// its own, so it does not matter if the daemon has been restarted in between.
+#[derive(Debug, Clone)]
+pub struct Client {
+    data_dir: PathBuf,
+}
+
+/// Declares functions that only unwrap the answer.
+macro_rules! requests {
+    ($($(#[$doc:meta])* $name:ident($($argument:ident: $type:ty),*) = $request:expr,
+        $pattern:pat => $value:expr, $result:ty;)*) => {
+        impl Client {
+            $($(#[$doc])*
+            pub async fn $name(&self, $($argument: $type),*) -> Result<$result, ClientError> {
+                match self.request(&$request).await? {
+                    $pattern => Ok($value),
+                    Response::Failed(reason) => Err(ClientError::Refused(reason)),
+                    #[allow(unreachable_patterns)] // only if every answer is fine
+                    _ => Err(ClientError::Unexpected),
+                }
+            })*
+        }
+    };
+}
+
+requests! {
+    /// The id of this device.
+    id() = Request::Id, Response::Id(id) => id, DeviceId;
+    /// Where this device can be reached, as far as it knows.
+    addresses() = Request::Addresses,
+        Response::Addresses { addresses, .. } => addresses, Vec<SocketAddr>;
+    /// The general state.
+    status() = Request::Status, Response::Status(status) => *status, StatusReport;
+    /// All members, including this device.
+    peers() = Request::Peers, Response::Peers(peers) => peers, Vec<PeerReport>;
+    /// The history, newest first, with its texts only if `show` is set.
+    history(show: bool) = Request::History { show },
+        Response::History(entries) => entries, Vec<HistoryReport>;
+    /// The recent events, oldest first.
+    events() = Request::Events, Response::Events(events) => events, Vec<LoggedEvent>;
+    /// Changes something. For [`Command::Copy`], see [`Client::copy`].
+    execute(command: Command) = Request::Command(command), Response::Done => (), ();
+    /// Puts a text from the history into the clipboard again. Returns its length in bytes
+    /// and the beginning of its hash.
+    copy(selection: Selection) = Request::Command(Command::Copy(selection)),
+        Response::Copied { length, hash } => (length, hash), (usize, String);
+    /// Lets one new device in with the returned code.
+    pair_start() = Request::PairStart, Response::PairingCode(code) => code, PairingCode;
+    /// How that is going.
+    pair_status() = Request::PairStatus, Response::Pairing(report) => report, PairingReport;
+    /// Makes the code void.
+    pair_stop() = Request::PairStop, Response::Done => (), ();
+    /// Enters a code that a member shows. Without `peer`, looks for the member on the local
+    /// network. Returns the member that let this device in.
+    pair_join(code: PairingCode, peer: Option<PeerAddr>, name: Option<DeviceName>) =
+        Request::PairJoin { code, peer, name }, Response::Paired(member) => member, DeviceId;
+    /// Ends the daemon.
+    stop() = Request::Stop, Response::Done => (), ();
+    /// What is needed to find out why something does not work.
+    diagnose() = Request::Diagnose, Response::Diagnosis(diagnosis) => *diagnosis, Diagnosis;
+}
+
+impl Client {
+    /// For the daemon that uses `data_dir`, whether it is running or not.
+    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+        }
+    }
+
+    /// Where the daemon has its files.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    /// Sends any request. [`Response::Failed`] is an answer like any other here.
+    pub async fn request(&self, request: &Request) -> Result<Response, ClientError> {
+        let exchange = self.exchange(request);
+        let result = timeout(request.patience() + TIMEOUT, exchange).await;
+        result
+            .map_err(|_| ClientError::Timeout)?
+            .map(|(response, _)| response)
+    }
+
+    /// Asks to be told when something changes. Whatever has changed before this returns is
+    /// not announced, so ask for the state afterwards.
+    pub async fn subscribe(&self) -> Result<Subscription, ClientError> {
+        let exchange = self.exchange(&Request::Subscribe);
+        let result = timeout(TIMEOUT, exchange).await;
+        match result.map_err(|_| ClientError::Timeout)?? {
+            (Response::Done, connection) => Ok(Subscription {
+                stream: connection.into_stream(),
+                received: Vec::new(),
+            }),
+            (Response::Failed(reason), _) => Err(ClientError::Refused(reason)),
+            _ => Err(ClientError::Unexpected),
+        }
+    }
+
+    async fn exchange(&self, request: &Request) -> Result<(Response, Connection), ClientError> {
+        let mut connection = match Connection::open(&self.data_dir).await {
+            Ok(connection) => connection?,
+            Err(error) => {
+                return Err(match error.kind() {
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+                        ClientError::NotRunning
+                    }
+                    _ => ClientError::Unreachable(error),
+                });
+            }
+        };
+        connection.send(request, MAX_REQUEST_BYTES).await?;
+        let response = connection.receive(MAX_RESPONSE_BYTES).await?;
+        Ok((response, connection))
+    }
+}
+
+/// A connection on which the daemon tells what has changed. Dropping it ends it.
+#[derive(Debug)]
+pub struct Subscription {
+    stream: ControlStream,
+    /// Bytes that have arrived but do not make a whole message yet.
+    received: Vec<u8>,
+}
+
+impl Subscription {
+    /// Waits for the next change. Nothing is lost if this is cancelled.
+    ///
+    /// An error means that there will be no more, because the daemon has ended or this side
+    /// was too slow. Then subscribe again and ask for the state.
+    pub async fn next(&mut self) -> Result<Topic, ClientError> {
+        loop {
+            if let Some(topic) = self.take().map_err(ConnectionError::from)? {
+                return Ok(topic);
+            }
+            let mut chunk = [0; 64];
+            match self.stream.read(&mut chunk).await {
+                Ok(0) => {
+                    let end = io::Error::from(io::ErrorKind::UnexpectedEof);
+                    return Err(ConnectionError::from(end).into());
+                }
+                Ok(length) => self.received.extend(&chunk[..length]),
+                Err(error) => return Err(ConnectionError::from(error).into()),
+            }
+        }
+    }
+
+    /// Takes a message out of what has arrived.
+    fn take(&mut self) -> Result<Option<Topic>, FrameError> {
+        let Some((header, rest)) = self.received.split_first_chunk::<HEADER_BYTES>() else {
+            return Ok(None);
+        };
+        let length = payload_length(*header, MAX_TOPIC_BYTES)?;
+        let Some(payload) = rest.get(..length) else {
+            return Ok(None);
+        };
+        let topic = decode_payload(payload)?;
+        self.received.drain(..HEADER_BYTES + length);
+        Ok(Some(topic))
+    }
+}

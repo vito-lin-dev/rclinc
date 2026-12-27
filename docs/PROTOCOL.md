@@ -4,7 +4,7 @@ What the code does today, for `rclinc/sync/1` and `rclinc/pair/1`. If this docum
 the code disagree, the code is right and this is a bug. There is no release yet, and no
 promise that later versions stay compatible.
 
-The control channel between the command line and the daemon is not described here. It is
+The control channel between other programs and the daemon is not described here. It is
 local, private to one user and can change with every version. Scripts use the output
 described in [JSON.md](JSON.md).
 

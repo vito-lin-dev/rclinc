@@ -1,0 +1,27 @@
+[package]
+name = "rclinc-client"
+description = "Talks to a running rclinc daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["connection"]
+# Without it, only the types of requests and answers are left, which need neither the
+# operating system nor a runtime.
+connection = ["dep:rclinc-clipboard", "dep:tokio", "dep:zeroize"]
+
+[dependencies]
+rclinc-clipboard = { workspace = true, optional = true }
+rclinc-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"], optional = true }
+zeroize = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

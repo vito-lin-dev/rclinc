@@ -205,7 +205,10 @@ mod tests {
     use rclinc_clipboard::platform::ControlListener;
 
     use super::*;
-    use crate::control::{self, Request, Response};
+    use crate::{
+        control::{self, Request, Response},
+        subscribers::Subscribers,
+    };
 
     /// A device that has been in use, without a daemon.
     fn device() -> (tempfile::TempDir, DeviceId) {
@@ -300,7 +303,7 @@ mod tests {
         // It agrees to stop, but does not.
         let listener = ControlListener::bind(directory.path()).await.unwrap();
         let (sender, mut requests) = tokio::sync::mpsc::channel(4);
-        let server = tokio::spawn(control::serve(listener, sender));
+        let server = tokio::spawn(control::serve(listener, sender, Subscribers::default()));
         let answers = tokio::spawn(async move {
             while let Some((request, answer)) = requests.recv().await {
                 let _ = answer.send(match request {

@@ -23,6 +23,7 @@ use tokio::{
 
 use crate::{
     DataDir,
+    changes::{Devices, Snapshot},
     control::{
         self, ClipboardReport, Diagnosis, PairingReport, PendingRequest, RelayReport, Request,
         Response, StatusReport,
@@ -30,11 +31,16 @@ use crate::{
     events::EventLog,
     notices::{self, Limiter},
     report,
+    subscribers::Subscribers,
 };
 
 /// The system clock can be changed, and sleeping stands still on some systems while
 /// the computer sleeps. So a pause looks at the clock at least this often.
 const CLOCK_CHECK: Duration = Duration::from_secs(5);
+
+/// The state of the clipboard and the path of a connection change without telling us. As
+/// long as somebody is watching, we look this often.
+const CHANGE_CHECK: Duration = Duration::from_secs(1);
 
 /// Creates the clipboard backend once the receiver of its reports is known.
 pub type ClipboardFactory = Box<dyn FnOnce(OnChange) -> Box<dyn ClipboardBackend> + Send>;
@@ -92,8 +98,13 @@ impl Daemon {
         let clipboard = clipboard(Arc::new(move |change| {
             let _ = from_backend.send(FromClipboard::Changed(change));
         }));
+        let subscribers = Subscribers::default();
         let (request_sender, requests) = mpsc::channel(16);
-        let server = tokio::spawn(control::serve(listener, request_sender));
+        let server = tokio::spawn(control::serve(
+            listener,
+            request_sender,
+            subscribers.clone(),
+        ));
         let (stop, stopped) = oneshot::channel();
 
         let running = Running {
@@ -112,10 +123,14 @@ impl Daemon {
             joins: JoinSet::new(),
             peers: Peers::default(),
             started: Instant::now(),
+            subscribers,
+            announced: None,
         };
         tracing::info!(id = %running.engine.id(), "daemon started");
         let task = tokio::spawn(async move {
+            let subscribers = running.subscribers.clone();
             let (data_dir, result) = running.run(net_events, changes, requests, stopped).await;
+            subscribers.close();
             server.abort();
             let _ = server.await;
             // The socket is gone. Giving up the lock any earlier would let us
@@ -191,6 +206,9 @@ struct Running {
     sponsoring: Option<Sponsoring>,
     /// An attempt to pair by entering a code. At most one.
     joins: JoinSet<Joined>,
+    subscribers: Subscribers,
+    /// What the subscribers know, if there are any.
+    announced: Option<Snapshot>,
 }
 
 /// How an attempt to pair by entering a code has ended.
@@ -232,6 +250,7 @@ impl Running {
             if step.is_err() {
                 break step;
             }
+            self.announce_changes();
             let pause = self.engine.pause();
             step = tokio::select! {
                 _ = &mut stopped => break Ok(()),
@@ -249,6 +268,7 @@ impl Running {
                     summary.into_iter().for_each(|notice| self.notifier.send(notice));
                     Ok(())
                 }
+                () = tokio::time::sleep(CHANGE_CHECK), if self.announced.is_some() => Ok(()),
                 Some(joined) = self.joins.join_next() => self.on_joined(joined),
                 Some((request, sender)) = requests.recv() => match request {
                     Request::PairJoin { code, peer, name } => {
@@ -273,6 +293,44 @@ impl Running {
         self.network.shutdown().await;
         tracing::info!("daemon stopped");
         (self.data_dir, result)
+    }
+
+    /// Tells the subscribers what has changed since the last time.
+    fn announce_changes(&mut self) {
+        if self.subscribers.is_empty() {
+            self.announced = None;
+            return;
+        }
+        let now = self.snapshot();
+        if let Some(before) = &self.announced {
+            for topic in before.changes(&now) {
+                self.subscribers.announce(topic);
+            }
+        }
+        self.announced = Some(now);
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let status = self.status();
+        let mut peers = status.peers;
+        for path in peers.iter_mut().filter_map(|peer| peer.path.as_mut()) {
+            // It is different every time.
+            path.rtt = Duration::ZERO;
+        }
+        let items = self.engine.history().items().iter();
+        Snapshot {
+            history: items.map(|item| item.ts).collect(),
+            devices: Devices {
+                name: status.name,
+                group: status.group,
+                peers,
+                public_blocked: status.public_blocked,
+            },
+            sync: (status.direction, status.pause),
+            clipboard: self.clipboard.status(),
+            events: self.events.count,
+            pairing: self.sponsoring.as_ref().map(|it| it.report(Instant::now())),
+        }
     }
 
     /// Remembers what happened and tells the user if it matters.
@@ -533,7 +591,7 @@ impl Running {
         };
         let path_to = |peer| self.network.path(peer);
         let mut status = report::status(&self.engine, Some(clipboard), path_to);
-        status.notifications = Some(self.notifier.status().into());
+        status.notifications = Some(report::notifications(self.notifier.status()));
         status.public_blocked = self.network.public_dns() == Some(false) || self.lacks_relay();
         status
     }
@@ -562,7 +620,7 @@ impl Running {
             relays: relays
                 .map(|(url, connected)| RelayReport { url, connected })
                 .collect(),
-            extension: self.clipboard.status().extension,
+            extension: self.clipboard.status().extension.map(report::extension),
             counter: self.engine.persistent_state().counter,
         }
     }
@@ -579,6 +637,8 @@ impl Running {
                 addresses: self.network.addresses(),
             },
             Request::Events => Response::Events(self.events.to_vec()),
+            // The control channel does the rest.
+            Request::Subscribe => Response::Done,
             Request::PairStart => self.start_sponsoring(),
             Request::PairStatus => Response::Pairing(self.pairing_report()),
             Request::PairStop => {
@@ -657,7 +717,8 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         | Request::PairStop
         | Request::PairJoin { .. }
         | Request::Stop
-        | Request::Diagnose => {
+        | Request::Diagnose
+        | Request::Subscribe => {
             Response::Failed("the daemon is not running; start it with `rclinc daemon`".to_owned())
         }
     }

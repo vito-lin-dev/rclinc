@@ -9,16 +9,14 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use rclinc_client::{Client, ClientError, ConnectionError};
 use rclinc_clipboard::{
     platform,
     service::{Check, CommandLine, Service, Step, is_build_output, lasting_path},
 };
 
+use crate::DataDir;
 use crate::rotation::EXPLANATION;
-use crate::{
-    DataDir,
-    control::{self, Request},
-};
 
 /// How long the daemon may take to start or to stop.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(20);
@@ -264,7 +262,7 @@ impl Running {
 /// Asks the daemon to end and waits for that. Fine if there is none.
 pub(crate) async fn stop_daemon(data_dir: &Path, patience: Duration) -> anyhow::Result<()> {
     // The connection may break before the answer arrives.
-    let _ = control::request(data_dir, &Request::Stop).await;
+    let _ = Client::new(data_dir).stop().await;
     if !wait_until(patience, async || !is_running(data_dir).await).await {
         bail!("the daemon does not stop");
     }
@@ -320,9 +318,12 @@ fn refuse_other_data_dir(service: &Service) -> anyhow::Result<()> {
 }
 
 pub(crate) async fn is_running(data_dir: &Path) -> bool {
-    // Any answer will do, and a daemon that is just ending may fail to give one.
-    let answer = control::request(data_dir, &Request::Id).await;
-    matches!(answer, Ok(Some(_)))
+    // Any answer will do, even that it speaks another version, and a daemon that is just ending may fail to give one.
+    match Client::new(data_dir).id().await {
+        Ok(_) => true,
+        Err(ClientError::Version(ConnectionError::Version { other })) => other.is_some(),
+        Err(_) => false,
+    }
 }
 
 async fn remove(service: &Service) -> anyhow::Result<()> {

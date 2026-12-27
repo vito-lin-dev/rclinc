@@ -545,3 +545,27 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   contains `\r\n` would pass for a new copy and be sent again. The sequence number tells our own
   write from others. If something puts the same content there once more, which changes the
   number, the content is compared. Only another text ends this.
+
+## Phase 5
+
+- **The types of the control channel need neither a runtime nor the operating system.** The
+  feature `connection` of `rclinc-client` adds what does. So `rclinc-ui-model` can use the
+  same types without depending on tokio (D55).
+- **Both sides of the control channel first send `rclinc` and a number of two bytes.** A daemon
+  from before that takes it for the length of a request, finds it too large and hangs up,
+  which the client then reports as a daemon that is too old. The message says which side to
+  update. The version goes up with every change of a request or an answer, because postcard
+  does not describe itself.
+- **A daemon that speaks another version counts as running** where the program only wants to
+  know that, for example before it sets up the service.
+- **What changed is found by comparing the state after every step of the daemon**, not by
+  announcing it wherever it may change, so nothing can be forgotten. This only happens while
+  somebody is subscribed, and then also once a second, because the state of the clipboard and
+  the path of a connection change without any step.
+- **The time a message takes to a device and back is no change.** It is different every time.
+- **At most 8 subscribers, and 64 announcements waiting for each.** One graphical interface
+  needs one. Whoever is cut off subscribes again and asks for the state.
+- **An announcement has five bytes: a length and the number of the topic.** There is no field
+  that could carry a text by mistake.
+- **The part of a test in `cli.rs` that plays a daemon exchanges versions now.** It reads and
+  writes the control channel itself. What the test expects has not changed.

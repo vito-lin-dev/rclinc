@@ -512,3 +512,13 @@ runs on the CI, still expected the complete log.
   corrections before the release. `scripts/check.sh` passes on it.
 - Tests on the CI (run 52040598517), as passed and ignored: macOS 340 and 9, Linux 337 and 11,
   Windows 320 and 12.
+
+## G1 Subscriptions and `rclinc-client`
+
+- `rclinc-client` has the types of the control channel, a function for each request, and
+  `Client::subscribe`. The command line uses it.
+- Both sides exchange the version of the control channel when they connect.
+- The daemon tells subscribers which kind of thing has changed: history, devices, sync state,
+  clipboard, events or pairing. Subscribers that do not read are cut off.
+- `tests/subscription.rs` checks every kind, the bytes that are sent, the limit, and that
+  neither other subscribers nor the synchronisation notice one that is stuck.

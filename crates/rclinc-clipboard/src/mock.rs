@@ -21,6 +21,7 @@ struct Shared {
     on_change: Mutex<Option<OnChange>>,
     /// Reported when the backend catches up.
     unnoticed: Mutex<Option<ClipboardChange>>,
+    problem: Mutex<Option<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -50,6 +51,11 @@ impl MockClipboard {
         let text = ClipText::new(text);
         self.0.content.send_replace(Some(text.clone()));
         *lock(&self.0.unnoticed) = Some(ClipboardChange { text, sensitivity });
+    }
+
+    /// From now on the backend says that it works only partially.
+    pub fn degrade(&self, reason: &str) {
+        *lock(&self.0.problem) = Some(reason.to_owned());
     }
 
     /// The present content.
@@ -101,7 +107,10 @@ impl ClipboardBackend for MockClipboard {
     fn status(&self) -> BackendStatus {
         BackendStatus {
             name: "mock",
-            health: Health::Good,
+            health: match lock(&self.0.problem).clone() {
+                None => Health::Good,
+                Some(reason) => Health::Degraded(reason),
+            },
             extension: None,
         }
     }
