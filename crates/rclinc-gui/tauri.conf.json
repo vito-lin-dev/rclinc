@@ -17,6 +17,7 @@
         "minWidth": 320,
         "minHeight": 400,
         "center": true,
+        "theme": "Light",
         "visible": false,
         "incognito": true,
         "devtools": false,

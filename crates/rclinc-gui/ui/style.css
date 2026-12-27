@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --text: #1c1917;
   --quiet: #57534e;
   --back: #fafaf9;
@@ -14,22 +14,6 @@
   font: 14px/1.5 system-ui, sans-serif;
   color: var(--text);
   background: var(--back);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #f5f5f4;
-    --quiet: #a8a29e;
-    --back: #1c1917;
-    --card: #292524;
-    --line: #57534e;
-    --main: #2dd4bf;
-    --on-main: #042f2e;
-    --good: #4ade80;
-    --busy: #93c5fd;
-    --paused: #fbbf24;
-    --bad: #fca5a5;
-  }
 }
 
 * {
