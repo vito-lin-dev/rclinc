@@ -181,7 +181,7 @@ pub(crate) async fn status(data_dir: &Path, dry_run: bool) -> anyhow::Result<Str
     if dry_run {
         let check = match service.installed() {
             Check::File(path) => format!("look for {}", path.display()),
-            Check::Succeeds(command) => format!("run {command}"),
+            Check::Value(key, name) => format!("look for {name} in {key}"),
         };
         return Ok(format!(
             "{check}\nask the daemon for {} whether it is running\n",
@@ -342,13 +342,7 @@ fn definition(service: &Service) -> anyhow::Result<Option<String>> {
         // Also a link that leads nowhere is in the way.
         Check::File(path) if path.symlink_metadata().is_err() => return Ok(None),
         Check::File(path) => fs::read(path).unwrap_or_default(),
-        Check::Succeeds(command) => {
-            let output = output(&command)?;
-            if !output.status.success() {
-                return Ok(None);
-            }
-            output.stdout
-        }
+        Check::Value(key, name) => return Ok(platform::registry_value(key, name)?),
     };
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }

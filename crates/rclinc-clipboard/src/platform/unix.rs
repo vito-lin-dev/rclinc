@@ -32,6 +32,11 @@ pub fn service_manager() -> io::Result<Manager> {
     Ok(Manager::Launchd { user })
 }
 
+/// Only Windows has a registry.
+pub fn registry_value(_key: &str, _name: &str) -> io::Result<Option<String>> {
+    Ok(None)
+}
+
 /// Starts a program that goes on when this one has ended.
 pub fn start_in_background(program: &Path, arguments: &[String]) -> io::Result<()> {
     let mut command = Command::new(program);

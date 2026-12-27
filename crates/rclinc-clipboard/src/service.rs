@@ -97,8 +97,8 @@ pub enum Step {
 pub enum Check {
     /// This file exists.
     File(PathBuf),
-    /// This command succeeds.
-    Succeeds(CommandLine),
+    /// The registry of Windows has a value with this name below this key.
+    Value(&'static str, &'static str),
 }
 
 /// Why there is no way to do it.
@@ -199,10 +199,9 @@ impl Service {
             }
             Manager::Systemd => vec![Step::Run(command("systemctl", &["--user", "start", UNIT]))],
             Manager::RunKey => {
-                // `reg` prints other letters in an encoding that depends on the computer.
                 let mut quoted = definition.split('"').skip(1);
                 let program = match quoted.next() {
-                    Some(program) if definition.is_ascii() => program.to_owned(),
+                    Some(program) if is_exact(definition) => program.to_owned(),
                     _ => text(&self.launcher())?.to_owned(),
                 };
                 vec![Step::Start(CommandLine {
@@ -219,14 +218,12 @@ impl Service {
         match &self.manager {
             Manager::Launchd { .. } => Check::File(self.agent()),
             Manager::Systemd => Check::File(self.unit()),
-            Manager::RunKey => {
-                Check::Succeeds(command("reg", &["query", RUN_KEY, "/v", RUN_VALUE]))
-            }
+            Manager::RunKey => Check::Value(RUN_KEY, RUN_VALUE),
         }
     }
 
     /// Whether the definition that is installed starts the daemon for our data directory.
-    /// `definition` is the content of the file, or what the command printed. Nothing if
+    /// `definition` is the content of the file, or the value in the registry. Nothing if
     /// that cannot be told, as for many that were written by hand.
     pub fn is_ours(&self, definition: &str) -> Option<bool> {
         let named = |ours: Result<String, ServiceError>| {
@@ -241,11 +238,10 @@ impl Service {
             Manager::Systemd if definition.contains("--data-dir \"/") => {
                 named(in_unit_quotes(data_dir).map(|path| format!("--data-dir \"{path}\"")))
             }
-            // `reg` prints other letters in an encoding that depends on the computer.
-            Manager::RunKey if definition.is_ascii() && definition.matches('"').count() == 4 => {
+            Manager::RunKey if is_exact(definition) && definition.matches('"').count() == 4 => {
                 let path = data_dir.to_str()?.trim_end_matches('\\');
-                let ours = format!("\" \"{path}\"").to_ascii_lowercase();
-                Some(definition.to_ascii_lowercase().contains(&ours))
+                let ours = format!("\" \"{path}\"").to_lowercase();
+                Some(definition.to_lowercase().contains(&ours))
             }
             _ => None,
         }
@@ -257,7 +253,7 @@ impl Service {
     ///
     /// Stopping the service of another directory would be worse than overlooking ours, whose
     /// daemon ends when it is asked. On Windows, only the daemon of our directory is stopped
-    /// and started anyway, and paths with other letters are never recognised.
+    /// and started anyway.
     pub fn is_probably_ours(&self, definition: &str, is_default: bool, is_running: bool) -> bool {
         let is_harmless = match self.manager {
             Manager::RunKey => is_running,
@@ -456,6 +452,11 @@ pub fn is_build_output(program: &Path) -> bool {
         && (is(parents.next(), &["target"]) || is(parents.next(), &["target"]))
 }
 
+/// Whether nothing of a definition was lost when it was read.
+fn is_exact(definition: &str) -> bool {
+    !definition.contains(char::REPLACEMENT_CHARACTER)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,6 +567,22 @@ mod tests {
         let expected = [Step::Run(command("reg", &delete)), Step::StopDaemon];
         assert_eq!(service.uninstall(), expected);
         assert!(service.companion().is_some());
+    }
+
+    #[test]
+    fn a_service_with_letters_of_any_language_is_recognised() {
+        let windows = service(
+            Manager::RunKey,
+            "C:/rclinc.exe",
+            r"C:\Users\王小明 Ü\rclinc",
+        );
+        let value =
+            "\"C:\\Users\\王小明 Ü\\rclinc-background.exe\" \"c:\\users\\王小明 ü\\rclinc\"";
+        assert_eq!(windows.is_ours(value), Some(true));
+        assert_eq!(windows.is_ours(&value.replace('小', "大")), Some(false));
+        let program = "C:\\Users\\王小明 Ü\\rclinc-background.exe";
+        let start = command(program, &[r"C:\Users\王小明 Ü\rclinc"]);
+        assert_eq!(windows.start(value).unwrap(), [Step::Start(start)]);
     }
 
     #[test]

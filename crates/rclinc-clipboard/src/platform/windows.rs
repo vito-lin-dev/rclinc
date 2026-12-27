@@ -19,9 +19,13 @@ use interprocess::{
     os::windows::local_socket::ListenerOptionsExt,
 };
 use sha2::{Digest, Sha256};
+use widestring::U16CString;
 use windows_sys::Win32::{
-    Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation},
-    System::Threading::CREATE_NO_WINDOW,
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HANDLE_FLAG_INHERIT, SetHandleInformation},
+    System::{
+        Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW},
+        Threading::CREATE_NO_WINDOW,
+    },
 };
 
 use super::Firewall;
@@ -36,6 +40,47 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// What starts programs at login.
 pub fn service_manager() -> io::Result<Manager> {
     Ok(Manager::RunKey)
+}
+
+/// Reads a text from the registry. `key` begins with `HKCU\`, the part of the user. Nothing if
+/// there is no such value.
+///
+/// The command `reg` prints texts in an encoding that lacks letters of other languages, and
+/// they are part of many user names.
+pub fn registry_value(key: &str, name: &str) -> io::Result<Option<String>> {
+    let key = key
+        .strip_prefix(r"HKCU\")
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let (key, name) = (wide(key)?, wide(name)?);
+    // For all paths, which cannot be longer, and for two of them.
+    let mut value = vec![0_u16; 1 << 16];
+    let mut bytes = u32::try_from(size_of_val(value.as_slice())).unwrap_or(u32::MAX);
+    // SAFETY: both names end with a zero, `bytes` is the size of `value`, and all of them live
+    // until the call returns. It writes no more than that and always ends with a zero.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            value.as_mut_ptr().cast(),
+            &raw mut bytes,
+        )
+    };
+    match result {
+        ERROR_SUCCESS => {
+            let value = value.split(|unit| *unit == 0).next().unwrap_or_default();
+            Ok(Some(String::from_utf16_lossy(value)))
+        }
+        ERROR_FILE_NOT_FOUND => Ok(None),
+        error => Err(io::Error::from_raw_os_error(error.cast_signed())),
+    }
+}
+
+/// For functions of Windows, which look for a zero at the end.
+fn wide(text: &str) -> io::Result<U16CString> {
+    U16CString::from_str(text).map_err(io::Error::other)
 }
 
 /// Starts a program that goes on when this one has ended.
