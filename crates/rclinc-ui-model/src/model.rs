@@ -83,6 +83,9 @@ pub struct Model {
     was_connected: bool,
     started: bool,
     since: Option<Duration>,
+    /// Whether a setting has changed while the background service was starting, which may
+    /// have read the one before.
+    has_new_settings: bool,
 
     pub(crate) status: Option<StatusReport>,
     /// All devices, including this one.
@@ -139,6 +142,7 @@ impl Model {
             was_connected: false,
             started: false,
             since: None,
+            has_new_settings: false,
             status: None,
             devices: Vec::new(),
             copies: Vec::new(),
@@ -223,6 +227,9 @@ impl Model {
                 self.seen = seen;
                 (self.was_connected, self.started, self.since) = (true, false, None);
                 (self.next_event, self.is_mute) = (events, false);
+                if std::mem::take(&mut self.has_new_settings) {
+                    return self.restart(now);
+                }
                 [
                     Topic::Devices,
                     Topic::History,
@@ -377,7 +384,11 @@ impl Model {
             self.revealed.clear();
             return vec![Effect::Ask(Purpose::Refresh, self.ask_history())];
         }
-        if !change.needs_restart() || self.link != Link::Up {
+        if !change.needs_restart() {
+            return Vec::new();
+        }
+        if self.link != Link::Up {
+            self.has_new_settings = true;
             return Vec::new();
         }
         self.restart(now)

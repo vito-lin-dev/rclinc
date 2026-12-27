@@ -590,6 +590,23 @@ fn settings_are_saved_and_used() {
     assert_eq!(app.model.view(NOW).language, "zh-Hant");
 }
 
+/// The background service may have read the settings before the second change.
+#[test]
+fn a_setting_changed_during_a_restart_takes_effect_as_well() {
+    let mut app = App::running(SERVICE);
+    let saved = |change| Input::Saved(change, Ok(Settings::default()));
+    let restart = Effect::Restart(Owner::System);
+    let first = app.handle(saved(Change::Direction(Direction::SendOnly)));
+    assert!(first.contains(&restart));
+    assert_eq!(app.handle(saved(Change::LocalOnly(true))), []);
+    let connected = Input::Connected {
+        events: 0,
+        seen: SERVICE,
+    };
+    assert!(app.handle(connected.clone()).contains(&restart));
+    assert!(!app.handle(connected).contains(&restart));
+}
+
 /// Not every desktop shows the icon, so everything in its menu is also in the window.
 #[test]
 fn the_window_can_do_what_the_menu_can() {
