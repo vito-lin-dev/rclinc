@@ -75,11 +75,11 @@ To add another computer later, choose "Add a device" under "Devices".
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Virtual machine |
 | `service install`, starting at login | Real devices | Real devices | Real service on CI | Virtual machine |
 | `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests |
-| Desktop notifications | Real devices: the one of `doctor --notify` | Real devices: the one of `doctor --notify` | Real message bus on CI | Virtual machine, only from the graphical interface |
+| Desktop notifications | Real devices | Real devices | Real message bus on CI | Virtual machine, only from the graphical interface |
 | `reset`, `pair join --name` | Test devices on one Mac | Only automated tests | Only automated tests | Only automated tests |
 | Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Graphical interface | Only automated tests | Only automated tests | Only automated tests | Virtual machine |
+| Graphical interface | Real devices | Real devices, one computer | Only automated tests | Virtual machine |
 | Homebrew formula, downloads of a release | Nobody has tried them | – | Nobody has tried them | Nobody has tried them |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
@@ -98,12 +98,17 @@ To add another computer later, choose "Add a device" under "Devices".
 - **Windows has not been used on a physical computer yet.** One attempt, on a computer managed
   by a company, ended before pairing: its security software cut the connection to iroh's
   public DNS service.
+- **The graphical interface on macOS and Linux:** on 2026-12-27, the owner tried the installers
+  of `4bd71d7` on a Mac with Apple silicon and on Ubuntu with GNOME 46: installing and
+  opening it, using the background service that was already there, the icon, recent copies,
+  pausing and resuming, closing and opening the window, synchronising after quitting, the
+  first setup, a wrong code, notifications, removing a device, "Check", and coming back
+  after logging in again. **The icon was seen on this one computer with GNOME.** That does not
+  mean that every GNOME shows it.
 - **The graphical interface on Windows:** on 2026-12-27, in the same virtual machine: the
   installer, the first setup in both ways, every page, the icon, notifications, starting at
   login and an update. The AI that helps to develop rclinc did this and looked at the screen;
-  no person has yet. The other device was a second rclinc in that machine. On macOS and
-  Linux, nobody has, but the CI shows every page in a real window and reads its text. It is
-  not known whether GNOME shows the icon.
+  no person has yet. The other device was a second rclinc in that machine.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
   the test. On real devices, every connection was direct, so nobody has seen texts travel

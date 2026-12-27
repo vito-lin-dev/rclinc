@@ -73,8 +73,14 @@ for people who use the command line.
   service running.
 - **It is off:** the app runs the service while it is open, and ends it when you quit.
 - **You already use rclinc from the command line:** the app works with your service and does not
-  set up a second one. "Check" says which copy is in use. After an update, both have to be
-  the same version.
+  set up a second one. "Check" says which copy is in use.
+- **That copy is too old, or you no longer want it:** choose "Use the version in this app" in the
+  settings or next to the message. The app first says what will happen. Then the service starts
+  the `rclinc` of the app, now and at every login. The ID of the computer, the settings and
+  your devices stay; only the recent copies are cleared. The other copy is not deleted. This
+  is not possible while the app runs from the disk image or an AppImage, because the service would
+  point to a place that does not stay. The same in a terminal, with the `rclinc` that the
+  service shall use: `rclinc service install --replace`.
 
 Settings are in `config.toml`, see [the README](../README.md#settings). The app changes single
 lines and leaves your comments alone.
@@ -86,9 +92,9 @@ the arrow. Its menu can open the window, pause and resume, and quit.
 
 On Linux, the desktop has to support icons of this kind (StatusNotifierItem or AppIndicator),
 and the library `libayatana-appindicator3` has to be there; the Debian package asks for it.
-**On GNOME, do not count on it:** we have found no official statement about when GNOME shows
-such icons, and nobody has tried it with rclinc yet. Without the icon, start rclinc again to
-get the window back; everything in the menu is also in the window.
+**On GNOME, do not count on it:** it was there on the one computer where it was tried, Ubuntu with
+GNOME 46, but we have found no official statement about when GNOME shows such icons. Without the
+icon, start rclinc again to get the window back; everything in the menu is also in the window.
 
 ## Notifications
 
