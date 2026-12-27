@@ -7,6 +7,8 @@ copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 mkdir -p "$copy/packaging"
 cp -R scripts Cargo.toml "$copy"
+mkdir -p "$copy/crates/rclinc-gui"
+cp crates/rclinc-gui/Cargo.toml "$copy/crates/rclinc-gui"
 cp -R packaging/homebrew "$copy/packaging"
 cd "$copy"
 formula=packaging/homebrew/rclinc.rb
@@ -32,6 +34,12 @@ done
 # As Windows may check it out.
 sed "s/\$/$(printf '\r')/" Cargo.toml > crlf && mv crlf Cargo.toml
 [ "$(scripts/version.sh "v$version")" = "$version" ] || fail "line ends of Windows matter"
+
+gui=crates/rclinc-gui/Cargo.toml
+cp "$gui" before
+sed 's/^version = .*/version = "9.9.9"/' before > "$gui"
+! scripts/version.sh 2> /dev/null || fail "the interface may have another version"
+mv before "$gui"
 
 original=$(cat "$formula")
 # shasum of these five bytes is known.

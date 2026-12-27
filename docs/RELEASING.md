@@ -153,6 +153,6 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 
 ## 5. 之後的每個版本
 
-1. 更改 `Cargo.toml` 的版本，`CHANGELOG.md` 加上一節。`0.1` 到 `0.2` 才可以改變協定或 `state` 的格式，見 CHANGELOG 開頭。
+1. 更改 `Cargo.toml` 與 `crates/rclinc-gui/Cargo.toml` 的版本，兩者必須相同，`CHANGELOG.md` 加上一節。`0.1` 到 `0.2` 才可以改變協定或 `state` 的格式，見 CHANGELOG 開頭。
 2. `state` 的格式有改變時，先以舊版產生夾具：`scripts/make-state-fixture.sh`。
 3. 重複第 1 到 3 節，再執行 `scripts/update-formula.sh <標籤>`，把 formula 複製到 tap。
