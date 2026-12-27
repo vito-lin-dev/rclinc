@@ -84,6 +84,7 @@ Assert-Running 'after the update'
 'an update keeps the service'
 
 Uninstall '/S'
+if (-not (Test-Path (Join-Path $settings 'identity.key'))) { throw 'the key is gone' }
 if ((Get-Entry rclinc) -or (Get-Entry $interface)) { throw 'something still starts at login' }
 if (Get-Process rclinc, rclinc-background -ErrorAction SilentlyContinue) {
     throw 'the daemon is still running'
@@ -110,4 +111,10 @@ if ((Get-Process rclinc).Id -ne $process) { throw 'the service of another copy w
 Assert-Running 'if it belongs to another copy'
 & $rclinc service uninstall
 'the service of another copy is left alone'
+
+Install
+$rclinc = $ours
+Uninstall '/S /DELETEAPPDATA'
+if (Test-Path $settings) { throw 'the data is still there' }
+'the data is removed on request'
 exit 0

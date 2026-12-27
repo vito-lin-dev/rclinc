@@ -5,6 +5,7 @@
 ; - To update, the installer of Tauri suggests to run the uninstaller of the old version, which
 ;   must not turn off starting at login. The uninstaller leaves a note then, and the installer
 ;   turns it on again.
+; - Keys and settings only go if the user chooses that in the uninstaller.
 ; - A service of an rclinc that was installed in another way is left alone. Its entry has the
 ;   name that Tauri uses for the app itself, and removes.
 
@@ -108,5 +109,10 @@ Var RclincText
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $RclincWhose == "other"
     WriteRegStr HKCU "${RCLINC_RUN}" "rclinc" $RclincService
+  ${ElseIf} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    ; The choice "delete the application data" of Tauri does not know this directory.
+    RMDir /r "$LOCALAPPDATA\rclinc\data"
+    RMDir "$LOCALAPPDATA\rclinc"
   ${EndIf}
 !macroend
