@@ -313,7 +313,7 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
         Trouble::WrongPlace => [
             "無法從這個位置設定自動啟動",
             "應用程式目前的位置在下次登入時可能不存在，例如磁碟映像檔。",
-            "請把應用程式移到「應用程式」檔案夾，從那裡開啟後再試一次。",
+            "在 Mac 上，請把它移到「應用程式」檔案夾再開啟。在 Linux 上，請改用安裝套件，不要使用 AppImage。",
         ],
         Trouble::LoginFailed => [
             "無法更改自動啟動",

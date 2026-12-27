@@ -375,7 +375,7 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
         Trouble::WrongPlace => [
             "rclinc cannot start by itself from here",
             "This app runs from a place that may be gone after the next login, such as a disk image.",
-            "Move the app to the \"Applications\" folder, open it from there, and try again.",
+            "On a Mac, move it to the \"Applications\" folder and open it from there. On Linux, install the package instead of using the AppImage.",
         ],
         Trouble::LoginFailed => [
             "Starting by itself could not be changed",
