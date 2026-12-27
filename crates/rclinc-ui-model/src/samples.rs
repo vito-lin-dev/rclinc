@@ -1,0 +1,570 @@
+//! Every page in every state, with made-up content, for tests and the self-test of the
+//! graphical interface.
+
+use std::time::Duration;
+
+use rclinc_client::{
+    ClipboardReport, DeviceLabel, Diagnosis, EventKind, GroupReport, HistoryReport, JoinProblem,
+    LoggedEvent, NotifyReport, PairingReport, PathReport, PeerReport, Response, StatusReport,
+};
+use rclinc_core::{
+    ClipText, ContentHash, DeviceId, DeviceName, Direction, LamportTs, PairingCode, Pause,
+};
+
+use crate::{
+    Action, Check, CheckReport, Failure, Fields, Input, Language, Loss, Model, Platform, Purpose,
+    Seen, Settings, Step, Surroundings, Tab, Trouble,
+};
+
+/// The time in all samples.
+pub const NOW: Duration = Duration::from_secs(1_800_000_000);
+
+/// What the samples are made of.
+#[derive(Debug, Clone)]
+pub struct Samples {
+    /// The language of the interface.
+    pub language: Language,
+    /// The kind of system.
+    pub platform: Platform,
+    /// The name of a device.
+    pub name: DeviceName,
+    /// Texts that were copied.
+    pub texts: Vec<String>,
+    /// What systems and other programs say about a problem.
+    pub reason: String,
+}
+
+/// A made-up device.
+pub fn device(number: u8) -> DeviceId {
+    DeviceId::from_bytes([number; 32])
+}
+
+fn text(name: &str, value: &str) -> Fields {
+    Fields::from([(name.to_owned(), value.to_owned())])
+}
+
+/// The settings page does not depend on who runs the background service, but its first
+/// switch does.
+const BY_INTERFACE: Seen = Seen {
+    installed: Some(false),
+    own: true,
+};
+
+/// See [`BY_INTERFACE`].
+const BY_SYSTEM: Seen = Seen {
+    installed: Some(true),
+    own: false,
+};
+
+impl Samples {
+    /// What the interface knows about the computer.
+    pub fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            platform: self.platform,
+            language: self.language,
+            computer: self.name.as_str().to_owned(),
+            version: "1.2.3".to_owned(),
+            program: Some("/opt/rclinc".to_owned()),
+            lasting: true,
+            knows_closing: false,
+        }
+    }
+
+    /// How things are for a device with two others, one of them connected.
+    pub fn status(&self) -> StatusReport {
+        StatusReport {
+            id: device(1),
+            name: self.name.clone(),
+            group: GroupReport::Member,
+            clipboard: Some(ClipboardReport {
+                backend: "test".to_owned(),
+                degraded: None,
+            }),
+            notifications: Some(NotifyReport::On),
+            members: 3,
+            online: 1,
+            peers: Vec::new(),
+            history: self.texts.len(),
+            dropped_sensitive: 0,
+            dropped_too_large: 0,
+            dropped_clock_exhausted: 0,
+            unknown_sensitivity: 0,
+            ignored: 0,
+            direction: Direction::Both,
+            pause: None,
+            public_blocked: false,
+        }
+    }
+
+    fn peer(&self, number: u8, online: Option<bool>, path: Option<(bool, &str)>) -> PeerReport {
+        PeerReport {
+            id: device(number),
+            name: self.name.clone(),
+            introducer: device(1),
+            introducer_revoked: number == 4,
+            online,
+            path: path.map(|(relayed, remote)| PathReport {
+                relayed,
+                remote: remote.to_owned(),
+                rtt: Duration::from_millis(3),
+            }),
+            address: None,
+        }
+    }
+
+    /// This device and others that are connected in every possible way.
+    pub fn devices(&self) -> Vec<PeerReport> {
+        vec![
+            self.peer(1, None, None),
+            self.peer(2, Some(true), Some((false, "192.168.1.5:7420"))),
+            self.peer(3, Some(true), Some((false, "203.0.113.9:7420"))),
+            self.peer(4, Some(true), Some((true, "relay.example"))),
+            self.peer(5, Some(true), Some((false, "[2001:db8::1]:7420"))),
+            self.peer(6, Some(true), None),
+            self.peer(7, Some(false), None),
+        ]
+    }
+
+    /// The texts as the background service returns them.
+    pub fn copies(&self, show: bool) -> Vec<HistoryReport> {
+        let copies = self.texts.iter().enumerate();
+        copies
+            .map(|(index, text)| HistoryReport {
+                ts: LamportTs {
+                    counter: 100 - index as u64,
+                    device: device(2),
+                },
+                origin: self.name.as_str().to_owned(),
+                length: text.len(),
+                hash: ContentHash::of(text).short(),
+                text: show.then(|| ClipText::new(text.as_str())),
+            })
+            .collect()
+    }
+
+    /// One event of each kind.
+    pub fn events(&self) -> Vec<LoggedEvent> {
+        let label = |number| DeviceLabel {
+            id: device(number),
+            name: (number != 9).then(|| self.name.clone()),
+        };
+        let kinds = [
+            EventKind::ThisDeviceJoined,
+            EventKind::DeviceJoined {
+                device: label(2),
+                introducer: label(1),
+                introducer_revoked: false,
+            },
+            EventKind::DeviceJoined {
+                device: label(3),
+                introducer: label(2),
+                introducer_revoked: true,
+            },
+            EventKind::DeviceRevoked {
+                device: label(2),
+                issuer: label(1),
+            },
+            EventKind::StrangerRefused { device: label(9) },
+            EventKind::PairingFailed {
+                device: label(9),
+                wrong_code: true,
+            },
+            EventKind::PairingFailed {
+                device: label(9),
+                wrong_code: false,
+            },
+            EventKind::JoinFailed { device: label(9) },
+            EventKind::WrongDevice {
+                device: label(2),
+                address: ([192, 168, 1, 5], 7420).into(),
+            },
+            EventKind::Misbehaved { device: label(2) },
+            EventKind::ClockExhausted,
+            EventKind::ThisDeviceRevoked,
+        ];
+        let ages = [90_000_u64, 7_300, 130, 5].into_iter().cycle();
+        let events = kinds.into_iter().zip(ages).zip(0..);
+        events
+            .map(|((kind, age), number)| LoggedEvent {
+                time: NOW.as_secs() - age,
+                warning: number % 2 == 0,
+                text: self.reason.clone(),
+                kind,
+                number,
+            })
+            .collect()
+    }
+
+    /// What the background service knows about itself.
+    pub fn diagnosis(&self, program: &str) -> Diagnosis {
+        Diagnosis {
+            version: "1.2.3".to_owned(),
+            program: Some(program.to_owned()),
+            status: self.status(),
+            addresses: Vec::new(),
+            mdns: true,
+            dns: true,
+            dns_reached: None,
+            relay: true,
+            relays: Vec::new(),
+            extension: None,
+            counter: 0,
+        }
+    }
+
+    /// The findings of `rclinc doctor`, one of each kind and all as good as `level`.
+    pub fn report(&self, level: &str) -> CheckReport {
+        let kinds = [
+            "version",
+            "daemon",
+            "key",
+            "control",
+            "settings",
+            "clipboard",
+            "extension",
+            "sync",
+            "network",
+            "dns",
+            "members",
+            "firewall",
+            "clock",
+            "something new",
+        ];
+        let checks = kinds.into_iter().map(|kind| Check {
+            check: kind.to_owned(),
+            level: level.to_owned(),
+            text: self.reason.clone(),
+            advice: Some(self.reason.clone()),
+        });
+        CheckReport {
+            checks: checks.collect(),
+            redacted: format!("first line\n{}", self.reason),
+        }
+    }
+
+    /// Without any connection yet.
+    pub fn start(&self) -> Model {
+        Model::start(self.surroundings(), Ok(Settings::default())).0
+    }
+
+    /// Connected and with everything asked for.
+    pub fn connected(&self, status: StatusReport, seen: Seen) -> Model {
+        let mut model = self.start();
+        model.handle(Input::Connected { events: 100, seen }, NOW);
+        for response in [
+            Response::Status(Box::new(status)),
+            Response::Peers(self.devices()),
+            Response::History(self.copies(true)),
+            Response::Events(self.events()),
+        ] {
+            model.handle(Input::Answered(Purpose::Refresh, Ok(response)), NOW);
+        }
+        let diagnosis = Response::Diagnosis(Box::new(self.diagnosis("/opt/rclinc")));
+        model.handle(Input::Answered(Purpose::Program, Ok(diagnosis)), NOW);
+        model
+    }
+
+    fn new_device(&self) -> Model {
+        let status = StatusReport {
+            group: GroupReport::None,
+            members: 0,
+            online: 0,
+            ..self.status()
+        };
+        self.connected(status, BY_INTERFACE)
+    }
+
+    fn after(mut model: Model, inputs: impl IntoIterator<Item = Input>) -> Model {
+        for input in inputs {
+            model.handle(input, NOW);
+        }
+        model
+    }
+
+    fn acting(model: Model, actions: impl IntoIterator<Item = Action>) -> Model {
+        let act = |action| Input::Act(action, Fields::new());
+        Self::after(model, actions.into_iter().map(act))
+    }
+
+    fn with(&self, change: impl FnOnce(&mut StatusReport)) -> Model {
+        let mut status = self.status();
+        change(&mut status);
+        self.connected(status, BY_SYSTEM)
+    }
+
+    fn setups(&self, all: &mut Vec<(String, Model)>) {
+        let new = self.new_device();
+        for step in [
+            Step::Welcome,
+            Step::Name,
+            Step::Kind,
+            Step::Join,
+            Step::Login,
+            Step::Done,
+        ] {
+            let model = Self::acting(new.clone(), [Action::Setup(step)]);
+            all.push((format!("setup {step:?}"), model));
+        }
+        let bad_name = Input::Act(Action::TakeName, text("name", " "));
+        let named = Self::acting(new.clone(), [Action::Setup(Step::Name)]);
+        all.push(("setup bad name".into(), Self::after(named, [bad_name])));
+        let founding = Self::acting(new.clone(), [Action::Setup(Step::Kind), Action::Found]);
+        all.push(("setup founding".into(), founding));
+
+        let join = [Action::Setup(Step::Join), Action::OtherNetwork(true)];
+        let other = Self::acting(new.clone(), join.clone());
+        all.push(("setup other network".into(), other.clone()));
+        for (name, code, id) in [("code", "12345", ""), ("id", "123456", "abc")] {
+            let mut fields = text("code", code);
+            fields.extend(text("id", id));
+            let model = Self::after(other.clone(), [Input::Act(Action::Join, fields)]);
+            all.push((format!("setup bad {name}"), model));
+        }
+        let here = Self::acting(new, [Action::Setup(Step::Join)]);
+        let sent = Input::Act(Action::Join, text("code", "123456"));
+        let joining = Self::after(here, [sent]);
+        all.push(("setup joining".into(), joining.clone()));
+        for problem in [
+            JoinProblem::NobodyFound,
+            JoinProblem::NobodyReachable,
+            JoinProblem::NobodyOpen,
+            JoinProblem::NoDiscovery,
+            JoinProblem::Unreachable,
+            JoinProblem::WrongDevice,
+            JoinProblem::NotOpen,
+            JoinProblem::WrongCode,
+            JoinProblem::Interrupted,
+            JoinProblem::Refused,
+            JoinProblem::NotPossible,
+        ] {
+            let failed = Input::Answered(Purpose::Join, Err(self.reason.clone()));
+            let why = Response::JoinProblem(Some(problem));
+            let why = Input::Answered(Purpose::JoinProblem, Ok(why));
+            let model = Self::after(joining.clone(), [failed, why]);
+            all.push((format!("setup failed {problem:?}"), model));
+        }
+        let login = Self::acting(self.new_device(), [Action::Setup(Step::Login)]);
+        let working = Self::acting(login, [Action::TakeLogin]);
+        all.push(("setup login working".into(), working.clone()));
+        for trouble in [Trouble::LoginFailed, Trouble::WrongPlace] {
+            let failure = Failure {
+                trouble,
+                details: self.reason.clone(),
+            };
+            let model = Self::after(working.clone(), [Input::LoginChanged(Err(failure))]);
+            all.push((format!("setup {trouble:?}"), model));
+        }
+    }
+
+    fn adding(&self, all: &mut Vec<(String, Model)>) {
+        let model = Self::acting(self.with(|_| {}), [Action::Add]);
+        all.push(("adding working".into(), model.clone()));
+        let refused = Input::Answered(Purpose::Code, Err(self.reason.clone()));
+        let refused = Self::after(model.clone(), [refused]);
+        all.push(("adding refused".into(), refused));
+        // Never fails, because it is less than a million.
+        let Ok(code) = PairingCode::try_from(12_345) else {
+            return;
+        };
+        let code = Input::Answered(Purpose::Code, Ok(Response::PairingCode(code)));
+        let offered = Self::after(model, [code]);
+        all.push(("adding code".into(), offered.clone()));
+        for (name, outcome) in [
+            (
+                "done",
+                PairingReport::Paired {
+                    device: device(2),
+                    name: self.name.clone(),
+                },
+            ),
+            ("failed", PairingReport::Failed(self.reason.clone())),
+            ("expired", PairingReport::Expired),
+        ] {
+            let state = Response::Pairing(outcome);
+            let state = Input::Answered(Purpose::CodeState, Ok(state));
+            let model = Self::after(offered.clone(), [state]);
+            all.push((format!("adding {name}"), model));
+        }
+    }
+
+    fn states(&self, all: &mut Vec<(String, Model)>) {
+        all.push(("starting".into(), self.start()));
+        let loss = |loss| Input::NoConnection(loss, BY_SYSTEM);
+        for (name, input) in [
+            ("older", loss(Loss::Older)),
+            ("newer", loss(Loss::Newer)),
+            (
+                "not started",
+                Input::Started(Err(Failure {
+                    trouble: Trouble::ServiceFailed,
+                    details: self.reason.clone(),
+                })),
+            ),
+        ] {
+            let model = Self::after(self.start(), [input]);
+            all.push((format!("service {name}"), model));
+        }
+        let lost = Self::after(self.with(|_| {}), [loss(Loss::NotRunning)]);
+        all.push(("service lost".into(), lost.clone()));
+        let mut stopped = lost;
+        stopped.handle(loss(Loss::NotRunning), NOW + Duration::from_secs(60));
+        all.push(("service stopped".into(), stopped));
+        let mistake = Model::start(self.surroundings(), Err(self.reason.clone())).0;
+        all.push(("settings unreadable".into(), mistake));
+
+        let minutes = |minutes: u64| Some(crate::model::milliseconds(NOW) + minutes * 60_000);
+        let pause = |until| move |status: &mut StatusReport| status.pause = Some(Pause { until });
+        for (name, model) in [
+            ("one online", self.with(|_| {})),
+            ("two online", self.with(|status| status.online = 2)),
+            ("nobody online", self.with(|status| status.online = 0)),
+            (
+                "alone",
+                self.with(|status| (status.members, status.online) = (1, 0)),
+            ),
+            (
+                "joining",
+                self.with(|status| status.group = GroupReport::Joining(device(2))),
+            ),
+            (
+                "removed",
+                self.with(|status| status.group = GroupReport::Revoked),
+            ),
+            (
+                "exhausted",
+                self.with(|status| status.dropped_clock_exhausted = 1),
+            ),
+            ("paused", self.with(pause(None))),
+            ("paused a minute", self.with(pause(minutes(1)))),
+            ("paused 12 minutes", self.with(pause(minutes(12)))),
+            ("paused 90 minutes", self.with(pause(minutes(90)))),
+            (
+                "only sends",
+                self.with(|status| status.direction = Direction::SendOnly),
+            ),
+            (
+                "only receives",
+                self.with(|status| status.direction = Direction::ReceiveOnly),
+            ),
+            (
+                "clipboard",
+                self.with(|status| {
+                    let degraded = Some(self.reason.clone());
+                    let backend = "test".to_owned();
+                    status.clipboard = Some(ClipboardReport { backend, degraded });
+                }),
+            ),
+            (
+                "one not shared",
+                self.with(|status| status.dropped_sensitive = 1),
+            ),
+            (
+                "several not shared",
+                self.with(|status| status.dropped_too_large = 4),
+            ),
+        ] {
+            all.push((name.to_owned(), model));
+        }
+    }
+
+    fn tabs(&self, all: &mut Vec<(String, Model)>) {
+        let model = self.with(|_| {});
+        let empty = Input::Answered(Purpose::Refresh, Ok(Response::History(Vec::new())));
+        all.push(("nothing copied".into(), Self::after(model.clone(), [empty])));
+        let copied = Response::Copied {
+            length: 1,
+            hash: "00".to_owned(),
+        };
+        let copied = Input::Answered(Purpose::Copy, Ok(copied));
+        all.push(("copied".into(), Self::after(model.clone(), [copied])));
+        let gone = Input::Answered(Purpose::Copy, Err(self.reason.clone()));
+        all.push(("copy gone".into(), Self::after(model.clone(), [gone])));
+        let search = Input::Act(Action::Search, text("search", "\u{1f50d} nothing"));
+        all.push(("nothing found".into(), Self::after(model.clone(), [search])));
+        all.push(("hidden".into(), self.hidden()));
+
+        for tab in [Tab::Devices, Tab::Check, Tab::Settings] {
+            let model = Self::acting(model.clone(), [Action::Go(tab)]);
+            all.push((format!("{tab:?}"), model));
+        }
+        let removing = Self::acting(model.clone(), [Action::AskRemove(device(2))]);
+        all.push(("removing".into(), removing.clone()));
+        let working = Self::acting(removing, [Action::Remove(device(2))]);
+        all.push(("removing working".into(), working.clone()));
+        let purpose = Purpose::Remove(device(2));
+        let done = Input::Answered(purpose.clone(), Ok(Response::Done));
+        all.push((
+            "removed device".into(),
+            Self::after(working.clone(), [done]),
+        ));
+        let refused = Input::Answered(purpose, Err(self.reason.clone()));
+        all.push(("not removed".into(), Self::after(working, [refused])));
+
+        let checking = Self::acting(model.clone(), [Action::Check]);
+        all.push(("checking".into(), checking.clone()));
+        for level in ["ok", "warn", "fail"] {
+            let checked = Input::Checked(Ok(self.report(level)));
+            let model = Self::after(checking.clone(), [checked]);
+            all.push((format!("checked {level}"), model));
+        }
+        let other = Response::Diagnosis(Box::new(self.diagnosis("/usr/bin/rclinc")));
+        let other = Input::Answered(Purpose::Program, Ok(other));
+        let one = CheckReport {
+            checks: self.report("warn").checks.into_iter().take(1).collect(),
+            ..self.report("ok")
+        };
+        let other = Self::after(checking.clone(), [other, Input::Checked(Ok(one))]);
+        all.push(("checked other copy".into(), other.clone()));
+        let settings = Self::acting(other, [Action::Go(Tab::Settings)]);
+        all.push(("settings other copy".into(), settings));
+        let failed = Input::Checked(Err(self.reason.clone()));
+        all.push(("check failed".into(), Self::after(checking, [failed])));
+        let quiet = Input::Answered(Purpose::Refresh, Ok(Response::Events(Vec::new())));
+        let quiet = Self::after(model.clone(), [quiet]);
+        let quiet = Self::acting(quiet, [Action::Go(Tab::Check)]);
+        all.push(("no events".into(), quiet));
+
+        let settings = Self::acting(model.clone(), [Action::Go(Tab::Settings)]);
+        let change = crate::Change::Notify(false);
+        let failed = Input::Saved(change, Err(self.reason.clone()));
+        let failed = Self::after(settings.clone(), [failed]);
+        all.push(("settings not saved".into(), failed));
+        let foreign = self.connected(self.status(), Seen::default());
+        let saved = Input::Saved(change, Ok(Settings::default()));
+        let foreign = Self::after(foreign, [saved]);
+        all.push(("service foreign".into(), foreign));
+        let asked = Self::acting(settings, [Action::AskStartOver]);
+        all.push(("starting over".into(), asked.clone()));
+        let working = Self::acting(asked, [Action::StartOver]);
+        all.push(("starting over working".into(), working.clone()));
+        let failed = Input::StartedOver(Err(self.reason.clone()));
+        all.push(("not started over".into(), Self::after(working, [failed])));
+        let closing = Self::after(model.clone(), [Input::Closed]);
+        all.push(("closing".into(), closing));
+        all.push(("quitting".into(), Self::acting(model, [Action::AskQuit])));
+        let own = self.connected(self.status(), BY_INTERFACE);
+        all.push(("quitting own".into(), Self::acting(own, [Action::AskQuit])));
+    }
+
+    /// With texts that are only shown on request.
+    pub fn hidden(&self) -> Model {
+        let settings = Settings {
+            hide_previews: true,
+            ..Settings::default()
+        };
+        let saved = Input::Saved(crate::Change::HidePreviews(true), Ok(settings));
+        let copies = Response::History(self.copies(false));
+        let copies = Input::Answered(Purpose::Refresh, Ok(copies));
+        Self::after(self.with(|_| {}), [saved, copies])
+    }
+
+    /// Every page in every state, with a name that says which one it is.
+    pub fn all(&self) -> Vec<(String, Model)> {
+        let mut all = Vec::new();
+        self.states(&mut all);
+        self.setups(&mut all);
+        self.adding(&mut all);
+        self.tabs(&mut all);
+        all
+    }
+}

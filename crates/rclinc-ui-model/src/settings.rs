@@ -1,0 +1,240 @@
+//! The part of `config.toml` that the interface shows and changes.
+
+use std::fmt;
+
+use rclinc_core::Direction;
+use serde::{Deserialize, Serialize};
+use toml_edit::{DocumentMut, Item, Table, value};
+
+use crate::text::Language;
+
+/// What the settings page shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    /// The language, if it should not be that of the system.
+    pub language: Option<Language>,
+    /// Whether recent copies are only shown on request.
+    pub hide_previews: bool,
+    /// Whether to tell about new and removed devices.
+    pub notify: bool,
+    /// Which way texts travel.
+    pub direction: Direction,
+    /// Whether no public servers are used.
+    pub local_only: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: None,
+            hide_previews: false,
+            notify: true,
+            direction: Direction::Both,
+            local_only: false,
+        }
+    }
+}
+
+/// A setting with its new value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Change {
+    /// See [`Settings::language`].
+    Language(Option<Language>),
+    /// See [`Settings::hide_previews`].
+    HidePreviews(bool),
+    /// See [`Settings::notify`].
+    Notify(bool),
+    /// See [`Settings::direction`].
+    Direction(Direction),
+    /// See [`Settings::local_only`].
+    LocalOnly(bool),
+}
+
+impl Change {
+    /// Whether the background service only notices it when it starts.
+    pub fn needs_restart(self) -> bool {
+        match self {
+            Self::Language(_) | Self::HidePreviews(_) => false,
+            Self::Notify(_) | Self::Direction(_) | Self::LocalOnly(_) => true,
+        }
+    }
+}
+
+/// `config.toml` has a mistake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsError(String);
+
+impl fmt::Display for SettingsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SettingsError {}
+
+fn parse(text: &str) -> Result<DocumentMut, SettingsError> {
+    text.parse().map_err(|error: toml_edit::TomlError| {
+        // The rest of the message quotes the file.
+        SettingsError(format!("config.toml: {}", error.message()))
+    })
+}
+
+/// The part of the document that is called `name`, created if necessary.
+fn section<'a>(
+    document: &'a mut DocumentMut,
+    name: &str,
+) -> Result<&'a mut dyn toml_edit::TableLike, SettingsError> {
+    let section = document
+        .entry(name)
+        .or_insert_with(|| Item::Table(Table::new()));
+    let problem = SettingsError(format!("config.toml: `{name}` is not a table"));
+    section.as_table_like_mut().ok_or(problem)
+}
+
+impl Settings {
+    /// Reads the text of `config.toml`. Leaves everything it does not know to the background
+    /// service, which checks the whole file.
+    pub fn read(text: &str) -> Result<Self, SettingsError> {
+        let document = parse(text)?;
+        let find = |section, key| document.get(section).and_then(|table| table.get(key));
+        let switch = |section, key, default| match find(section, key) {
+            None => Ok(default),
+            Some(item) => item.as_bool().ok_or_else(|| {
+                SettingsError(format!(
+                    "config.toml: `{section}.{key}` is not true or false"
+                ))
+            }),
+        };
+        let word = |section, key| find(section, key).and_then(Item::as_str);
+        Ok(Self {
+            language: word("gui", "language").and_then(Language::from_code),
+            hide_previews: switch("gui", "hide_previews", false)?,
+            notify: switch("notify", "enabled", true)?,
+            direction: match word("sync", "direction") {
+                Some("send-only") => Direction::SendOnly,
+                Some("receive-only") => Direction::ReceiveOnly,
+                _ => Direction::Both,
+            },
+            local_only: !switch("discovery", "dns", true)?
+                && word("relay", "mode") == Some("disabled"),
+        })
+    }
+
+    /// Changes one setting in the text of `config.toml` and leaves the rest as it is,
+    /// including comments.
+    pub fn change(text: &str, change: Change) -> Result<String, SettingsError> {
+        let mut document = parse(text)?;
+        match change {
+            Change::Language(Some(language)) => {
+                section(&mut document, "gui")?.insert("language", value(language.code()));
+            }
+            Change::Language(None) => {
+                section(&mut document, "gui")?.remove("language");
+            }
+            Change::HidePreviews(on) => {
+                section(&mut document, "gui")?.insert("hide_previews", value(on));
+            }
+            Change::Notify(on) => {
+                section(&mut document, "notify")?.insert("enabled", value(on));
+            }
+            Change::Direction(direction) => {
+                let word = match direction {
+                    Direction::Both => "both",
+                    Direction::SendOnly => "send-only",
+                    Direction::ReceiveOnly => "receive-only",
+                };
+                section(&mut document, "sync")?.insert("direction", value(word));
+            }
+            Change::LocalOnly(on) => {
+                section(&mut document, "discovery")?.insert("dns", value(!on));
+                let relay = section(&mut document, "relay")?;
+                // Whoever has listed relays of their own wants those back.
+                let has_own = relay
+                    .get("urls")
+                    .and_then(Item::as_array)
+                    .is_some_and(|urls| !urls.is_empty());
+                let mode = match (on, has_own) {
+                    (true, _) => "disabled",
+                    (false, true) => "custom",
+                    (false, false) => "default",
+                };
+                relay.insert("mode", value(mode));
+            }
+        }
+        Ok(document.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_file_means_the_defaults() {
+        assert_eq!(Settings::read("").unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn every_change_can_be_read_again() {
+        let mut text = "# mine\n[discovery]\nmdns = false # keep\n".to_owned();
+        for change in [
+            Change::Language(Some(Language::Chinese)),
+            Change::HidePreviews(true),
+            Change::Notify(false),
+            Change::Direction(Direction::SendOnly),
+            Change::LocalOnly(true),
+        ] {
+            text = Settings::change(&text, change).unwrap();
+        }
+        let expected = Settings {
+            language: Some(Language::Chinese),
+            hide_previews: true,
+            notify: false,
+            direction: Direction::SendOnly,
+            local_only: true,
+        };
+        assert_eq!(Settings::read(&text).unwrap(), expected);
+        assert!(text.starts_with("# mine\n[discovery]\nmdns = false # keep\n"));
+        for change in [
+            Change::Language(None),
+            Change::HidePreviews(false),
+            Change::Notify(true),
+            Change::Direction(Direction::Both),
+            Change::LocalOnly(false),
+        ] {
+            text = Settings::change(&text, change).unwrap();
+        }
+        assert_eq!(Settings::read(&text).unwrap(), Settings::default());
+        assert!(text.contains("mdns = false # keep"));
+    }
+
+    #[test]
+    fn own_relays_come_back() {
+        let text = "[relay]\nmode = \"custom\"\nurls = [\"https://relay.example\"]\n";
+        let off = Settings::change(text, Change::LocalOnly(true)).unwrap();
+        assert!(off.contains("disabled") && off.contains("https://relay.example"));
+        let on = Settings::change(&off, Change::LocalOnly(false)).unwrap();
+        assert!(on.contains("\"custom\""), "{on}");
+    }
+
+    #[test]
+    fn half_of_it_is_not_the_local_network_only() {
+        let settings = Settings::read("[relay]\nmode = \"disabled\"").unwrap();
+        assert!(!settings.local_only);
+    }
+
+    #[test]
+    fn mistakes_are_reported_without_quoting_the_file() {
+        for text in [
+            "secret = ",
+            "[gui]\nhide_previews = \"secret\"",
+            "gui = \"secret\"",
+        ] {
+            let error = match Settings::read(text) {
+                Err(error) => error,
+                Ok(_) => Settings::change(text, Change::HidePreviews(true)).unwrap_err(),
+            };
+            assert!(!error.to_string().contains("secret"), "{error}");
+        }
+    }
+}

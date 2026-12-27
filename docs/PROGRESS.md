@@ -532,3 +532,14 @@ runs on the CI, still expected the complete log.
   static check and the self-test fail.
 - `scripts/check-gui.sh` runs format, lints, tests and the self-test. The CI does so on all
   three systems, in jobs of their own; the jobs of the command line install nothing new.
+
+## G3 What the interface shows, in two languages
+
+- `rclinc-ui-model` has the state of the interface, every page, the menu of the icon and all
+  text in English and Traditional Chinese. It has no window, no network and no clock.
+- `samples.rs` has every page in every state with made-up content. The tests go through all
+  of them in both languages; the self-test will show the same ones in the real window.
+- The steps of the first setup and the decisions about the background service are in here as
+  well, with their tests. G4 connects them to the system.
+- The daemon tells programs why joining failed, what kind of event has happened, and where its
+  program is.

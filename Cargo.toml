@@ -6,6 +6,7 @@ members = [
     "crates/rclinc-clipboard",
     "crates/rclinc-net",
     "crates/rclinc-daemon",
+    "crates/rclinc-ui-model",
 ]
 # It needs graphics libraries, which nobody who only wants the command line should have to
 # install. See scripts/check-gui.sh.
@@ -50,6 +51,8 @@ thiserror = "2.0"
 tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tokio-stream = "0.1"
 toml = "1.2"
+# Changes single settings and keeps comments.
+toml_edit = "0.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 windows-sys = "0.101"

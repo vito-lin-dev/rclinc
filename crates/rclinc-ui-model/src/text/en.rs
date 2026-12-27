@@ -1,0 +1,506 @@
+//! English.
+
+use super::{Text, Trouble};
+
+pub(super) fn text(text: Text) -> &'static str {
+    match text {
+        // Everywhere
+        Text::Back => "Back",
+        Text::Cancel => "Cancel",
+        Text::Next => "Next",
+        Text::TryAgain => "Try again",
+        Text::Dismiss => "OK",
+        Text::Details => "Technical details",
+        Text::Working => "One moment…",
+        Text::ThisComputer => "This computer",
+        Text::Seconds => "{count} s",
+        Text::MinuteOne => "1 minute",
+        Text::Minutes => "{count} minutes",
+        Text::Hours => "{hours} h {minutes} min",
+        // The parts of the main window
+        Text::TabRecent => "Recent",
+        Text::TabDevices => "Devices",
+        Text::TabCheck => "Check",
+        Text::TabSettings => "Settings",
+        // First setup
+        Text::WelcomeTitle => "Welcome to rclinc",
+        Text::WelcomeWhat => {
+            "Copy a text on one computer and paste it on another. rclinc shares the text you copy between your own computers."
+        }
+        Text::WelcomePrivacy => {
+            "What you copy only goes to your own devices, and it is encrypted on the way. No account is needed."
+        }
+        Text::WelcomeQuestions => "Your system may ask something",
+        Text::QuestionsMac => {
+            "macOS may ask whether rclinc may find devices on your local network, and whether it may accept incoming network connections. Choose \"Allow\" both times. Otherwise your devices may not find each other."
+        }
+        Text::QuestionsWindows => {
+            "Windows may ask whether rclinc may communicate on your network. Allow it for private networks. Otherwise your devices may not find each other."
+        }
+        Text::QuestionsLinux => {
+            "If this computer uses a firewall, it may have to let rclinc through before your devices find each other."
+        }
+        Text::WelcomeBegin => "Set up rclinc",
+        Text::NameTitle => "Name this computer",
+        Text::NameLabel => "Name of this computer",
+        Text::NameHint => "Your other devices show this name. It cannot be changed later.",
+        Text::KindTitle => "Is this your first device?",
+        Text::KindHint => {
+            "If you have set up rclinc on another computer already, connect this one to it."
+        }
+        Text::KindFirst => "Yes, this is the first one",
+        Text::KindJoin => "No, connect to my other devices",
+        Text::JoinTitle => "Connect to your devices",
+        Text::JoinHow => {
+            "On a computer where rclinc is set up already, open \"Devices\" and choose \"Add a device\". Then enter the six digits shown there."
+        }
+        Text::CodeLabel => "Pairing code",
+        Text::JoinOther => "The other computer is in another network",
+        Text::JoinOtherHow => {
+            "The other computer shows a long ID below the pairing code. Enter it here. The easiest way is to send it to yourself in a message."
+        }
+        Text::IdLabel => "ID of the other computer",
+        Text::JoinStart => "Connect",
+        Text::JoinRunning => "Connecting to your devices. This can take up to a minute.",
+        Text::LoginTitle => "Start by itself",
+        Text::LoginWhat => {
+            "rclinc can start whenever you log in to this computer. Then your devices stay connected without you having to think of it."
+        }
+        Text::LoginSwitch => "Start when I log in",
+        Text::DoneTitle => "Everything is set up",
+        Text::DoneMac => {
+            "The icon of rclinc is in the menu bar at the top of the screen. There you can open this window, pause, or quit."
+        }
+        Text::DoneWindows => {
+            "The icon of rclinc is at the right end of the taskbar, perhaps behind the arrow. There you can open this window, pause, or quit."
+        }
+        Text::DoneLinux => {
+            "If your desktop shows icons of running apps, you find that of rclinc there. If not, open rclinc from the list of apps again whenever you need this window."
+        }
+        Text::DoneStart => "Start using rclinc",
+        // Adding a device
+        Text::AddTitle => "Add a device",
+        Text::AddHow => {
+            "Open rclinc on the new computer, choose \"No, connect to my other devices\", and enter this code:"
+        }
+        Text::AddExpires => "The code is valid for another {time}. It works only once.",
+        Text::AddOther => "The new computer is in another network",
+        Text::AddOtherHow => {
+            "On the new computer, also turn on \"The other computer is in another network\", and enter this ID there:"
+        }
+        Text::AddDone => "{name} is one of your devices now.",
+        Text::AddAnother => "Add another device",
+        Text::AddNewCode => "Get a new code",
+        Text::AddLater => "Do this later",
+        Text::AddFinish => "Done",
+        // The state in one sentence
+        Text::StateStarting => "rclinc is starting",
+        Text::StateReconnecting => "Connecting to the background service again",
+        Text::StateSetUp => "rclinc is not set up yet",
+        Text::StateJoining => "Connecting to your devices",
+        Text::StateJoiningHint => {
+            "The computer that showed the code has to stay turned on for this."
+        }
+        Text::StateOne => "Connected to 1 device",
+        Text::StateMany => "Connected to {count} devices",
+        Text::StateNobody => "No other device is online",
+        Text::StateNobodyHint => {
+            "Your devices connect by themselves as soon as another one is turned on."
+        }
+        Text::StateAlone => "This is your only device so far",
+        Text::StateAloneHint => "Add another computer to share what you copy.",
+        Text::StatePaused => "Paused until you resume",
+        Text::StatePausedFor => "Paused, {time} left",
+        Text::StatePausedHint => "What you copy is not shared, and nothing arrives.",
+        Text::StateOnlySends => "This computer only sends. You can change that in the settings.",
+        Text::StateOnlyReceives => {
+            "This computer only receives. You can change that in the settings."
+        }
+        Text::PauseLabel => "Pause",
+        Text::PauseFive => "5 minutes",
+        Text::PauseHour => "1 hour",
+        Text::PauseOpen => "Until I resume",
+        Text::Resume => "Resume",
+        // Recent copies
+        Text::RecentTitle => "Recent copies",
+        Text::RecentHint => "Choose one to copy it again.",
+        Text::RecentEmpty => "What you copy from now on appears here.",
+        Text::RecentNoMatch => "Nothing here matches your search.",
+        Text::RecentSearch => "Search",
+        Text::EntryDetail => "{device}, {size}",
+        Text::EntryAgain => "Copy again: {text}",
+        Text::EntryHidden => "Hidden text",
+        Text::EntryShow => "Show",
+        Text::SizeOne => "1 byte",
+        Text::SizeBytes => "{count} bytes",
+        Text::SizeKilobytes => "{count} KB",
+        Text::EntryCopied => "Copied. You can paste it now.",
+        Text::NotSharedOne => {
+            "1 copy was not shared, because it was marked as confidential or is too large."
+        }
+        Text::NotSharedMany => {
+            "{count} copies were not shared, because they were marked as confidential or are too large."
+        }
+        // Devices
+        Text::DevicesTitle => "Your devices",
+        Text::DeviceNear => "Connected directly, in the same network",
+        Text::DeviceFar => "Connected directly, over the internet",
+        Text::DeviceDirect => "Connected directly",
+        Text::DeviceRelay => "Connected through a relay server",
+        Text::DeviceOnline => "Connected",
+        Text::DeviceOffline => "Not connected",
+        Text::DeviceMore => "More about {name}",
+        Text::DeviceId => "ID: {id}",
+        Text::DeviceFirst => "This was the first device.",
+        Text::DeviceAddedBy => "Added by {device}",
+        Text::DeviceAddedByRemoved => "Added by {device}, which has been removed since",
+        Text::DeviceRemove => "Remove",
+        Text::DeviceRemoveName => "Remove {name}",
+        Text::RemoveTitle => "Remove this device?",
+        Text::RemoveWhat => {
+            "{device} will no longer get what you copy, on any of your devices. To use it again, it has to start over."
+        }
+        Text::RemoveFinal => "This cannot be undone.",
+        Text::RemoveDone => "{name} has been removed.",
+        // Security events
+        Text::EventsTitle => "Recent security events",
+        Text::EventsEmpty => "Nothing has happened since rclinc started.",
+        Text::EventAdded => "{device} was added by {by}.",
+        Text::EventAddedByRemoved => {
+            "{device} was added by {by}, which has been removed. If you do not know this device, remove it."
+        }
+        Text::EventRemoved => "{device} was removed by {by}.",
+        Text::EventThisAdded => "This computer is now one of your devices.",
+        Text::EventThisRemoved => "This computer was removed by another device.",
+        Text::EventStranger => {
+            "{device} is not one of your devices. It tried to connect and was refused."
+        }
+        Text::EventPairingFailed => "Adding {device} failed. The pairing code is no longer valid.",
+        Text::EventWrongCode => {
+            "{device} entered a wrong pairing code. The code is no longer valid."
+        }
+        Text::EventJoinFailed => "Connecting to your devices through {device} failed.",
+        Text::EventWrongDevice => {
+            "Another device answers at the address that was set for {device}."
+        }
+        Text::EventMisbehaved => "{device} sent something that makes no sense. It was ignored.",
+        Text::EventExhausted => {
+            "This computer cannot share anything any more. Start over on this computer."
+        }
+        Text::AgoNow => "just now",
+        Text::AgoMinutes => "{count} min ago",
+        Text::AgoHours => "{count} h ago",
+        Text::AgoDays => "{count} d ago",
+        // Notifications of the system
+        Text::NoticeAdded => "New device",
+        Text::NoticeAddedByRemoved => "Warning: a removed device added another one",
+        Text::NoticeRemoved => "A device was removed",
+        Text::NoticeThisRemoved => "This computer was removed",
+        Text::NoticeThisRemovedBody => "Another device removed it. Nothing is shared any more.",
+        Text::NoticePairingFailed => "A device could not be added",
+        Text::NoticeMore => "More has happened",
+        Text::NoticeMoreOne => "1 more event. You find it in rclinc under \"Check\".",
+        Text::NoticeMoreMany => "{count} more events. You find them in rclinc under \"Check\".",
+        Text::NoticeClosed => "rclinc is still running",
+        Text::NoticeClosedBody => {
+            "Only the window is closed. To open it again, use the icon of rclinc or start rclinc again."
+        }
+        // Finding out what is wrong
+        Text::CheckTitle => "Is everything all right?",
+        Text::CheckWhat => {
+            "rclinc looks for the reason if something does not work. This changes nothing."
+        }
+        Text::CheckRun => "Check now",
+        Text::CheckRunning => "Checking…",
+        Text::CheckFine => "Everything is all right",
+        Text::CheckOne => "1 thing needs your attention",
+        Text::CheckMany => "{count} things need your attention",
+        Text::CheckReport => "Report without names and addresses, to ask others for help",
+        Text::CheckOwnCopy => "The background service of this app is in use.",
+        Text::CheckOtherCopy => {
+            "Another copy of rclinc on this computer is in use. This app works with it and does not install a second one."
+        }
+        Text::CheckVersionGood => "This app and the background service fit together.",
+        Text::CheckVersionBad => {
+            "This app and the background service are different versions. Update both and restart the computer."
+        }
+        Text::CheckServiceGood => "The background service is running.",
+        Text::CheckServiceManual => {
+            "The background service is running, but does not start by itself. You can change that in the settings."
+        }
+        Text::CheckServiceBad => {
+            "The background service is not running. Start it on the page \"Recent\"."
+        }
+        Text::CheckKeyGood => "The secret key of this computer is protected.",
+        Text::CheckKeyBad => {
+            "Something is wrong with the secret key of this computer. If that is not from a backup you just restored, start over on this computer."
+        }
+        Text::CheckControlGood => "Only you can control rclinc on this computer.",
+        Text::CheckControlBad => {
+            "Others may be able to control rclinc on this computer. Restart the computer."
+        }
+        Text::CheckSettingsGood => "The settings are fine.",
+        Text::CheckSettingsBad => {
+            "The settings have a mistake or are not in use yet. Restart the computer. If that does not help, look at the details."
+        }
+        Text::CheckClipboardGood => "rclinc can read and write what you copy.",
+        Text::CheckClipboardBad => {
+            "rclinc cannot use the clipboard properly. The details tell what is missing."
+        }
+        Text::CheckExtensionGood => "The extension for GNOME works.",
+        Text::CheckExtensionBad => {
+            "The extension for GNOME is missing, turned off, or another version. Install the one that belongs to this app, then log out and in again."
+        }
+        Text::CheckSyncGood => "Copies are sent and received.",
+        Text::CheckSyncBad => {
+            "Copies are not shared in both directions right now, because of a pause or the settings."
+        }
+        Text::CheckNetworkGood => "This computer is connected to a network.",
+        Text::CheckNetworkBad => {
+            "This computer has no network, or the relay server cannot be reached. Devices in the same network may still find each other."
+        }
+        Text::CheckLookupGood => {
+            "Your devices can find this computer from other networks, or this is turned off."
+        }
+        Text::CheckLookupBad => {
+            "Devices in other networks may not find this computer. If all your devices are in one network, turn on \"Only use the local network\" in the settings."
+        }
+        Text::CheckDeviceGood => "One of your devices is connected.",
+        Text::CheckDeviceBad => {
+            "One of your devices is not connected. Look whether it is turned on and rclinc is running there."
+        }
+        Text::CheckFirewallGood => "The firewall is not in the way.",
+        Text::CheckFirewallBad => {
+            "A firewall may be in the way. If your devices do not find each other, allow rclinc in the settings of the firewall."
+        }
+        Text::CheckClockGood => "This computer can go on sharing.",
+        Text::CheckClockBad => {
+            "This computer cannot share much longer. Start over on this computer."
+        }
+        Text::CheckOtherGood => "Another check found nothing.",
+        Text::CheckOtherBad => "Another check found something. Look at the details.",
+        // Settings
+        Text::SettingsLanguage => "Language",
+        Text::LanguageSystem => "Same as the system",
+        Text::LanguageEnglish => "English",
+        Text::LanguageChinese => "繁體中文",
+        Text::SettingsLoginHint => {
+            "Otherwise your devices are only connected while this app is open."
+        }
+        Text::SettingsLoginOther => {
+            "The background service of the copy that was installed separately starts by itself in any case."
+        }
+        Text::SettingsNotify => "Notifications",
+        Text::SettingsNotifyHint => "Tells you when a device is added or removed.",
+        Text::SettingsHide => "Hide copied texts",
+        Text::SettingsHideHint => {
+            "\"Recent copies\" then only shows where a text comes from and how long it is, until you ask for it."
+        }
+        Text::SettingsDirection => "What this computer shares",
+        Text::DirectionBoth => "Send and receive",
+        Text::DirectionSend => "Only send",
+        Text::DirectionReceive => "Only receive",
+        Text::SettingsLocal => "Only use the local network",
+        Text::SettingsLocalHint => {
+            "Turns off the public servers that help devices in different networks find each other. While this is on, devices in different networks cannot share anything."
+        }
+        Text::SettingsRestart => {
+            "Changes of the last three settings restart the background service for a moment."
+        }
+        Text::StartOver => "Start over on this computer",
+        Text::StartOverHint => {
+            "For a computer that has been removed, or that should belong to other devices."
+        }
+        Text::StartOverTitle => "Start over on this computer?",
+        Text::StartOverWhat => {
+            "This computer gets a new ID and has to be connected to your devices again. Its recent copies are cleared. Your other devices and the settings stay as they are."
+        }
+        Text::StartOverOld => {
+            "Your other devices will still list this computer as {device}. Remove it there."
+        }
+        Text::StartOverFinal => "This cannot be undone.",
+        Text::SettingsVersion => "Version {version}",
+        // Icon and menu
+        Text::TrayOpen => "Open rclinc",
+        Text::TrayPauseFive => "Pause for 5 minutes",
+        Text::TrayPauseHour => "Pause for 1 hour",
+        Text::TrayPauseOpen => "Pause until I resume",
+        Text::TrayQuit => "Quit",
+        Text::QuitTitle => "Quit rclinc?",
+        Text::QuitOwn => {
+            "The background service ends as well. Nothing is shared until you open rclinc again."
+        }
+        Text::QuitService => {
+            "Only this app ends. The background service keeps running, and your devices stay connected."
+        }
+        Text::QuitConfirm => "Quit",
+        // Buttons that solve a problem
+        Text::FixStart => "Start the background service",
+        Text::FixCheck => "Find out why",
+        Text::FixCode => "Enter another code",
+        Text::FixOther => "Enter the ID",
+        Text::FixSettings => "Open the settings",
+        Text::FixRestart => "Restart the background service",
+    }
+}
+
+/// What happened, why, and what to do about it.
+pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
+    match trouble {
+        Trouble::ServiceStopped => [
+            "The background service is not running",
+            "It has ended or was never started. Nothing is shared without it.",
+            "Start it again.",
+        ],
+        Trouble::ServiceFailed => [
+            "The background service does not start",
+            "The technical details may tell the reason.",
+            "Try again. If that does not help, restart the computer.",
+        ],
+        Trouble::ServiceOlder => [
+            "The background service is too old for this app",
+            "This app was updated, but the background service still runs the old version.",
+            "Restart the computer. If you installed rclinc separately as well, update that copy.",
+        ],
+        Trouble::ServiceNewer => [
+            "This app is too old for the background service",
+            "Another copy of rclinc on this computer is newer.",
+            "Update this app.",
+        ],
+        Trouble::ServiceForeign => [
+            "The background service cannot be restarted from here",
+            "It was started by hand, not by this app.",
+            "End it where it was started. Then start it here.",
+        ],
+        Trouble::WrongPlace => [
+            "rclinc cannot start by itself from here",
+            "This app runs from a place that may be gone after the next login, such as a disk image.",
+            "Move the app to the \"Applications\" folder, open it from there, and try again.",
+        ],
+        Trouble::LoginFailed => [
+            "Starting by itself could not be changed",
+            "The system did not accept the change.",
+            "Try again. The technical details tell what the system said.",
+        ],
+        Trouble::Removed => [
+            "This computer has been removed",
+            "Another of your devices removed it, so nothing is shared any more.",
+            "If you want to use it again, start over on this computer.",
+        ],
+        Trouble::Clipboard => [
+            "rclinc cannot use the clipboard properly",
+            "The system or the desktop does not let it, or something is missing.",
+            "Find out what is missing.",
+        ],
+        Trouble::Exhausted => [
+            "This computer cannot share anything any more",
+            "An internal counter has reached its end, which does not happen by itself.",
+            "Start over on this computer.",
+        ],
+        Trouble::NobodyFound => [
+            "No other device was found",
+            "There is no other device with rclinc in this network, or a firewall hides it.",
+            "Look whether rclinc is open on the other computer. If it is in another network, enter its ID.",
+        ],
+        Trouble::NobodyReachable => [
+            "The other device was found, but does not answer",
+            "A firewall on one of the two computers may be in the way.",
+            "Allow rclinc in the settings of the firewall on both computers, then try again.",
+        ],
+        Trouble::NobodyOpen => [
+            "The other device does not expect a code",
+            "A code works only once and only for five minutes.",
+            "Choose \"Add a device\" there again and enter the new code.",
+        ],
+        Trouble::SearchOff => [
+            "rclinc cannot look for the other device",
+            "Searching in the local network is turned off in the settings file.",
+            "Enter the ID of the other computer.",
+        ],
+        Trouble::Unreachable => [
+            "The computer with this ID does not answer",
+            "It may be turned off or offline, or the ID is not right.",
+            "Compare the ID and look whether the other computer is connected to the internet. Then try again.",
+        ],
+        Trouble::WrongDevice => [
+            "Another device answered",
+            "The address leads to a device with another ID.",
+            "Compare the ID, wait a minute, and try again.",
+        ],
+        Trouble::WrongCode => [
+            "The pairing code was wrong",
+            "The digits do not match those on the other computer. For your safety, the code is no longer valid.",
+            "Get a new code on the other computer and enter it here.",
+        ],
+        Trouble::Interrupted => [
+            "The connection broke off",
+            "The other computer was disconnected before both were done.",
+            "Get a new code on the other computer and try again.",
+        ],
+        Trouble::Refused => [
+            "The other devices do not accept this computer",
+            "It was removed from them before.",
+            "Start over on this computer, then connect it again.",
+        ],
+        Trouble::JoinImpossible => [
+            "This computer cannot be connected now",
+            "It may belong to other devices already, or another attempt is still running.",
+            "Wait a minute and try again.",
+        ],
+        Trouble::NameInvalid => [
+            "This name cannot be used",
+            "A name must not be empty or longer than about 20 to 60 characters.",
+            "Enter another name.",
+        ],
+        Trouble::CodeInvalid => [
+            "This is no pairing code",
+            "A pairing code has exactly six digits.",
+            "Look at the other computer again and enter all six digits.",
+        ],
+        Trouble::IdInvalid => [
+            "This is no ID",
+            "An ID has 64 characters, only digits and the letters a to f.",
+            "Copy the whole ID from the other computer.",
+        ],
+        Trouble::CodeExpired => [
+            "The code is no longer valid",
+            "Nobody entered it within five minutes.",
+            "Get a new code and enter it on the new computer.",
+        ],
+        Trouble::AddFailed => [
+            "The device was not added",
+            "The code was wrong, or the connection broke off. For your safety, the code is no longer valid.",
+            "Get a new code and enter it on the new computer.",
+        ],
+        Trouble::EntryGone => [
+            "This text cannot be copied again",
+            "It is no longer among the recent copies.",
+            "Choose another one.",
+        ],
+        Trouble::RequestFailed => [
+            "This did not work",
+            "The background service refused it. The technical details tell the reason.",
+            "Try again.",
+        ],
+        Trouble::CheckFailed => [
+            "The check could not be completed",
+            "The program that does it did not answer properly.",
+            "Try again. If that does not help, install rclinc again.",
+        ],
+        Trouble::SettingsUnreadable => [
+            "The settings cannot be read",
+            "The settings file has a mistake. The technical details tell where.",
+            "Correct the file, or delete it to use the normal settings.",
+        ],
+        Trouble::SettingsNotSaved => [
+            "The settings could not be saved",
+            "The system did not let rclinc change the settings file.",
+            "Try again. The technical details tell what the system said.",
+        ],
+        Trouble::StartOverFailed => [
+            "Starting over did not work",
+            "Not everything could be deleted.",
+            "Try again. The technical details tell what is left.",
+        ],
+    }
+}

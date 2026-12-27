@@ -1,0 +1,19 @@
+[package]
+name = "rclinc-ui-model"
+description = "What the graphical interface of rclinc shows, without showing it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rclinc-client.workspace = true
+rclinc-core.workspace = true
+serde.workspace = true
+toml_edit.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

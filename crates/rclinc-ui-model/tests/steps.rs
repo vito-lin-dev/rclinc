@@ -1,0 +1,789 @@
+//! What follows from what the user does and what the background service says.
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+use std::time::Duration;
+
+use rclinc_client::{
+    DeviceLabel, EventKind, GroupReport, JoinProblem, LoggedEvent, PairingReport, Request,
+    Response, StatusReport, Topic,
+};
+use rclinc_core::{Command, DeviceName, Direction, PairingCode, Pause, PeerAddr, Selection};
+use rclinc_ui_model::{
+    Action, Block, Change, Effect, Failure, Fields, Input, Language, Loss, Model, Owner, Page,
+    Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Text, Trouble,
+    samples::{NOW, Samples, device},
+};
+
+const OWN: Seen = Seen {
+    installed: Some(false),
+    own: true,
+};
+const SERVICE: Seen = Seen {
+    installed: Some(true),
+    own: false,
+};
+
+fn samples() -> Samples {
+    Samples {
+        language: Language::English,
+        platform: Platform::Linux,
+        name: DeviceName::new("laptop").unwrap(),
+        texts: vec!["first".to_owned(), "second".to_owned()],
+        reason: "no".to_owned(),
+    }
+}
+
+/// The model with a clock.
+struct App {
+    model: Model,
+    now: Duration,
+}
+
+impl App {
+    fn new(model: Model) -> Self {
+        Self { model, now: NOW }
+    }
+
+    /// Set up already, with two other devices.
+    fn running(seen: Seen) -> Self {
+        let samples = samples();
+        Self::new(samples.connected(samples.status(), seen))
+    }
+
+    /// Before the first setup, run by the interface.
+    fn fresh() -> Self {
+        let samples = samples();
+        let status = StatusReport {
+            group: GroupReport::None,
+            ..samples.status()
+        };
+        Self::new(samples.connected(status, OWN))
+    }
+
+    fn handle(&mut self, input: Input) -> Vec<Effect> {
+        self.model.handle(input, self.now)
+    }
+
+    fn act(&mut self, action: Action) -> Vec<Effect> {
+        self.handle(Input::Act(action, Fields::new()))
+    }
+
+    fn typing(&mut self, action: Action, fields: &[(&str, &str)]) -> Vec<Effect> {
+        let fields = fields.iter();
+        let fields = fields.map(|(id, text)| ((*id).to_owned(), (*text).to_owned()));
+        self.handle(Input::Act(action, fields.collect()))
+    }
+
+    fn answer(&mut self, purpose: Purpose, response: Response) -> Vec<Effect> {
+        self.handle(Input::Answered(purpose, Ok(response)))
+    }
+
+    fn refuse(&mut self, purpose: Purpose) -> Vec<Effect> {
+        self.handle(Input::Answered(purpose, Err("because".to_owned())))
+    }
+
+    fn lose(&mut self, loss: Loss, seen: Seen) -> Vec<Effect> {
+        self.handle(Input::NoConnection(loss, seen))
+    }
+
+    fn page(&self) -> &Page {
+        self.model.page()
+    }
+
+    /// The problems on the page.
+    fn troubles(&self) -> Vec<Trouble> {
+        let view = self.model.view(self.now);
+        let known = |what: &str| {
+            let mut all = Trouble::ALL.iter().copied();
+            all.find(|trouble| Language::English.trouble(*trouble)[0] == what)
+        };
+        let blocks = view.blocks.iter();
+        blocks
+            .filter_map(|block| match block {
+                Block::Problem { what, .. } => known(what.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn says(&self, text: Text) -> bool {
+        let page = serde_json::to_string(&self.model.view(self.now)).unwrap();
+        let text = serde_json::to_string(Language::English.text(text)).unwrap();
+        page.contains(text.trim_matches('"'))
+    }
+}
+
+fn command(purpose: Purpose, command: Command) -> Vec<Effect> {
+    vec![Effect::Ask(purpose, Request::Command(command))]
+}
+
+fn code(text: &str) -> PairingCode {
+    text.parse().unwrap()
+}
+
+fn event(number: u64, kind: EventKind) -> LoggedEvent {
+    LoggedEvent {
+        time: NOW.as_secs(),
+        warning: false,
+        text: String::new(),
+        kind,
+        number,
+    }
+}
+
+fn joined(number: u64) -> LoggedEvent {
+    let label = |number| DeviceLabel {
+        id: device(number),
+        name: Some(DeviceName::new("phone").unwrap()),
+    };
+    event(
+        number,
+        EventKind::DeviceJoined {
+            device: label(2),
+            introducer: label(1),
+            introducer_revoked: false,
+        },
+    )
+}
+
+// ---- first setup
+
+#[test]
+fn the_first_device_gets_a_group_and_a_code() {
+    let mut app = App::fresh();
+    assert_eq!(*app.page(), Page::Setup(Step::Welcome));
+    app.act(Action::Setup(Step::Name));
+    assert!(
+        serde_json::to_string(&app.model.view(NOW))
+            .unwrap()
+            .contains("laptop")
+    );
+    app.typing(Action::TakeName, &[("name", "  My Mac ")]);
+    assert_eq!(*app.page(), Page::Setup(Step::Kind));
+
+    let name = Some(DeviceName::new("My Mac").unwrap());
+    let expected = command(Purpose::Found, Command::Init { name });
+    assert_eq!(app.act(Action::Found), expected);
+    // The news may come before the answer.
+    let status = Response::Status(Box::new(samples().status()));
+    app.answer(Purpose::Refresh, status);
+    assert_eq!(*app.page(), Page::Setup(Step::Kind));
+
+    let effects = app.answer(Purpose::Found, Response::Done);
+    assert_eq!(effects, [Effect::Ask(Purpose::Code, Request::PairStart)]);
+    assert_eq!(*app.page(), Page::Adding);
+    app.answer(Purpose::Code, Response::PairingCode(code("012345")));
+    assert!(app.says(Text::AddHow));
+    assert!(
+        serde_json::to_string(&app.model.view(NOW))
+            .unwrap()
+            .contains("012 345")
+    );
+
+    let paired = PairingReport::Paired {
+        device: device(2),
+        name: DeviceName::new("phone").unwrap(),
+    };
+    let effects = app.handle(Input::Changed(Topic::Pairing));
+    assert_eq!(
+        effects,
+        [Effect::Ask(Purpose::CodeState, Request::PairStatus)]
+    );
+    app.answer(Purpose::CodeState, Response::Pairing(paired));
+    assert!(app.says(Text::AddAnother));
+    assert_eq!(app.act(Action::EndAdding), []);
+    assert_eq!(*app.page(), Page::Setup(Step::Login));
+
+    assert_eq!(app.act(Action::TakeLogin), [Effect::SetLogin(true)]);
+    let effects = app.handle(Input::LoginChanged(Ok(())));
+    assert_eq!(effects, [Effect::Connect { later: false }]);
+    assert_eq!(*app.page(), Page::Setup(Step::Done));
+    app.act(Action::Finish);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+}
+
+#[test]
+fn a_device_can_be_added_later_and_the_code_becomes_void() {
+    let mut app = App::fresh();
+    app.act(Action::Setup(Step::Kind));
+    app.act(Action::Found);
+    app.answer(Purpose::Found, Response::Done);
+    app.answer(Purpose::Code, Response::PairingCode(code("012345")));
+    let effects = app.act(Action::EndAdding);
+    assert_eq!(effects, [Effect::Ask(Purpose::EndCode, Request::PairStop)]);
+    assert_eq!(*app.page(), Page::Setup(Step::Login));
+    // Without starting at login.
+    app.act(Action::PlanLogin(false));
+    assert_eq!(app.act(Action::TakeLogin), []);
+    assert_eq!(*app.page(), Page::Setup(Step::Done));
+}
+
+#[test]
+fn every_step_leads_back() {
+    let mut app = App::fresh();
+    for (step, before) in [
+        (Step::Name, Step::Welcome),
+        (Step::Kind, Step::Name),
+        (Step::Join, Step::Kind),
+    ] {
+        app.act(Action::Setup(step));
+        let view = app.model.view(NOW);
+        let has_back = view.blocks.iter().any(|block| match block {
+            Block::Buttons { buttons } => {
+                let mut buttons = buttons.iter();
+                buttons.any(|button| button.action == Action::Setup(before))
+            }
+            _ => false,
+        });
+        assert!(has_back, "{step:?}");
+        app.act(Action::Setup(before));
+        assert_eq!(*app.page(), Page::Setup(before));
+    }
+    // What was typed is still there afterwards.
+    app.typing(Action::Setup(Step::Welcome), &[("name", "typed")]);
+    app.act(Action::Setup(Step::Name));
+    let view = serde_json::to_string(&app.model.view(NOW)).unwrap();
+    assert!(view.contains("\"typed\""));
+}
+
+#[test]
+fn impossible_names_are_refused() {
+    let long = "x".repeat(200);
+    for name in ["", "   ", long.as_str(), "a\u{7}b"] {
+        let mut app = App::fresh();
+        app.act(Action::Setup(Step::Name));
+        assert_eq!(app.typing(Action::TakeName, &[("name", name)]), []);
+        assert_eq!(*app.page(), Page::Setup(Step::Name));
+        assert_eq!(app.troubles(), [Trouble::NameInvalid]);
+        app.typing(Action::TakeName, &[("name", "fine")]);
+        assert_eq!(*app.page(), Page::Setup(Step::Kind));
+        assert_eq!(app.troubles(), []);
+    }
+}
+
+#[test]
+fn a_computer_without_a_usable_name_can_still_be_set_up() {
+    let around = Surroundings {
+        computer: String::new(),
+        ..samples().surroundings()
+    };
+    let (mut model, _) = Model::start(around, Ok(Settings::default()));
+    let act = |action| Input::Act(action, Fields::new());
+    assert_eq!(model.handle(act(Action::Found), NOW), []);
+    assert_eq!(*model.page(), Page::Setup(Step::Name));
+}
+
+fn join_request(peer: Option<PeerAddr>) -> Vec<Effect> {
+    let name = Some(DeviceName::new("laptop").unwrap());
+    let code = code("012345");
+    let request = Request::PairJoin { code, peer, name };
+    vec![Effect::Ask(Purpose::Join, request)]
+}
+
+#[test]
+fn a_code_leads_to_the_other_devices() {
+    for typed in ["012345", " 012 345 ", "012-345", "０１２３４５"] {
+        let mut app = App::fresh();
+        app.act(Action::Setup(Step::Join));
+        assert_eq!(
+            app.typing(Action::Join, &[("code", typed)]),
+            join_request(None)
+        );
+        assert!(app.says(Text::JoinRunning));
+        // The news may come before the answer.
+        let joining = StatusReport {
+            group: GroupReport::Joining(device(2)),
+            ..samples().status()
+        };
+        app.answer(Purpose::Refresh, Response::Status(Box::new(joining)));
+        assert_eq!(*app.page(), Page::Setup(Step::Join));
+        app.answer(Purpose::Join, Response::Paired(device(2)));
+        assert_eq!(*app.page(), Page::Setup(Step::Login));
+    }
+}
+
+#[test]
+fn a_wrong_format_is_noticed_before_anything_is_sent() {
+    for typed in ["", "12345", "1234567", "12a456"] {
+        let mut app = App::fresh();
+        app.act(Action::Setup(Step::Join));
+        assert_eq!(app.typing(Action::Join, &[("code", typed)]), []);
+        assert_eq!(app.troubles(), [Trouble::CodeInvalid]);
+    }
+}
+
+#[test]
+fn a_device_in_another_network_is_named_by_its_id() {
+    let mut app = App::fresh();
+    app.act(Action::Setup(Step::Join));
+    app.act(Action::OtherNetwork(true));
+    for wrong in ["", "abc", "zz"] {
+        let fields = [("code", "012345"), ("id", wrong)];
+        assert_eq!(app.typing(Action::Join, &fields), []);
+        assert_eq!(app.troubles(), [Trouble::IdInvalid]);
+    }
+    let id = device(2);
+    let fields = [("code", "012345"), ("id", &*format!(" {id}\n"))];
+    let effects = app.typing(Action::Join, &fields);
+    assert_eq!(effects, join_request(Some(id.into())));
+}
+
+#[test]
+fn each_way_joining_can_fail_has_its_own_way_out() {
+    use JoinProblem::*;
+    let again = Action::JoinAgain;
+    let other_code = Action::Setup(Step::Join);
+    for (problem, trouble, way_out) in [
+        (
+            NobodyFound,
+            Trouble::NobodyFound,
+            Action::OtherNetwork(true),
+        ),
+        (NobodyReachable, Trouble::NobodyReachable, again.clone()),
+        (NobodyOpen, Trouble::NobodyOpen, other_code.clone()),
+        (NotOpen, Trouble::NobodyOpen, other_code.clone()),
+        (NoDiscovery, Trouble::SearchOff, Action::OtherNetwork(true)),
+        (Unreachable, Trouble::Unreachable, again.clone()),
+        (WrongDevice, Trouble::WrongDevice, again.clone()),
+        (WrongCode, Trouble::WrongCode, other_code.clone()),
+        (Interrupted, Trouble::Interrupted, other_code),
+        (Refused, Trouble::Refused, Action::AskStartOver),
+        (NotPossible, Trouble::JoinImpossible, again),
+    ] {
+        let mut app = App::fresh();
+        app.act(Action::Setup(Step::Join));
+        app.typing(Action::Join, &[("code", "012345")]);
+        let effects = app.refuse(Purpose::Join);
+        let question = Effect::Ask(Purpose::JoinProblem, Request::JoinProblem);
+        assert_eq!(effects, [question]);
+        app.answer(Purpose::JoinProblem, Response::JoinProblem(Some(problem)));
+        assert_eq!(app.troubles(), [trouble]);
+        assert_eq!(*app.page(), Page::Setup(Step::Join));
+        let view = app.model.view(NOW);
+        let offers = view.blocks.iter().any(|block| match block {
+            Block::Problem { buttons, .. } => buttons.iter().any(|button| button.action == way_out),
+            _ => false,
+        });
+        assert!(offers, "{problem:?}");
+        let effects = app.act(way_out.clone());
+        assert_eq!(app.troubles(), []);
+        match way_out {
+            Action::JoinAgain => assert_eq!(effects, join_request(None)),
+            Action::OtherNetwork(_) => assert!(app.says(Text::JoinOtherHow)),
+            Action::AskStartOver => {
+                assert_eq!(*app.page(), Page::StartingOver);
+                app.act(Action::Dismiss);
+                assert_eq!(*app.page(), Page::Setup(Step::Join));
+            }
+            _ => assert!(app.says(Text::CodeLabel)),
+        }
+    }
+}
+
+#[test]
+fn whoever_runs_the_service_decides_when_it_starts() {
+    for (seen, expected) in [
+        (OWN, Page::Setup(Step::Login)),
+        (SERVICE, Page::Setup(Step::Done)),
+        // Started in a terminal.
+        (Seen::default(), Page::Setup(Step::Done)),
+    ] {
+        let samples = samples();
+        let status = StatusReport {
+            group: GroupReport::None,
+            ..samples.status()
+        };
+        let mut app = App::new(samples.connected(status, seen));
+        app.act(Action::Setup(Step::Join));
+        app.typing(Action::Join, &[("code", "012345")]);
+        app.answer(Purpose::Join, Response::Paired(device(2)));
+        assert_eq!(*app.page(), expected);
+    }
+}
+
+#[test]
+fn a_device_set_up_elsewhere_ends_the_setup() {
+    let mut app = App::fresh();
+    let status = Response::Status(Box::new(samples().status()));
+    app.answer(Purpose::Refresh, status);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+}
+
+#[test]
+fn nothing_starts_at_login_from_a_place_that_vanishes() {
+    let around = Surroundings {
+        lasting: false,
+        ..samples().surroundings()
+    };
+    let (model, _) = Model::start(around, Ok(Settings::default()));
+    let mut app = App::new(model);
+    app.act(Action::Setup(Step::Login));
+    // Off from the beginning.
+    assert_eq!(app.act(Action::TakeLogin), []);
+    assert_eq!(*app.page(), Page::Setup(Step::Done));
+    assert_eq!(app.act(Action::SetLogin(true)), []);
+    assert_eq!(app.troubles(), [Trouble::WrongPlace]);
+}
+
+// ---- the background service
+
+#[test]
+fn a_service_that_is_not_running_is_started() {
+    for (seen, owner) in [
+        (SERVICE, Owner::System),
+        (Seen { own: false, ..OWN }, Owner::Interface),
+        (Seen::default(), Owner::Interface),
+    ] {
+        let mut app = App::new(samples().start());
+        let effects = app.lose(Loss::NotRunning, seen);
+        assert_eq!(effects, [Effect::Start(owner)]);
+        let effects = app.handle(Input::Started(Ok(())));
+        assert_eq!(effects, [Effect::Connect { later: false }]);
+        // It needs a moment.
+        let effects = app.lose(Loss::NotRunning, seen);
+        assert_eq!(effects, [Effect::Connect { later: true }]);
+        assert_eq!(app.troubles(), []);
+        app.now += Duration::from_secs(30);
+        let effects = app.lose(Loss::NotRunning, seen);
+        assert_eq!(effects, [Effect::Connect { later: true }]);
+        assert_eq!(app.troubles(), [Trouble::ServiceFailed]);
+        app.act(Action::StartService);
+        assert_eq!(app.lose(Loss::NotRunning, seen), [Effect::Start(owner)]);
+    }
+}
+
+#[test]
+fn whoever_could_not_start_it_says_why() {
+    let mut app = App::new(samples().start());
+    app.lose(Loss::NotRunning, SERVICE);
+    let failure = Failure {
+        trouble: Trouble::ServiceFailed,
+        details: "the reason".to_owned(),
+    };
+    let effects = app.handle(Input::Started(Err(failure)));
+    assert_eq!(effects, [Effect::Connect { later: true }]);
+    app.now += Duration::from_secs(30);
+    app.lose(Loss::NotRunning, SERVICE);
+    let view = serde_json::to_string(&app.model.view(app.now)).unwrap();
+    assert!(view.contains("the reason"));
+}
+
+#[test]
+fn a_lost_connection_comes_back_by_itself() {
+    let mut app = App::running(SERVICE);
+    for _ in 0..5 {
+        let effects = app.lose(Loss::NotRunning, SERVICE);
+        assert_eq!(effects, [Effect::Connect { later: true }]);
+        assert!(app.says(Text::StateReconnecting));
+        app.now += Duration::from_secs(1);
+    }
+    let seen = SERVICE;
+    let effects = app.handle(Input::Connected { events: 0, seen });
+    assert!(effects.contains(&Effect::Ask(Purpose::Refresh, Request::Status)));
+    assert!(app.says(Text::StateOne));
+
+    app.lose(Loss::NotRunning, SERVICE);
+    app.now += Duration::from_secs(30);
+    let effects = app.lose(Loss::NotRunning, SERVICE);
+    assert_eq!(effects, [Effect::Connect { later: true }]);
+    assert_eq!(app.troubles(), [Trouble::ServiceStopped]);
+}
+
+#[test]
+fn the_wrong_version_is_named() {
+    for (loss, trouble) in [
+        (Loss::Older, Trouble::ServiceOlder),
+        (Loss::Newer, Trouble::ServiceNewer),
+    ] {
+        let mut app = App::new(samples().start());
+        let effects = app.lose(loss, SERVICE);
+        assert_eq!(effects, [Effect::Connect { later: true }]);
+        assert_eq!(app.troubles(), [trouble]);
+    }
+    // What the system runs can be started again after an update.
+    let mut app = App::new(samples().start());
+    app.lose(Loss::Older, SERVICE);
+    let effects = app.act(Action::RestartService);
+    assert_eq!(effects, [Effect::Restart(Owner::System)]);
+}
+
+// ---- the same as on the command line
+
+#[test]
+fn buttons_send_what_the_command_line_sends() {
+    let mut app = App::running(SERVICE);
+    let now = u64::try_from(NOW.as_millis()).unwrap();
+    // `rclinc pause` and `rclinc pause 5m`
+    let pause = |until| command(Purpose::Pause, Command::Pause(Pause { until }));
+    assert_eq!(app.act(Action::Pause(None)), pause(None));
+    let effects = app.act(Action::Pause(Some(5)));
+    assert_eq!(effects, pause(Some(now + 300_000)));
+    // `rclinc resume`
+    let resume = command(Purpose::Pause, Command::Resume);
+    assert_eq!(app.act(Action::Resume), resume);
+    // `rclinc copy <hash>`
+    let hash = samples().copies(true)[1].hash.clone();
+    let selection = Selection::Hash(hash.parse().unwrap());
+    let effects = app.act(Action::Copy(hash));
+    assert_eq!(effects, command(Purpose::Copy, Command::Copy(selection)));
+    app.answer(Purpose::Copy, Response::Done);
+    assert!(app.says(Text::EntryCopied));
+    app.now += Duration::from_secs(10);
+    assert!(!app.says(Text::EntryCopied));
+    // `rclinc history --show`
+    let show = Effect::Ask(Purpose::Refresh, Request::History { show: true });
+    assert!(app.handle(Input::Changed(Topic::History)).contains(&show));
+}
+
+#[test]
+fn a_device_is_only_removed_after_a_second_yes() {
+    let mut app = App::running(SERVICE);
+    let id = device(2);
+    assert_eq!(app.act(Action::Remove(id)), []);
+    app.act(Action::AskRemove(device(3)));
+    assert_eq!(app.act(Action::Remove(id)), []);
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    assert_eq!(app.act(Action::Remove(device(3))), []);
+
+    // `rclinc revoke <id>`
+    app.act(Action::AskRemove(id));
+    let revoke = Command::Revoke {
+        device: id,
+        cascade: false,
+    };
+    let effects = app.act(Action::Remove(id));
+    assert_eq!(effects, command(Purpose::Remove(id), revoke));
+    app.answer(Purpose::Remove(id), Response::Done);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+}
+
+// ---- settings
+
+#[test]
+fn settings_are_saved_and_used() {
+    let mut app = App::running(SERVICE);
+    for (action, change, restarts) in [
+        (Action::SetLanguage(None), Change::Language(None), false),
+        (Action::SetHide(false), Change::HidePreviews(false), false),
+        (Action::SetNotify(false), Change::Notify(false), true),
+        (
+            Action::SetDirection(Direction::SendOnly),
+            Change::Direction(Direction::SendOnly),
+            true,
+        ),
+        (Action::SetLocalOnly(true), Change::LocalOnly(true), true),
+    ] {
+        assert_eq!(app.act(action), [Effect::Save(change)]);
+        let seen = SERVICE;
+        app.handle(Input::Connected { events: 0, seen });
+        let effects = app.handle(Input::Saved(change, Ok(Settings::default())));
+        let restart = Effect::Restart(Owner::System);
+        assert_eq!(effects.contains(&restart), restarts, "{change:?}");
+    }
+    let settings = Settings {
+        language: Some(Language::Chinese),
+        ..Settings::default()
+    };
+    let change = Change::Language(settings.language);
+    app.handle(Input::Saved(change, Ok(settings)));
+    assert_eq!(app.model.view(NOW).language, "zh-Hant");
+}
+
+#[test]
+fn hiding_copies_forgets_them_at_once() {
+    let mut app = App::running(SERVICE);
+    let settings = Settings {
+        hide_previews: true,
+        ..Settings::default()
+    };
+    let effects = app.handle(Input::Saved(Change::HidePreviews(true), Ok(settings)));
+    let ask = Effect::Ask(Purpose::Refresh, Request::History { show: false });
+    assert_eq!(effects, [ask]);
+    assert!(!format!("{:?}", app.model.view(NOW)).contains("first"));
+    // An answer to an earlier request comes too late.
+    let late = Response::History(samples().copies(true));
+    app.answer(Purpose::Refresh, late);
+    assert!(!format!("{:?}", app.model.view(NOW)).contains("first"));
+}
+
+#[test]
+fn a_service_of_somebody_else_is_not_restarted_or_replaced() {
+    let mut app = App::running(Seen::default());
+    let change = Change::LocalOnly(true);
+    let effects = app.handle(Input::Saved(change, Ok(Settings::default())));
+    assert_eq!(effects, []);
+    assert_eq!(app.troubles(), [Trouble::ServiceForeign]);
+    assert_eq!(app.act(Action::SetLogin(true)), []);
+    assert_eq!(app.troubles(), [Trouble::ServiceForeign]);
+}
+
+#[test]
+fn starting_over_needs_a_second_yes_and_leads_to_the_setup() {
+    let mut app = App::running(SERVICE);
+    assert_eq!(app.act(Action::StartOver), []);
+    app.act(Action::Go(Tab::Settings));
+    app.act(Action::AskStartOver);
+    assert!(app.says(Text::StartOverFinal));
+    app.act(Action::Dismiss);
+    assert_eq!(*app.page(), Page::Tab(Tab::Settings));
+    app.act(Action::AskStartOver);
+    assert_eq!(app.act(Action::StartOver), [Effect::StartOver]);
+    app.handle(Input::StartedOver(Ok(())));
+    app.handle(Input::Connected {
+        events: 0,
+        seen: SERVICE,
+    });
+    let status = StatusReport {
+        group: GroupReport::None,
+        ..samples().status()
+    };
+    app.answer(Purpose::Refresh, Response::Status(Box::new(status)));
+    assert_eq!(*app.page(), Page::Setup(Step::Welcome));
+}
+
+// ---- window
+
+#[test]
+fn closing_only_hides_and_says_so_once() {
+    let mut app = App::running(SERVICE);
+    app.act(Action::Go(Tab::Devices));
+    assert_eq!(app.handle(Input::Closed), []);
+    assert!(app.says(Text::NoticeClosedBody));
+    let effects = app.act(Action::Dismiss);
+    assert_eq!(effects, [Effect::RememberClosing, Effect::HideWindow]);
+    assert_eq!(*app.page(), Page::Tab(Tab::Devices));
+    assert_eq!(app.handle(Input::Closed), [Effect::HideWindow]);
+    assert_eq!(app.handle(Input::Visited), [Effect::ShowWindow]);
+}
+
+#[test]
+fn quitting_says_what_ends_before_it_does() {
+    for (seen, text) in [(OWN, Text::QuitOwn), (SERVICE, Text::QuitService)] {
+        let mut app = App::running(seen);
+        assert_eq!(app.act(Action::AskQuit), [Effect::ShowWindow]);
+        assert!(app.says(text));
+        app.act(Action::Dismiss);
+        assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+        app.act(Action::AskQuit);
+        assert_eq!(app.act(Action::Quit), [Effect::Quit]);
+    }
+}
+
+// ---- notifications
+
+fn notes(effects: &[Effect]) -> Vec<&str> {
+    let notes = effects.iter().filter_map(|effect| match effect {
+        Effect::Notify { title, .. } => Some(title.as_str()),
+        _ => None,
+    });
+    notes.collect()
+}
+
+#[test]
+fn only_new_events_cause_notifications() {
+    let mut app = App::running(SERVICE);
+    app.handle(Input::Connected {
+        events: 7,
+        seen: SERVICE,
+    });
+    // Those before the connection are the business of the background service.
+    let events = vec![joined(5), joined(6)];
+    assert_eq!(app.answer(Purpose::Refresh, Response::Events(events)), []);
+    let events = vec![joined(6), joined(7)];
+    let effects = app.answer(Purpose::Refresh, Response::Events(events.clone()));
+    assert_eq!(notes(&effects), ["New device"]);
+    assert_eq!(app.answer(Purpose::Refresh, Response::Events(events)), []);
+}
+
+#[test]
+fn the_same_events_as_those_of_the_background_service_are_told() {
+    let mut app = App::running(SERVICE);
+    let events = samples().events().into_iter();
+    let events = events.map(|event| LoggedEvent {
+        number: event.number + 100,
+        ..event
+    });
+    let effects = app.answer(Purpose::Refresh, Response::Events(events.collect()));
+    let expected = [
+        "New device",
+        "Warning: a removed device added another one",
+        "A device was removed",
+        "A device could not be added",
+        "A device could not be added",
+    ];
+    assert_eq!(notes(&effects), expected);
+    // The sixth within a minute has to wait.
+    assert_eq!(app.handle(Input::Tick), []);
+    app.now += Duration::from_secs(61);
+    let effects = app.handle(Input::Tick);
+    assert_eq!(notes(&effects), ["More has happened"]);
+    assert_eq!(app.handle(Input::Tick), []);
+}
+
+#[test]
+fn notifications_can_be_turned_off() {
+    let mut app = App::running(SERVICE);
+    let settings = Settings {
+        notify: false,
+        ..Settings::default()
+    };
+    app.handle(Input::Saved(Change::Notify(false), Ok(settings)));
+    let events = Response::Events(vec![joined(100)]);
+    assert_eq!(app.answer(Purpose::Refresh, events), []);
+}
+
+#[test]
+fn if_notifications_do_not_work_the_background_service_takes_over() {
+    let mut app = App::running(SERVICE);
+    let effects = app.answer(Purpose::Refresh, Response::Events(vec![joined(100)]));
+    assert!(matches!(effects[..], [Effect::Notify { event: 100, .. }]));
+    let effects = app.handle(Input::NoteFailed { event: 100 });
+    assert_eq!(effects, [Effect::LetNotify { event: 100 }]);
+    let effects = app.answer(Purpose::Refresh, Response::Events(vec![joined(101)]));
+    assert_eq!(effects, []);
+    // After the next connection, it is worth another try.
+    app.handle(Input::Connected {
+        events: 102,
+        seen: SERVICE,
+    });
+    let effects = app.answer(Purpose::Refresh, Response::Events(vec![joined(102)]));
+    assert_eq!(notes(&effects), ["New device"]);
+}
+
+#[test]
+fn being_removed_is_told_once() {
+    let mut app = App::running(SERVICE);
+    let label = |number| DeviceLabel {
+        id: device(number),
+        name: None,
+    };
+    let events = vec![
+        event(
+            100,
+            EventKind::DeviceRevoked {
+                device: label(1),
+                issuer: label(2),
+            },
+        ),
+        event(101, EventKind::ThisDeviceRevoked),
+    ];
+    let effects = app.answer(Purpose::Refresh, Response::Events(events));
+    assert_eq!(notes(&effects), ["This computer was removed"]);
+}
+
+#[test]
+fn an_expired_code_is_not_offered_any_more() {
+    let mut app = App::running(SERVICE);
+    app.act(Action::Add);
+    app.answer(Purpose::Code, Response::PairingCode(code("012345")));
+    app.now += Duration::from_secs(4 * 60);
+    assert!(app.says(Text::AddHow));
+    app.now += Duration::from_secs(60);
+    assert_eq!(app.troubles(), [Trouble::CodeExpired]);
+    assert!(
+        !serde_json::to_string(&app.model.view(app.now))
+            .unwrap()
+            .contains("012 345")
+    );
+}

@@ -1,0 +1,597 @@
+//! What each page says, in both languages.
+#![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
+
+use std::time::Duration;
+
+use rclinc_client::{Response, StatusReport};
+use rclinc_core::{DeviceId, DeviceName};
+use rclinc_ui_model::{
+    Action, Block, Button, Fields, Icon, Input, Language, Model, Mood, Platform, Purpose, Step,
+    Text, Trouble, View,
+    samples::{NOW, Samples, device},
+};
+use serde_json::Value;
+
+const BOTH: [Language; 2] = [Language::English, Language::Chinese];
+
+fn samples(language: Language) -> Samples {
+    Samples {
+        language,
+        platform: Platform::Mac,
+        name: DeviceName::new("laptop").unwrap(),
+        texts: vec!["first copy\nsecond line".to_owned(), "x".to_owned()],
+        reason: "daemon says: peer revoked".to_owned(),
+    }
+}
+
+/// All strings the page gets as text, but not the actions.
+fn strings(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::String(text) => found.push(text.clone()),
+        Value::Array(values) => values.iter().for_each(|value| strings(value, found)),
+        Value::Object(fields) => {
+            let is_text = |name: &str| !["action", "submit", "change"].contains(&name);
+            let texts = fields.iter().filter(|(name, _)| is_text(name));
+            texts.for_each(|(_, value)| strings(value, found));
+        }
+        _ => {}
+    }
+}
+
+fn texts(view: &View) -> Vec<String> {
+    let mut found = Vec::new();
+    strings(&serde_json::to_value(&view.blocks).unwrap(), &mut found);
+    strings(&serde_json::to_value(&view.tabs).unwrap(), &mut found);
+    found
+}
+
+/// The sample with this name in both languages.
+fn both(name: &str) -> [(Language, View); 2] {
+    BOTH.map(|language| {
+        let all = samples(language).all();
+        let found = all.into_iter().find(|(known, _)| known == name);
+        (language, found.unwrap().1.view(NOW))
+    })
+}
+
+/// Checks that `view` has a text, whatever it is filled with.
+fn has(view: &View, language: Language, text: Text) -> bool {
+    let pattern = language.text(text);
+    let parts: Vec<_> = pattern
+        .split('{')
+        .map(|part| part.split_once('}').map_or(part, |(_, rest)| rest))
+        .collect();
+    texts(view).iter().any(|text| {
+        let mut rest = text.as_str();
+        parts.iter().all(|part| match rest.split_once(part) {
+            Some((_, after)) => {
+                rest = after;
+                true
+            }
+            None => false,
+        })
+    })
+}
+
+fn has_trouble(view: &View, language: Language, trouble: Trouble) -> bool {
+    let expected = language.trouble(trouble);
+    view.blocks.iter().any(|block| match block {
+        Block::Problem { what, why, fix, .. } => {
+            [what.as_str(), why.as_str(), fix.as_str()] == expected
+        }
+        _ => false,
+    })
+}
+
+fn buttons(view: &View) -> Vec<Button> {
+    let mut found = Vec::new();
+    for block in &view.blocks {
+        match block {
+            Block::Problem { buttons, .. } | Block::Buttons { buttons } => {
+                found.extend(buttons.clone());
+            }
+            Block::Choice { options, .. } => found.extend(options.clone()),
+            Block::List { items, .. } => {
+                for item in items {
+                    found.extend(item.open.clone());
+                    found.extend(item.buttons.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+#[test]
+fn every_state_says_what_it_should() {
+    use Text::*;
+    for (name, expected) in [
+        ("starting", vec![StateStarting]),
+        ("service lost", vec![StateReconnecting]),
+        (
+            "one online",
+            vec![StateOne, PauseFive, RecentTitle, RecentHint],
+        ),
+        ("two online", vec![StateMany]),
+        ("nobody online", vec![StateNobody, StateNobodyHint]),
+        ("alone", vec![StateAlone, StateAloneHint, AddTitle]),
+        ("joining", vec![StateJoining, StateJoiningHint]),
+        ("paused", vec![StatePaused, StatePausedHint, Resume]),
+        ("paused 12 minutes", vec![StatePausedFor, Resume]),
+        ("only sends", vec![StateOnlySends]),
+        ("only receives", vec![StateOnlyReceives]),
+        ("one not shared", vec![NotSharedOne]),
+        ("several not shared", vec![NotSharedMany]),
+        ("nothing copied", vec![RecentEmpty]),
+        ("nothing found", vec![RecentNoMatch]),
+        ("copied", vec![EntryCopied]),
+        ("hidden", vec![EntryHidden, EntryShow]),
+        (
+            "setup Welcome",
+            vec![WelcomeTitle, WelcomeWhat, WelcomePrivacy, QuestionsMac],
+        ),
+        ("setup Name", vec![NameTitle, NameLabel, NameHint]),
+        ("setup Kind", vec![KindTitle, KindFirst, KindJoin]),
+        ("setup founding", vec![Working]),
+        ("setup Join", vec![JoinTitle, JoinHow, CodeLabel, JoinOther]),
+        ("setup other network", vec![JoinOtherHow, IdLabel]),
+        ("setup joining", vec![JoinRunning]),
+        ("setup Login", vec![LoginTitle, LoginWhat, LoginSwitch]),
+        ("setup login working", vec![Working]),
+        ("setup Done", vec![DoneTitle, DoneMac, DoneStart]),
+        (
+            "adding code",
+            vec![AddHow, AddExpires, AddOther, AddOtherHow, AddLater],
+        ),
+        ("adding done", vec![AddDone, AddAnother, AddFinish]),
+        (
+            "Devices",
+            vec![
+                ThisComputer,
+                DeviceNear,
+                DeviceFar,
+                DeviceRelay,
+                DeviceDirect,
+                DeviceOnline,
+                DeviceOffline,
+                DeviceAddedByRemoved,
+                DeviceFirst,
+                DeviceRemove,
+                AddTitle,
+            ],
+        ),
+        (
+            "removing",
+            vec![RemoveTitle, RemoveWhat, RemoveFinal, Cancel],
+        ),
+        ("removed device", vec![RemoveDone]),
+        (
+            "Check",
+            vec![
+                CheckTitle,
+                EventAdded,
+                EventAddedByRemoved,
+                EventRemoved,
+                EventThisAdded,
+                EventThisRemoved,
+                EventStranger,
+                EventWrongCode,
+                EventPairingFailed,
+                EventJoinFailed,
+                EventWrongDevice,
+                EventMisbehaved,
+                EventExhausted,
+                AgoNow,
+                AgoMinutes,
+                AgoHours,
+                AgoDays,
+            ],
+        ),
+        ("no events", vec![EventsEmpty]),
+        ("checking", vec![CheckRunning]),
+        (
+            "checked ok",
+            vec![CheckFine, CheckOwnCopy, CheckReport, CheckKeyGood],
+        ),
+        (
+            "checked warn",
+            vec![CheckMany, CheckFirewallBad, CheckOtherBad],
+        ),
+        (
+            "checked fail",
+            vec![CheckMany, CheckKeyBad, CheckServiceManual],
+        ),
+        ("checked other copy", vec![CheckOne, CheckOtherCopy]),
+        ("settings other copy", vec![SettingsLoginOther]),
+        (
+            "Settings",
+            vec![
+                SettingsLanguage,
+                LoginSwitch,
+                SettingsHide,
+                SettingsNotify,
+                SettingsDirection,
+                SettingsLocal,
+                SettingsRestart,
+                StartOver,
+                SettingsVersion,
+            ],
+        ),
+        (
+            "starting over",
+            vec![StartOverTitle, StartOverWhat, StartOverOld, StartOverFinal],
+        ),
+        ("closing", vec![NoticeClosed, NoticeClosedBody]),
+        ("quitting", vec![QuitTitle, QuitService]),
+        ("quitting own", vec![QuitTitle, QuitOwn]),
+    ] {
+        for (language, view) in both(name) {
+            for text in &expected {
+                assert!(has(&view, language, *text), "{name}: {text:?} {view:#?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_problem_is_told_in_three_sentences_and_offers_help() {
+    use Trouble::*;
+    for (name, trouble) in [
+        ("service older", ServiceOlder),
+        ("service newer", ServiceNewer),
+        ("service not started", ServiceFailed),
+        ("service stopped", ServiceStopped),
+        ("service foreign", ServiceForeign),
+        ("settings unreadable", SettingsUnreadable),
+        ("settings not saved", SettingsNotSaved),
+        ("removed", Removed),
+        ("exhausted", Exhausted),
+        ("clipboard", Clipboard),
+        ("copy gone", EntryGone),
+        ("not removed", RequestFailed),
+        ("check failed", CheckFailed),
+        ("not started over", StartOverFailed),
+        ("adding refused", RequestFailed),
+        ("adding failed", AddFailed),
+        ("adding expired", CodeExpired),
+        ("setup bad name", NameInvalid),
+        ("setup bad code", CodeInvalid),
+        ("setup bad id", IdInvalid),
+        ("setup LoginFailed", LoginFailed),
+        ("setup WrongPlace", WrongPlace),
+        ("setup failed NobodyFound", NobodyFound),
+        ("setup failed NobodyReachable", NobodyReachable),
+        ("setup failed NobodyOpen", NobodyOpen),
+        ("setup failed NoDiscovery", SearchOff),
+        ("setup failed Unreachable", Unreachable),
+        ("setup failed WrongDevice", WrongDevice),
+        ("setup failed NotOpen", NobodyOpen),
+        ("setup failed WrongCode", WrongCode),
+        ("setup failed Interrupted", Interrupted),
+        ("setup failed Refused", Refused),
+        ("setup failed NotPossible", JoinImpossible),
+    ] {
+        for (language, view) in both(name) {
+            assert!(has_trouble(&view, language, trouble), "{name}: {view:#?}");
+            for block in &view.blocks {
+                if let Block::Problem { buttons, .. } = block {
+                    assert!(!buttons.is_empty(), "{name}");
+                }
+            }
+        }
+    }
+}
+
+/// So that no new page or problem is forgotten in the samples.
+#[test]
+fn every_trouble_is_shown_somewhere() {
+    let views: Vec<_> = samples(Language::English)
+        .all()
+        .into_iter()
+        .map(|(_, model)| model.view(NOW))
+        .collect();
+    for trouble in Trouble::ALL {
+        let mut views = views.iter();
+        assert!(
+            views.any(|view| has_trouble(view, Language::English, *trouble)),
+            "{trouble:?}"
+        );
+    }
+}
+
+#[test]
+fn every_page_is_complete_in_both_languages() {
+    let [english, chinese] = BOTH.map(|language| samples(language).all());
+    for ((name, english), (_, chinese)) in english.iter().zip(&chinese) {
+        let views = [english.view(NOW), chinese.view(NOW)];
+        let [english, chinese] = views.map(|view| {
+            let texts = texts(&view);
+            for text in &texts {
+                assert!(!text.contains(['{', '}']), "{name}: {text}");
+            }
+            (texts, view.page, view.language)
+        });
+        assert_eq!(english.0.len(), chinese.0.len(), "{name}");
+        assert_eq!(english.1, chinese.1);
+        assert_eq!((english.2, chinese.2), ("en", "zh-Hant"));
+        assert_ne!(english.0, chinese.0, "{name}");
+    }
+}
+
+/// Words of the program may only appear in what is shown on request, and there they come
+/// from the background service.
+#[test]
+fn words_of_the_program_stay_in_the_details() {
+    for language in BOTH {
+        for (name, model) in samples(language).all() {
+            let mut value = serde_json::to_value(model.view(NOW).blocks).unwrap();
+            hide_details(&mut value);
+            let mut found = Vec::new();
+            strings(&value, &mut found);
+            for text in found {
+                assert!(!text.contains("revoked"), "{name}: {text}");
+                for number in 1..10 {
+                    let id = device(number).to_string();
+                    assert!(!text.contains(&id), "{name}: {text}");
+                }
+            }
+        }
+    }
+}
+
+fn hide_details(value: &mut Value) {
+    match value {
+        Value::Array(values) => values.iter_mut().for_each(hide_details),
+        Value::Object(fields) => {
+            fields.remove("details");
+            if fields.get("kind").is_some_and(|kind| kind == "report") {
+                fields.clear();
+            }
+            fields.values_mut().for_each(hide_details);
+        }
+        _ => {}
+    }
+}
+
+const ATTACK: &str = "\x1b[2J\x1b]0;t\x07\u{9b}6n\r\x08\x7f\u{202e}\u{2066}";
+
+#[test]
+fn invariant_s19_nothing_shown_has_control_characters() {
+    for language in BOTH {
+        let samples = Samples {
+            // A name with control characters is no name, but it may turn the text around.
+            name: DeviceName::new("evil\u{202e}\u{2066}").unwrap(),
+            texts: vec![ATTACK.to_owned(), format!("a{ATTACK}\n{ATTACK}")],
+            reason: format!("line\n{ATTACK}"),
+            ..samples(language)
+        };
+        for (name, model) in samples.all() {
+            let view = model.view(NOW);
+            let is_report = |text: &String| text.starts_with("first line\n");
+            for text in texts(&view) {
+                let text = match is_report(&text) {
+                    true => text.replace('\n', ""),
+                    false => text,
+                };
+                let is_bad = |c: char| {
+                    c.is_control()
+                        || ('\u{202a}'..='\u{202e}').contains(&c)
+                        || ('\u{2066}'..='\u{2069}').contains(&c)
+                };
+                assert!(!text.contains(is_bad), "{name}: {text:?}");
+            }
+            for item in model.tray(NOW).items {
+                assert!(!item.label.as_str().contains(char::is_control));
+            }
+        }
+    }
+}
+
+#[test]
+fn hidden_copies_only_show_where_they_come_from() {
+    for language in BOTH {
+        let samples = Samples {
+            texts: vec!["a secret text".to_owned(), "another secret".to_owned()],
+            ..samples(language)
+        };
+        let mut model = samples.hidden();
+        let shown = serde_json::to_string(&model.view(NOW)).unwrap();
+        assert!(!shown.contains("secret"), "{shown}");
+        assert!(shown.contains("laptop") && shown.contains("13"));
+
+        // Not even if somebody searches for it.
+        let search = Fields::from([("search".to_owned(), "secret".to_owned())]);
+        model.handle(Input::Act(Action::Search, search), NOW);
+        assert!(has(&model.view(NOW), language, Text::RecentNoMatch));
+        model.handle(Input::Act(Action::Search, Fields::new()), NOW);
+
+        // Only the one the user asks for.
+        let hash = samples.copies(false)[0].hash.clone();
+        let reveal = Input::Act(Action::Reveal(hash.clone()), Fields::new());
+        model.handle(reveal, NOW);
+        let answer = Response::History(samples.copies(true));
+        model.handle(Input::Answered(Purpose::Reveal(hash), Ok(answer)), NOW);
+        let shown = serde_json::to_string(&model.view(NOW)).unwrap();
+        assert!(shown.contains("a secret text") && !shown.contains("another secret"));
+
+        // And not for ever.
+        model.handle(Input::Closed, NOW);
+        model.handle(Input::Act(Action::Dismiss, Fields::new()), NOW);
+        let shown = serde_json::to_string(&model.view(NOW)).unwrap();
+        assert!(!shown.contains("secret"), "{shown}");
+    }
+}
+
+#[test]
+fn previews_are_cut_between_characters() {
+    let samples = Samples {
+        texts: vec![format!("\n  {}", "你好".repeat(100))],
+        ..samples(Language::Chinese)
+    };
+    let model = samples.connected(samples.status(), Default::default());
+    let view = model.view(NOW);
+    let title = view.blocks.iter().find_map(|block| match block {
+        Block::List { items, .. } => Some(items[0].title.as_str().to_owned()),
+        _ => None,
+    });
+    // 80 columns: 39 characters of two and the sign.
+    let expected = format!("{}你…", "你好".repeat(19));
+    assert_eq!(title.unwrap(), expected);
+}
+
+#[test]
+fn searching_finds_texts_and_devices() {
+    let samples = samples(Language::English);
+    let mut model = samples.connected(samples.status(), Default::default());
+    for (wanted, count) in [("SECOND", 1), ("lap", 2), ("", 2), ("nothing", 0)] {
+        let fields = Fields::from([("search".to_owned(), wanted.to_owned())]);
+        model.handle(Input::Act(Action::Search, fields), NOW);
+        let found = buttons(&model.view(NOW));
+        let found = found
+            .iter()
+            .filter(|button| matches!(button.action, Action::Copy(_)));
+        assert_eq!(found.count(), count, "{wanted}");
+    }
+}
+
+#[test]
+fn removing_shows_name_and_id_and_needs_a_second_yes() {
+    for (_, view) in both("removing") {
+        let expected = format!("laptop ({})", device(2).short());
+        assert!(texts(&view).iter().any(|text| text.contains(&expected)));
+        let actions: Vec<_> = buttons(&view).into_iter().map(|it| it.action).collect();
+        assert_eq!(actions, [Action::Dismiss, Action::Remove(device(2))]);
+    }
+}
+
+#[test]
+fn times_are_never_zero() {
+    let samples = samples(Language::English);
+    for (left, expected) in [
+        (1, "Paused, 1 minute left"),
+        (60, "Paused, 1 minute left"),
+        (61, "Paused, 2 minutes left"),
+        (3_600, "Paused, 1 h 0 min left"),
+        (5_400, "Paused, 1 h 30 min left"),
+    ] {
+        let until = u64::try_from((NOW + Duration::from_secs(left)).as_millis()).ok();
+        let status = StatusReport {
+            pause: Some(rclinc_core::Pause { until }),
+            ..samples.status()
+        };
+        let model = samples.connected(status, Default::default());
+        assert_eq!(model.tray(NOW).items[0].label.as_str(), expected);
+    }
+}
+
+#[test]
+fn the_icon_shows_how_things_are() {
+    for language in BOTH {
+        for (name, model) in samples(language).all() {
+            let expected = match name.as_str() {
+                "starting" | "one online" | "two online" | "nobody online" | "alone"
+                | "joining" | "service lost" => Icon::Normal,
+                "paused" | "paused 12 minutes" => Icon::Paused,
+                "service older"
+                | "service stopped"
+                | "service not started"
+                | "removed"
+                | "exhausted"
+                | "clipboard"
+                | "settings unreadable" => Icon::Problem,
+                _ => continue,
+            };
+            assert_eq!(model.tray(NOW).icon, expected, "{name}");
+        }
+    }
+}
+
+#[test]
+fn the_menu_offers_what_makes_sense() {
+    let offered = |name: &str| {
+        BOTH.map(|language| {
+            let all = samples(language).all();
+            let (_, model) = all.into_iter().find(|(known, _)| known == name).unwrap();
+            let items = model.tray(NOW).items;
+            assert_eq!(items.len(), 7);
+            assert!(items.iter().all(|item| !item.label.as_str().is_empty()));
+            let actions = items.into_iter().filter_map(|item| item.action);
+            actions.collect::<Vec<_>>()
+        })
+    };
+    let running = [
+        Action::Open,
+        Action::Pause(Some(5)),
+        Action::Pause(Some(60)),
+        Action::Pause(None),
+        Action::AskQuit,
+    ];
+    assert_eq!(
+        offered("one online"),
+        [running.clone(), running].map(Vec::from)
+    );
+    let paused = [Action::Open, Action::Resume, Action::AskQuit];
+    assert_eq!(offered("paused"), [paused.clone(), paused].map(Vec::from));
+    let nothing = [Action::Open, Action::AskQuit];
+    for name in ["starting", "service lost", "removed", "setup Welcome"] {
+        assert_eq!(
+            offered(name),
+            [nothing.clone(), nothing.clone()].map(Vec::from)
+        );
+    }
+}
+
+#[test]
+fn each_system_has_its_own_explanations() {
+    for (platform, question, done) in [
+        (Platform::Mac, Text::QuestionsMac, Text::DoneMac),
+        (Platform::Windows, Text::QuestionsWindows, Text::DoneWindows),
+        (Platform::Linux, Text::QuestionsLinux, Text::DoneLinux),
+    ] {
+        for language in BOTH {
+            let samples = Samples {
+                platform,
+                ..samples(language)
+            };
+            let mut model = samples.start();
+            for (step, text) in [(Step::Welcome, question), (Step::Done, done)] {
+                model.handle(Input::Act(Action::Setup(step), Fields::new()), NOW);
+                assert!(has(&model.view(NOW), language, text));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_state_has_a_colour() {
+    let mood = |model: &Model| {
+        let view = model.view(NOW);
+        view.blocks.iter().find_map(|block| match block {
+            Block::State { mood, .. } => Some(*mood),
+            _ => None,
+        })
+    };
+    for (name, model) in samples(Language::English).all() {
+        let expected = match name.as_str() {
+            "one online" => Mood::Good,
+            "nobody online" => Mood::Quiet,
+            "paused" => Mood::Paused,
+            "service lost" => Mood::Busy,
+            _ => continue,
+        };
+        assert_eq!(mood(&model), Some(expected), "{name}");
+    }
+}
+
+#[test]
+fn devices_with_the_same_name_can_be_told_apart() {
+    let id = |number| DeviceId::short(&device(number));
+    for (_, view) in both("Devices") {
+        let texts = texts(&view);
+        for number in 1..=7 {
+            let expected = format!("laptop ({})", id(number));
+            assert!(texts.contains(&expected), "{texts:?}");
+        }
+    }
+}

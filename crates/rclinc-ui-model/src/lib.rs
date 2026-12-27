@@ -1,0 +1,30 @@
+//! What the graphical interface of rclinc shows and does, without a window, a network or a
+//! clock.
+//!
+//! [`Model`] is told what the daemon says and what the user does. It answers with things to
+//! do, and can be asked at any time what the window and the icon should look like. All text
+//! for the user comes from here, in both languages.
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod effect;
+mod model;
+mod notes;
+pub mod samples;
+mod screens;
+mod service;
+mod settings;
+mod text;
+mod view;
+
+pub use effect::{
+    Action, Check, CheckReport, Effect, Failure, Fields, Input, Owner, Page, Platform, Purpose,
+    Seen, Step, Surroundings, Tab,
+};
+pub use model::Model;
+pub use service::{Loss, Plan, Situation, decide};
+pub use settings::{Change, Settings, SettingsError};
+pub use text::{Language, Text, Trouble};
+pub use view::{
+    Block, Button, Details, Icon, Item, Line, Mood, Style, Tray, TrayItem, View, WINDOW_TITLE,
+};

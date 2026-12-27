@@ -585,3 +585,30 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The self-test runs with `HOME` and similar variables pointing to a temporary directory**,
   so the web view leaves nothing in that of the user, and everything it writes can be
   searched for the marker (S21).
+- **The model describes pages with a few kinds of blocks**, such as a sentence, a button, or
+  something that went wrong with its three parts. The page of the web view draws blocks and
+  knows nothing about devices or codes, so all decisions can be tested without a window.
+- **Only `Line` can carry text into a view, and making one replaces control characters.** So
+  S19 holds for every text, not only where somebody thought of it.
+- **What the user presses goes back to the model as the action that came with the button.**
+  The page never looks into it. An action that needs a second yes only works while its
+  question is on the page.
+- **`gui.hide_previews` keeps the interface from even asking for the texts.** Only "Show" gets
+  them, and only one text is kept, until the user goes elsewhere.
+- **"In the same network" is said for private addresses, "over the internet" for public ones of
+  IPv4, and neither for public ones of IPv6**, which look the same in both cases.
+- **The names of two devices with the same name are shown with the beginning of the id.**
+- **Events have a kind and a number besides their English text**, because the interface has
+  words of its own for them in two languages, and has to know which ones are new.
+- **`Request::JoinProblem` tells programs why joining failed.** The text of the answer stays as
+  it is for the command line, and nobody has to search in it.
+- **The limit of five notifications a minute is in `rclinc-core` now**, so the daemon and the
+  interface use the same one.
+- **`toml_edit` changes single settings.** It keeps comments and everything it does not know.
+- **"Only use the local network" writes `discovery.dns = false` and `relay.mode =
+  "disabled"`.** Turning it off brings back `custom` if relays are listed, otherwise
+  `default`.
+- **Closing the window for the first time is explained in the window**, not with a
+  notification, because those may be turned off or not work at all.
+- **The daemon knows the part `[gui]` of `config.toml` but only checks it.** Otherwise it would
+  refuse to start with a file that the interface has written.
