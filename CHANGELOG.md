@@ -19,6 +19,11 @@ The first version with a number.
 - **A graphical interface** in English and Traditional Chinese: first setup, recent copies,
   devices, a check that says what to do, settings, an icon with a menu, and notifications, also
   on Windows. The installers for macOS, Windows and Linux contain the command line as well.
+- If the background service comes from another copy of rclinc, the app can use its own
+  version instead, and keeps the identity, settings and devices. `service status` and
+  `doctor` show which program starts at login.
+- `rclinc --version`, `doctor` and the settings of the app name the commit, because all
+  builds before the release have the same version.
 - Share the text clipboard between Linux, macOS and Windows, directly and end-to-end
   encrypted, with a common history of the last 10 texts in memory.
 - Skip what password managers mark as sensitive.
