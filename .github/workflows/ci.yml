@@ -5,8 +5,10 @@
 # multicast stay ignored: RCLINC_MULTICAST must not be set.
 name: CI
 
+# Not for tags: release.yml builds those, and both would compete for the machines with macOS.
 on:
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
