@@ -24,6 +24,21 @@
 
 ## 目前的實測結果
 
+### 2026-12-27：更新 macOS 與 Linux
+
+同一台 macOS 27.2.1（Apple silicon）與 GNOME 的 Linux，在同一個區網，從 `aea7850` 更新到 `c9da3b9`，都以 `cargo install --rev` 安裝。這個 commit 的 CI 在 Linux 與 Windows 通過；**macOS 的測試排不到機器，沒有執行**，由專案擁有者決定略過。Linux 上的步驟由專案擁有者操作。
+
+| 項目 | 結果 |
+| --- | --- |
+| 停止服務、備份資料目錄、重新啟動 | 兩台都成功 |
+| 安裝新版，再執行 `rclinc service install --replace` | 兩台都成功。身分、群組與成員不變，不需要重新配對 |
+| `rclinc doctor` | 兩台全部是 `ok`。Mac 剛啟動時 `network` 有一次 `relay NOT CONNECTED` 的 `warn`，幾秒後消失 |
+| 新版 Mac 與舊版 Linux 同步 | 成功，兩個方向都以真實剪貼簿複製 |
+| 兩台都是新版，Linux 到 Mac | 成功，以 `rclinc push` 送出。反方向沒有測 |
+| GNOME 擴充套件 | 兩個版本之間沒有變更，沒有更新；`doctor` 顯示相符 |
+
+配對訊息、過期、`--name` 與 `reset` 只以這台 Mac 上的測試裝置測過，見[第 15 部分](#15-發佈前修正的實測)。它們使用暫存資料目錄與 `backend = "none"`，以 mDNS 在區網上找到彼此，並自成一個群組。
+
 ### 2026-12-27：Windows 虛擬機
 
 **這是虛擬機，不是實體 Windows 電腦。** Mac（Apple silicon）上的 UTM 執行 Windows 11 專業版 26H2（ARM64），以模擬方式執行 x64 的 release 版，版本是 `0d18c75`。另一台裝置是同一台 Mac 上的隔離 daemon，使用獨立的資料目錄，`backend = "none"`，所以 Mac 端的文字以 `rclinc push` 送出、以 `rclinc history --show` 查看，沒有經過 Mac 的剪貼簿。兩邊都關閉 mDNS、公用 DNS 與 relay。
@@ -100,7 +115,7 @@ UTM 的剪貼簿共享由 VM 內的 `SPICE VDAgent` 服務負責。系統事件�
 
 專案擁有者另外回報（macOS 27.2.1、Apple silicon、在本機編譯且沒有簽章的執行檔）：手動啟動與由 launchd 啟動時，都沒有出現防火牆或剪貼簿的詢問，重新編譯並更換執行檔之後也沒有；這台 Mac 與同一個區網的 Linux 可以雙向同步。**這不能說明兩件事：連線是由哪一方撥出的，以及從網路下載的執行檔會怎麼樣。**
 
-macOS 與 GNOME 的兩次都還沒有實測：強制結束後的自動重啟、經由 relay 傳送、X11、其他 Wayland 桌面、Windows（後來在虛擬機測過，見上面）、第 1 部分的隔離測試、第 7 部分、第 10 部分中 `cargo install` 以外的方式，以及第 8、9、11 到 14 部分中上面沒有列出的步驟。發佈前的修正（第 15 部分）還沒有在兩台機器之間試過。
+macOS 與 GNOME 的兩次都還沒有實測：強制結束後的自動重啟、經由 relay 傳送、X11、其他 Wayland 桌面、Windows（後來在虛擬機測過，見上面）、第 1 部分的隔離測試、第 7 部分、第 10 部分中 `cargo install` 以外的方式，以及第 8、9、11 到 14 部分中上面沒有列出的步驟。發佈前的修正（第 15 部分）後來在一台 Mac 上以測試裝置試過，還沒有在兩台機器之間試過。
 
 ## 失敗時要收集的資訊
 
@@ -1204,14 +1219,16 @@ CI 每次都在三個平台上實際執行設定、重複設定、`--replace` �
 
 逐一觸發發佈前修正的新訊息與新指令。兩台都要更新到同一版，並重新啟動 daemon：**執行中的舊 daemon 與新的指令不能混用。**
 
-標為「已執行」的步驟，在開發機上以兩個暫存資料目錄執行過，`backend = "none"`，只走 loopback，引用的文字就是當時的輸出。標為「未執行」的只有自動化測試，文字取自測試比對的內容。
+標為「已執行」的步驟，在開發機上以兩個暫存資料目錄執行過，`backend = "none"`，只走 loopback，引用的文字就是當時的輸出。標為「未執行」的只有自動化測試，文字取自測試比對的內容。標為「2026-12-27 已執行」的步驟，以 `c9da3b9` 在一台 Mac 上執行過，使用區網與 mDNS，沒有跨兩台機器。
 
 ### 前置條件
 
 - A 是已經在群組裡的裝置，B 是新裝置，兩台都執行 `rclinc daemon`。
 - 使用預設設定，兩台都看得到區網。
 
-### 配對失敗的三種訊息（未執行）
+### 配對失敗的三種訊息（第 1 種未執行，其餘 2026-12-27 已執行）
+
+第 2 種是以行程沙箱擋住 B 對外的連線來模擬，沒有用過真正的防火牆。附近有兩台以上的裝置時，訊息中的數字與單複數會不同，例如 `connected to 2 devices on the local network, but none of them has an open pairing window`。
 
 每次搜尋最多 30 秒，期間會每隔幾秒重試一次，所以這三個指令都會等滿時間才結束。
 
@@ -1221,7 +1238,7 @@ CI 每次都在三個平台上實際執行設定、重複設定、`--replace` �
    rclinc pair join 000000 --name test
    ```
 
-   預期：
+   預期（**未執行**。同一個網路上只要有其他裝置在執行 rclinc，B 就會收到它們的廣播，看不到這個訊息，所以 B 必須在沒有其他 rclinc 裝置的網路）：
 
    ```text
    Error: found no other device on the local network. Devices on different networks cannot see each other: run `rclinc id` on the member, then try again with `--peer <ID>`
@@ -1263,7 +1280,7 @@ Error: the code has expired; run `rclinc pair start` again to get a new one
 echo $?
 ```
 
-預期：緊接在後執行時是 `1`。倒數在虛擬終端機上看過，沒有人在真正的終端機程式中看過。
+預期：緊接在後執行時是 `1`。2026-12-27 再次等滿五分鐘，結果相同。倒數在虛擬終端機上看過，沒有人在真正的終端機程式中看過。
 
 ### `--name`（已執行）
 
@@ -1276,7 +1293,7 @@ echo $?
 
 ### 重設身分
 
-以手動啟動的 daemon 執行過；**以 `service install` 啟動的，只有 CI 的虛擬機執行過，沒有在實機執行。** 執行之前，請先依[第 14 部分](#備份)備份 B 的資料目錄。
+以手動啟動的 daemon 執行過，2026-12-27 又從撤銷、預覽、取消、重設到重新配對後雙向同步完整做過一次；**以 `service install` 啟動的，只有 CI 的虛擬機執行過，沒有在實機執行。** 執行之前，請先依[第 14 部分](#備份)備份 B 的資料目錄。
 
 1. 在 A 撤銷 B：`rclinc revoke <B 的 ID>`。
 2. 在 B 先看會做什麼：

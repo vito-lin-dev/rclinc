@@ -30,14 +30,20 @@ devices can be mixed.
 | `service install`, starting at login | Real devices | Real devices | Real service on CI | Virtual machine |
 | `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests |
 | Desktop notifications | Real devices: the one of `doctor --notify` | Real devices: the one of `doctor --notify` | Real message bus on CI | Not available |
-| `reset`, `pair join --name`, starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| `reset`, `pair join --name` | Test devices on one Mac | Only automated tests | Only automated tests | Only automated tests |
+| Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Homebrew formula, downloads of a release | Nobody has tried them | – | Nobody has tried them | Nobody has tried them |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
   same local network, in one without internet access, and across two home networks. That was
   the version before the messages of `pair`, `doctor` and `status` were extended and the log
-  got a limit.
+  got a limit. On 2026-12-27, both were updated to a version with these changes. They kept
+  their group, and texts travelled between the new and the old version in both directions, and
+  from Linux to the Mac with the new one on both.
+- **Test devices on one Mac:** several daemons with directories of their own, without a
+  clipboard, that found each other through mDNS. `reset` has not been tried there with a daemon
+  started by a service.
 - **Virtual machine:** Windows 11 for ARM64 in UTM on a Mac, on 2026-12-26 and 2026-12-27, which
   ran the x64 build by emulation. **This is not a physical Windows computer.** The clipboard
   sharing of UTM was off. The only other device was the Mac it runs on, with a stand-in for
