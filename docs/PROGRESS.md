@@ -503,3 +503,12 @@ runs on the CI, still expected the complete log.
   `real_clipboard.rs` do the same on every push.
 - Tested with the release build in a virtual machine: Windows 11 for ARM64, which emulates
   x64. No physical Windows computer has been used. `docs/VERIFY.md` has the results.
+
+# Phase 5: the graphical interface
+
+## G0 Branch and baseline
+
+- Branch `phase-5` starts at `daad26f`, the newest commit of `main`, which has the
+  corrections before the release. `scripts/check.sh` passes on it.
+- Tests on the CI (run 52040598517), as passed and ignored: macOS 340 and 9, Linux 337 and 11,
+  Windows 320 and 12.
