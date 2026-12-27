@@ -1,8 +1,9 @@
 //! What the operating system knows about this computer and does for this program.
 
 use std::{
-    env,
+    env, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 use anyhow::Context;
@@ -24,9 +25,19 @@ const PLATFORM: Platform = if cfg!(target_os = "macos") {
     Platform::Linux
 };
 
+/// Where this program is. Linux gives another answer once an update has replaced it, so only
+/// the first one counts.
+fn own_program() -> io::Result<PathBuf> {
+    static FIRST: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(program) = FIRST.get() {
+        return Ok(program.clone());
+    }
+    env::current_exe().map(|program| FIRST.get_or_init(|| program).clone())
+}
+
 /// The `rclinc` that belongs to this app. The installers put it next to the main program.
 pub(crate) fn program() -> anyhow::Result<PathBuf> {
-    let own = env::current_exe().context("cannot find this program")?;
+    let own = own_program().context("cannot find this program")?;
     Ok(own.with_file_name(format!("rclinc{}", env::consts::EXE_SUFFIX)))
 }
 
@@ -64,7 +75,7 @@ fn is_lasting(program: &Path) -> bool {
 
 /// Opens this program at login, without its window, or not any more.
 pub fn open_at_login(on: bool) -> Result<(), String> {
-    let program = env::current_exe().map_err(|error| error.to_string())?;
+    let program = own_program().map_err(|error| error.to_string())?;
     let mut launch = auto_launch::AutoLaunchBuilder::new();
     launch
         .set_app_name(IDENTIFIER)

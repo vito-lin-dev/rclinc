@@ -132,6 +132,9 @@ impl Daemon {
             join_problem: None,
             peers: Peers::default(),
             started: Instant::now(),
+            program: std::env::current_exe()
+                .ok()
+                .map(|path| path.display().to_string()),
             subscribers,
             announced: None,
         };
@@ -201,6 +204,8 @@ struct Running {
     /// What the network was started with.
     settings: NetConfig,
     started: Instant,
+    /// Where the program is. Linux gives another answer once an update has replaced it.
+    program: Option<String>,
     clipboard: Box<dyn ClipboardBackend>,
     to_self: mpsc::UnboundedSender<FromClipboard>,
     resuming: Option<Resuming>,
@@ -657,9 +662,7 @@ impl Running {
         let relays = self.network.relays().into_iter();
         Diagnosis {
             version: env!("CARGO_PKG_VERSION").to_owned(),
-            program: std::env::current_exe()
-                .ok()
-                .map(|path| path.display().to_string()),
+            program: self.program.clone(),
             status: self.status(),
             addresses: self.network.addresses(),
             mdns: self.settings.mdns,
