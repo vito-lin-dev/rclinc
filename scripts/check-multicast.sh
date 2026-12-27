@@ -6,3 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 RCLINC_MULTICAST=1 cargo test -p rclinc-daemon --test local_network --test program -- --ignored
+# The interface runs the `rclinc` that this builds.
+cargo build -p rclinc-daemon --locked
+cd crates/rclinc-gui
+RCLINC_MULTICAST=1 cargo test --locked --test driver -- --ignored the_interface_finds

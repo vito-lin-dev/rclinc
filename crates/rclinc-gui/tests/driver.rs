@@ -5,6 +5,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    process::Stdio,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -17,7 +18,7 @@ use rclinc_client::{
     MAX_RESPONSE_BYTES, Request, Response, Topic,
 };
 use rclinc_clipboard::platform::{ControlListener, ControlStream};
-use rclinc_core::{Command, DeviceName, Direction, Pause};
+use rclinc_core::{ClipText, Command, DeviceName, Direction, Pause};
 use rclinc_gui::{
     Driver, Inputs, Keeper, OpenAtLogin, Screen, Stage, build, channel, choose, knows_closing,
     name, open_at_login,
@@ -32,7 +33,7 @@ use tokio::{
     runtime::Runtime,
     sync::{broadcast, watch},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{Instant, timeout},
 };
 
 /// Part of the made-up clipboard text.
@@ -518,6 +519,264 @@ async fn the_interface_runs_a_background_service_of_its_own() {
     interface.quit().await;
     // It has not left it behind.
     assert!(matches!(client.id().await, Err(ClientError::NotRunning)));
+}
+
+/// A device with a real background service, as a terminal would run it.
+struct Other {
+    directory: TempDir,
+    client: Client,
+    daemon: std::process::Child,
+}
+
+impl Drop for Other {
+    fn drop(&mut self) {
+        let _ = self.daemon.kill();
+        let _ = self.daemon.wait();
+    }
+}
+
+impl Other {
+    /// The first device of its own group.
+    async fn start(name: &str, mdns: bool) -> Self {
+        let directory = data_dir();
+        look_around(directory.path(), mdns);
+        run(&program(), directory.path(), &["init", "--name", name]);
+        let mut command = std::process::Command::new(program());
+        command
+            .arg("--data-dir")
+            .arg(directory.path())
+            .arg("daemon");
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        let daemon = command.stdin(Stdio::null()).spawn().unwrap();
+        let client = Client::new(directory.path());
+        let other = Self {
+            directory,
+            client,
+            daemon,
+        };
+        eventually(async || other.client.id().await.is_ok()).await;
+        other
+    }
+
+    async fn code(&self) -> String {
+        match self.client.request(&Request::PairStart).await.unwrap() {
+            Response::PairingCode(code) => code.to_string(),
+            response => panic!("{response:?}"),
+        }
+    }
+
+    /// The id with an address, for a network without any way to look it up.
+    async fn address(&self) -> String {
+        match self.client.request(&Request::Addresses).await.unwrap() {
+            Response::Addresses { device, addresses } => format!("{device}@{}", addresses[0]),
+            response => panic!("{response:?}"),
+        }
+    }
+}
+
+/// Lets the background service announce itself on the local network and look for others.
+fn look_around(data_dir: &Path, mdns: bool) {
+    let path = data_dir.join("config.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    let config = config.replace("mdns = false", &format!("mdns = {mdns}"));
+    fs::write(path, config).unwrap();
+}
+
+/// The texts a device has got or copied.
+async fn copies(client: &Client) -> Vec<String> {
+    let request = Request::History { show: true };
+    match client.request(&request).await {
+        Ok(Response::History(copies)) => {
+            let texts = copies.into_iter().filter_map(|copy| copy.text);
+            texts.map(|text| text.as_str().to_owned()).collect()
+        }
+        response => panic!("{response:?}"),
+    }
+}
+
+async fn share(from: &Client, to: &Client, text: &str) {
+    // The list of devices comes after the answer that they are paired.
+    let is_online = async |client: &Client| {
+        let status = client.status().await;
+        status.is_ok_and(|status| status.online == 1)
+    };
+    eventually(async || is_online(from).await && is_online(to).await).await;
+    let push = Request::Command(Command::Push(ClipText::new(text)));
+    let response = from.request(&push).await.unwrap();
+    assert!(!matches!(response, Response::Failed(_)), "{response:?}");
+    eventually(async || copies(to).await.iter().any(|copy| copy == text)).await;
+}
+
+/// Two computers that were both set up as the first one, and one more that belongs to the one
+/// that moves. Everything the user does is typing a code and pressing one button.
+async fn move_to_other_devices(mdns: bool) {
+    let target = Other::start("target", mdns).await;
+    let friend = Other::start("friend", mdns).await;
+    let directory = data_dir();
+    look_around(directory.path(), mdns);
+    let interface = Interface::start(directory.path(), program(), never);
+    interface.page("SetupWelcome").await;
+    let client = Client::new(directory.path());
+    let fields = |code: String, address: String| [("code", code), ("id", address)];
+    let act = |action, fields: &[(&str, String); 2]| {
+        let fields = fields.each_ref().map(|(id, text)| (*id, text.as_str()));
+        interface.act(action, &fields);
+    };
+
+    // It belongs to a group with a friend.
+    interface.act(Action::Setup(Step::Name), &[]);
+    interface.act(Action::TakeName, &[("name", "own name")]);
+    interface.act(Action::Setup(Step::Join), &[]);
+    interface.act(Action::OtherNetwork(!mdns), &[]);
+    let typed = fields(friend.code().await, friend.address().await);
+    act(Action::Join, &typed);
+    interface.page("SetupLogin").await;
+    interface.act(Action::PlanLogin(false), &[]);
+    interface.act(Action::TakeLogin, &[]);
+    interface.act(Action::Finish, &[]);
+    share(&client, &friend.client, "before").await;
+    let old = client.status().await.unwrap();
+    let config = fs::read_to_string(directory.path().join("config.toml")).unwrap();
+
+    interface.act(Action::Go(Tab::Devices), &[]);
+    interface.shows("action: AskMove").await;
+    interface.act(Action::AskMove, &[]);
+    interface.page("Moving").await;
+    interface.shows("friend").await;
+    interface.act(Action::OtherNetwork(!mdns), &[]);
+    // A mistake that can be noticed changes nothing.
+    let typed = fields("12".to_owned(), String::new());
+    act(Action::Move, &typed);
+    interface.shows("This is no pairing code").await;
+    assert_eq!(client.id().await.unwrap(), old.id);
+
+    let mut seen = interface.stage.view.subscribe();
+    seen.mark_unchanged();
+    let start = Instant::now();
+    let typed = fields(target.code().await, target.address().await);
+    act(Action::Move, &typed);
+    let mut pages = Vec::new();
+    let arrives = async {
+        while pages.last().is_none_or(|page| page != "Devices") {
+            seen.changed().await.unwrap();
+            pages.push(seen.borrow_and_update().page.clone());
+        }
+    };
+    let arrived = timeout(Duration::from_secs(60), arrives).await;
+    assert!(arrived.is_ok(), "{:?}", interface.stage.view.borrow());
+    println!("moved after {:?}", start.elapsed());
+    pages.dedup();
+    assert_eq!(pages, ["Moving", "Devices"]);
+    interface.shows("Connected to your other devices").await;
+    interface.shows("target").await;
+
+    let new = client.status().await.unwrap();
+    assert_ne!(new.id, old.id);
+    assert_eq!((new.name.as_str(), new.members), ("own name", 2));
+    let kept = fs::read_to_string(directory.path().join("config.toml")).unwrap();
+    assert_eq!(kept, config);
+    assert_eq!(copies(&client).await, [""; 0]);
+    share(&client, &target.client, "to the target").await;
+    share(&target.client, &client, "from the target").await;
+
+    // The friend has stayed where it was, still lists the old entry, and gets nothing.
+    let names = async |client: &Client| match client.request(&Request::Peers).await.unwrap() {
+        Response::Peers(peers) => {
+            let mut names: Vec<_> = peers.into_iter().map(|peer| peer.name).collect();
+            names.sort();
+            names.iter().map(ToString::to_string).collect::<Vec<_>>()
+        }
+        response => panic!("{response:?}"),
+    };
+    assert_eq!(names(&friend.client).await, ["friend", "own name"]);
+    assert_eq!(names(&target.client).await, ["own name", "target"]);
+    assert_eq!(copies(&friend.client).await, ["before"]);
+    assert_eq!(friend.client.status().await.unwrap().online, 0);
+    assert!(friend.directory.path().exists());
+    interface.quit().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs `rclinc`, see scripts/check-gui.sh"]
+async fn the_interface_connects_a_computer_to_other_devices_than_before() {
+    move_to_other_devices(false).await;
+}
+
+/// The same, but searching for the other device right after the start.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs multicast; set RCLINC_MULTICAST=1"]
+async fn the_interface_finds_other_devices_right_after_the_start() {
+    if std::env::var("RCLINC_MULTICAST").as_deref() != Ok("1") {
+        eprintln!("skipped: RCLINC_MULTICAST is not set to 1");
+        return;
+    }
+    move_to_other_devices(true).await;
+}
+
+/// A code that is wrong is used up, and the next one works.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs `rclinc`, see scripts/check-gui.sh"]
+async fn the_interface_goes_on_after_a_wrong_code() {
+    let target = Other::start("target", false).await;
+    let directory = data_dir();
+    set_up(directory.path());
+    let client = Client::new(directory.path());
+    let interface = Interface::start(directory.path(), program(), never);
+    interface.act(Action::Go(Tab::Devices), &[]);
+    interface.shows("action: AskMove").await;
+    let old = client.id().await.unwrap();
+    interface.act(Action::AskMove, &[]);
+    interface.act(Action::OtherNetwork(true), &[]);
+    interface.page("Moving").await;
+    let address = target.address().await;
+    let code = target.code().await;
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    interface.act(Action::Move, &[("code", wrong), ("id", &address)]);
+    interface.shows("has left the devices it had").await;
+    interface.shows("The pairing code was wrong").await;
+    let new = client.status().await.unwrap();
+    assert_ne!(new.id, old);
+
+    let code = target.code().await;
+    interface.act(Action::Join, &[("code", &code), ("id", &address)]);
+    interface.page("Devices").await;
+    let status = client.status().await.unwrap();
+    assert_eq!((status.id, status.members), (new.id, 2));
+    assert_eq!(status.name.as_str(), "own");
+    interface.quit().await;
+}
+
+/// Whoever ends the program in the middle finds the first setup and can go on there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs `rclinc`, see scripts/check-gui.sh"]
+async fn the_interface_can_be_ended_while_it_leaves_the_devices() {
+    let target = Other::start("target", false).await;
+    let directory = data_dir();
+    set_up(directory.path());
+    let client = Client::new(directory.path());
+    let interface = Interface::start(directory.path(), program(), never);
+    interface.act(Action::Go(Tab::Devices), &[]);
+    interface.shows("action: AskMove").await;
+    let old = client.id().await.unwrap();
+    let address = target.address().await;
+    interface.act(Action::AskMove, &[]);
+    interface.act(Action::OtherNetwork(true), &[]);
+    let fields = [("code", "000000"), ("id", &*address)];
+    interface.act(Action::Move, &fields);
+    // Before that, nothing has begun. From then on, quitting waits until the data is whole.
+    eventually(async || client.id().await.ok() != Some(old)).await;
+    interface.quit().await;
+
+    let interface = Interface::start(directory.path(), program(), never);
+    interface.page("SetupWelcome").await;
+    assert_ne!(client.id().await.unwrap(), old);
+    let code = target.code().await;
+    interface.act(Action::Setup(Step::Join), &[]);
+    interface.act(Action::OtherNetwork(true), &[]);
+    interface.act(Action::Join, &[("code", &code), ("id", &address)]);
+    interface.page("SetupLogin").await;
+    share(&client, &target.client, "after all").await;
+    interface.quit().await;
 }
 
 /// What the interface does if it cannot start the background service.
