@@ -6,13 +6,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rclinc_clipboard::platform::ControlStream;
+use rclinc_clipboard::platform::{ControlStream, connect_control};
 use rclinc_core::{
     Command, DeviceId, DeviceName, PairingCode, PeerAddr, Selection,
     codec::{FrameError, HEADER_BYTES, decode_payload, payload_length},
 };
 use thiserror::Error;
-use tokio::{io::AsyncReadExt, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::timeout,
+};
 
 use crate::{
     connection::{Connection, ConnectionError},
@@ -24,6 +27,10 @@ use crate::{
 
 /// More than any [`Topic`] needs.
 const MAX_TOPIC_BYTES: usize = 16;
+
+/// `Request::Stop` as a frame, the way every daemon expects it that knows no versions of the
+/// control channel. It was the request with the number 11 in all of them.
+const STOP_WITHOUT_VERSION: [u8; HEADER_BYTES + 1] = [0, 0, 0, 1, 11];
 
 /// Why there is no answer.
 #[derive(Debug, Error)]
@@ -167,6 +174,19 @@ impl Client {
             (Response::Failed(reason), _) => Err(ClientError::Refused(reason)),
             _ => Err(ClientError::Unexpected),
         }
+    }
+
+    /// Ends a daemon from before the control channel had versions, which [`Client::stop`]
+    /// cannot. Only for one that gives none, see [`ConnectionError::Version`].
+    pub async fn stop_without_version(&self) -> io::Result<()> {
+        let exchange = async {
+            let mut stream = connect_control(&self.data_dir).await?;
+            stream.write_all(&STOP_WITHOUT_VERSION).await?;
+            stream.flush().await?;
+            // It hangs up once it has answered. What it says does not matter.
+            stream.read_to_end(&mut Vec::new()).await.map(drop)
+        };
+        timeout(TIMEOUT, exchange).await?
     }
 
     async fn exchange(&self, request: &Request) -> Result<(Response, Connection), ClientError> {

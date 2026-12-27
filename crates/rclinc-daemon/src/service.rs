@@ -311,8 +311,12 @@ impl Running {
 
 /// Asks the daemon to end and waits for that. Fine if there is none.
 pub(crate) async fn stop_daemon(data_dir: &Path, patience: Duration) -> anyhow::Result<()> {
+    let client = Client::new(data_dir);
     // The connection may break before the answer arrives.
-    let _ = Client::new(data_dir).stop().await;
+    if let Err(ClientError::Version(ConnectionError::Version { other: None })) = client.stop().await
+    {
+        let _ = client.stop_without_version().await;
+    }
     if !wait_until(patience, async || !is_running(data_dir).await).await {
         bail!("the daemon does not stop");
     }
@@ -362,12 +366,10 @@ fn refuse_other_data_dir(service: &Service) -> anyhow::Result<()> {
 }
 
 pub(crate) async fn is_running(data_dir: &Path) -> bool {
-    // Any answer will do, even that it speaks another version, and a daemon that is just ending may fail to give one.
-    match Client::new(data_dir).id().await {
-        Ok(_) => true,
-        Err(ClientError::Version(ConnectionError::Version { other })) => other.is_some(),
-        Err(_) => false,
-    }
+    // Any answer will do, even that it speaks another version. One from before there were
+    // versions says nothing and hangs up.
+    let answer = Client::new(data_dir).id().await;
+    matches!(answer, Ok(_) | Err(ClientError::Version(_)))
 }
 
 async fn remove(service: &Service) -> anyhow::Result<()> {
@@ -439,4 +441,44 @@ async fn wait_until(patience: Duration, condition: impl AsyncFn() -> bool) -> bo
         }
     };
     tokio::time::timeout(patience, wait).await.is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use rclinc_clipboard::platform::ControlListener;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// Like a daemon from before the control channel had versions: takes the first four bytes
+    /// for the length of a request, and hangs up if that is too large. Ends when it is asked.
+    async fn run_old_daemon(listener: ControlListener) {
+        loop {
+            let mut stream = listener.accept().await.unwrap();
+            let length = stream.read_u32().await.unwrap();
+            if length > 2 * 1024 * 1024 {
+                continue;
+            }
+            let mut request = vec![0; length.try_into().unwrap()];
+            stream.read_exact(&mut request).await.unwrap();
+            // The number of `Stop` in all of them.
+            assert_eq!(request, [11]);
+            stream.write_all(&[0, 0, 0, 1, 11]).await.unwrap();
+            stream.flush().await.unwrap();
+            return;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_daemon_from_before_there_were_versions_is_noticed_and_can_be_stopped() {
+        let directory = tempfile::tempdir().unwrap();
+        let listener = ControlListener::bind(directory.path()).await.unwrap();
+        let old = tokio::spawn(run_old_daemon(listener));
+        assert!(is_running(directory.path()).await);
+        stop_daemon(directory.path(), PATIENCE).await.unwrap();
+        old.await.unwrap();
+        assert!(!is_running(directory.path()).await);
+        // Nothing is left to stop.
+        stop_daemon(directory.path(), PATIENCE).await.unwrap();
+    }
 }

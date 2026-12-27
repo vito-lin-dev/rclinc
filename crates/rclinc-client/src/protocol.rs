@@ -14,7 +14,9 @@ use crate::report::{
 };
 
 /// Goes up whenever a request, an answer or a [`Topic`] changes in any way, because their
-/// encoding does not describe itself.
+/// encoding does not describe itself. After that, the command line has to learn how to stop
+/// daemons of the versions before, as with [`crate::Client::stop_without_version`]: on Windows,
+/// nothing else can stop the one of a service that is replaced.
 pub const CONTROL_VERSION: u16 = 1;
 
 /// Large enough for `push` with a text of the maximum size.
