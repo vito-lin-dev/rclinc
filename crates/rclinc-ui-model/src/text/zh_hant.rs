@@ -28,14 +28,14 @@ pub(super) fn text(text: Text) -> &'static str {
             "在一台電腦複製文字，就能在另一台貼上。rclinc 讓你自己的電腦共用複製的文字。"
         }
         Text::WelcomePrivacy => {
-            "複製的內容只會送到你自己的裝置，傳送時全程加密，也不需要註冊帳號。"
+            "複製的內容只會送到你自己的裝置，傳送時全程加密，也不需要註冊帳號。預設會使用公用伺服器，協助不同網路的裝置找到彼此。這些伺服器看得到裝置 ID 與 IP 位址，但看不到內容。"
         }
         Text::WelcomeQuestions => "系統可能會詢問",
         Text::QuestionsMac => {
             "macOS 可能會詢問是否允許 rclinc 尋找區域網路上的裝置，以及是否接受傳入的網路連線。兩者都請選「允許」，否則你的裝置可能找不到彼此。"
         }
         Text::QuestionsWindows => {
-            "Windows 可能會詢問是否允許公開和私人網路存取這個應用程式。請按「允許」，否則你的裝置可能找不到彼此。按「顯示較多」可以只選私人網路。"
+            "Windows 可能會詢問「是否要允許公開和私人網路存取此應用程式?」。請按「顯示較多」，只勾選「私人網路」，再按「允許」，否則你的裝置可能找不到彼此。如果 Windows 把你家裡或辦公室的網路當成公用網路，請在 Windows 的網路設定中改成私人網路。"
         }
         Text::QuestionsLinux => {
             "如果這台電腦有開啟防火牆，可能要先允許 rclinc 通過，你的裝置才找得到彼此。"
@@ -203,9 +203,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckServiceGood => "背景服務正在執行。",
         Text::CheckServiceManual => "背景服務正在執行，但不會自動啟動，可以在設定中更改。",
         Text::CheckServiceBad => "背景服務沒有執行。請在「最近複製」頁面啟動它。",
-        Text::CheckKeyGood => "這台電腦的密鑰受到保護。",
+        Text::CheckKeyGood => "這台電腦的金鑰受到保護。",
         Text::CheckKeyBad => {
-            "這台電腦的密鑰有問題。如果不是剛還原備份造成的，請在這台電腦上重新開始。"
+            "這台電腦的金鑰有問題。如果不是剛還原備份造成的，請在這台電腦上重新開始。"
         }
         Text::CheckControlGood => "只有你能控制這台電腦上的 rclinc。",
         Text::CheckControlBad => "其他人可能可以控制這台電腦上的 rclinc。請重新啟動電腦。",
@@ -225,7 +225,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckNetworkBad => {
             "這台電腦沒有網路，或是連不上中繼伺服器。同一個網路的裝置可能仍然找得到彼此。"
         }
-        Text::CheckLookupGood => "你的裝置可以從其他網路找到這台電腦，或是這項功能已經關閉。",
+        Text::CheckLookupGood => "你的裝置可以從其他網路找到這台電腦。",
+        Text::CheckLookupOff => "從其他網路尋找這台電腦的功能已經關閉。",
+        Text::CheckLookupUnknown => "還不知道其他網路的裝置能不能找到這台電腦，請稍後再檢查一次。",
         Text::CheckLookupBad => {
             "其他網路的裝置可能找不到這台電腦。如果你的裝置都在同一個網路，可以在設定中開啟「只在區域網路使用」。"
         }

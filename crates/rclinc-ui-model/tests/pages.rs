@@ -192,8 +192,16 @@ fn every_state_says_what_it_should() {
         ("checking", vec![CheckRunning]),
         (
             "checked ok",
-            vec![CheckFine, CheckOwnCopy, CheckReport, CheckKeyGood],
+            vec![
+                CheckFine,
+                CheckOwnCopy,
+                CheckReport,
+                CheckKeyGood,
+                CheckLookupGood,
+            ],
         ),
+        ("lookup off", vec![CheckLookupOff]),
+        ("lookup not known", vec![CheckLookupUnknown]),
         (
             "checked warn",
             vec![CheckMany, CheckFirewallBad, CheckOtherBad],
@@ -323,6 +331,28 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
                     assert!(!buttons.is_empty(), "{name}");
                 }
             }
+        }
+    }
+}
+
+/// "Turned off" and "works" are not the same.
+#[test]
+fn only_one_answer_tells_whether_other_networks_find_this_computer() {
+    let all = [
+        Text::CheckLookupGood,
+        Text::CheckLookupOff,
+        Text::CheckLookupUnknown,
+        Text::CheckLookupBad,
+    ];
+    for (name, expected) in [
+        ("checked ok", Text::CheckLookupGood),
+        ("lookup off", Text::CheckLookupOff),
+        ("lookup not known", Text::CheckLookupUnknown),
+        ("checked warn", Text::CheckLookupBad),
+    ] {
+        for (language, view) in both(name) {
+            let shown = all.into_iter().filter(|text| has(&view, language, *text));
+            assert_eq!(shown.collect::<Vec<_>>(), [expected], "{name}");
         }
     }
 }

@@ -28,14 +28,14 @@ pub(super) fn text(text: Text) -> &'static str {
             "Copy a text on one computer and paste it on another. rclinc shares the text you copy between your own computers."
         }
         Text::WelcomePrivacy => {
-            "What you copy only goes to your own devices, and it is encrypted on the way. No account is needed."
+            "What you copy only goes to your own devices, and it is encrypted on the way. No account is needed. By default, public servers help devices in different networks find each other. They can see the ID and IP address of your devices, but not what you copy."
         }
         Text::WelcomeQuestions => "Your system may ask something",
         Text::QuestionsMac => {
             "macOS may ask whether rclinc may find devices on your local network, and whether it may accept incoming network connections. Choose \"Allow\" both times. Otherwise your devices may not find each other."
         }
         Text::QuestionsWindows => {
-            "Windows may ask whether public and private networks may access this app. Choose \"Allow\". Otherwise your devices may not find each other. Under \"Show more\" you can choose private networks only."
+            "Windows may ask: \"Do you want to allow public and private networks to access this app?\" Choose \"Show more\", select only \"Private networks\", then choose \"Allow\". Otherwise your devices may not find each other. If Windows treats your network at home or at work as public, change it to private in the network settings of Windows."
         }
         Text::QuestionsLinux => {
             "If this computer uses a firewall, it may have to let rclinc through before your devices find each other."
@@ -265,8 +265,10 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckNetworkBad => {
             "This computer has no network, or the relay server cannot be reached. Devices in the same network may still find each other."
         }
-        Text::CheckLookupGood => {
-            "Your devices can find this computer from other networks, or this is turned off."
+        Text::CheckLookupGood => "Your devices can find this computer from other networks.",
+        Text::CheckLookupOff => "Finding this computer from other networks is turned off.",
+        Text::CheckLookupUnknown => {
+            "It is not known yet whether devices in other networks can find this computer. Check again in a moment."
         }
         Text::CheckLookupBad => {
             "Devices in other networks may not find this computer. If all your devices are in one network, turn on \"Only use the local network\" in the settings."

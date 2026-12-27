@@ -201,6 +201,8 @@ names! {
         CheckNetworkGood,
         CheckNetworkBad,
         CheckLookupGood,
+        CheckLookupOff,
+        CheckLookupUnknown,
         CheckLookupBad,
         CheckDeviceGood,
         CheckDeviceBad,

@@ -215,7 +215,7 @@ impl Samples {
             addresses: Vec::new(),
             mdns: true,
             dns: true,
-            dns_reached: None,
+            dns_reached: Some(true),
             relay: true,
             relays: Vec::new(),
             extension: None,
@@ -517,6 +517,20 @@ impl Samples {
             let checked = Input::Checked(Ok(self.report(level)));
             let model = Self::after(checking.clone(), [checked]);
             all.push((format!("checked {level}"), model));
+        }
+        for (name, dns, dns_reached) in [("off", false, None), ("not known", true, None)] {
+            let diagnosis = Diagnosis {
+                dns,
+                dns_reached,
+                ..self.diagnosis(OWN_PROGRAM)
+            };
+            let diagnosis = Response::Diagnosis(Box::new(diagnosis));
+            let inputs = [
+                Input::Answered(Purpose::Program, Ok(diagnosis)),
+                Input::Checked(Ok(self.report("ok"))),
+            ];
+            let model = Self::after(checking.clone(), inputs);
+            all.push((format!("lookup {name}"), model));
         }
         self.other_copies(all);
 

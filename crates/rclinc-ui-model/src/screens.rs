@@ -813,6 +813,17 @@ impl Model {
         });
     }
 
+    /// Whether devices in other networks can find this one, if that is no problem.
+    fn lookup(&self) -> Text {
+        let diagnosis = self.diagnosis.as_ref();
+        match diagnosis.map(|diagnosis| (diagnosis.dns, diagnosis.dns_reached)) {
+            Some((false, _)) => Text::CheckLookupOff,
+            Some((true, Some(true))) => Text::CheckLookupGood,
+            // It takes a moment after the start.
+            _ => Text::CheckLookupUnknown,
+        }
+    }
+
     /// What helps if the background service has another version.
     fn other_version(&self, blocks: &mut Vec<Block>) {
         let (text, action) = match self.owner() {
@@ -863,7 +874,7 @@ impl Model {
             "extension" => (Text::CheckExtensionGood, Text::CheckExtensionBad),
             "sync" => (Text::CheckSyncGood, Text::CheckSyncBad),
             "network" => (Text::CheckNetworkGood, Text::CheckNetworkBad),
-            "dns" => (Text::CheckLookupGood, Text::CheckLookupBad),
+            "dns" => (self.lookup(), Text::CheckLookupBad),
             "members" if is_alone => (Text::StateAlone, Text::StateAlone),
             "members" => (Text::CheckDeviceGood, Text::CheckDeviceBad),
             "firewall" => (Text::CheckFirewallGood, Text::CheckFirewallBad),
