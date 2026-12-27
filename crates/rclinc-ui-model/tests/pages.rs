@@ -219,6 +219,8 @@ fn every_state_says_what_it_should() {
                 ReplaceKeeps,
                 ReplaceOther,
                 ReplaceWhere,
+                WelcomeQuestions,
+                QuestionsMac,
                 Cancel,
                 FixReplace,
             ],

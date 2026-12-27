@@ -990,6 +990,15 @@ impl Model {
         });
     }
 
+    /// What the system may ask when the background service starts for the first time.
+    fn questions(&self) -> Text {
+        match self.around.platform {
+            Platform::Mac => Text::QuestionsMac,
+            Platform::Windows => Text::QuestionsWindows,
+            Platform::Linux => Text::QuestionsLinux,
+        }
+    }
+
     fn replacing(&self, now: Duration, blocks: &mut Vec<Block>) {
         blocks.push(title(self.say_text(Text::ReplaceTitle)));
         for what in [Text::ReplaceWhat, Text::ReplaceKeeps, Text::ReplaceOther] {
@@ -999,6 +1008,9 @@ impl Model {
             let program = [("program", program.as_str())];
             blocks.push(hint(self.language().fill(Text::ReplaceWhere, &program)));
         }
+        // To the system, this is another program.
+        blocks.push(heading(self.say_text(Text::WelcomeQuestions)));
+        blocks.push(text(self.say_text(self.questions())));
         if self.aftermath(now, blocks) {
             return;
         }
@@ -1049,11 +1061,7 @@ impl Model {
                 blocks.push(text(self.say_text(Text::WelcomeWhat)));
                 blocks.push(text(self.say_text(Text::WelcomePrivacy)));
                 blocks.push(heading(self.say_text(Text::WelcomeQuestions)));
-                blocks.push(text(self.say_text(match self.around.platform {
-                    Platform::Mac => Text::QuestionsMac,
-                    Platform::Windows => Text::QuestionsWindows,
-                    Platform::Linux => Text::QuestionsLinux,
-                })));
+                blocks.push(text(self.say_text(self.questions())));
                 vec![main(Text::WelcomeBegin, Action::Setup(Step::Name))]
             }
             Step::Name => {
