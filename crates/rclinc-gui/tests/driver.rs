@@ -29,6 +29,7 @@ use rclinc_ui_model::{
 use tauri::{App, test::MockRuntime, test::mock_builder};
 use tempfile::TempDir;
 use tokio::{
+    runtime::Runtime,
     sync::{broadcast, watch},
     task::{JoinHandle, JoinSet},
     time::timeout,
@@ -387,7 +388,8 @@ async fn invariant_s18_the_interface_notifies_once_and_without_clipboard_text() 
     interface.stage.is_mute.store(true, Ordering::Relaxed);
     pretender.happens(joined(5));
     let asked = pretender.is_asked(is_taken_over).await;
-    assert_eq!(asked.last(), Some(&Request::TakeOverNotices { event: 3 }));
+    let taken_over: Vec<_> = asked.iter().filter(|asked| is_taken_over(asked)).collect();
+    assert_eq!(taken_over, [&Request::TakeOverNotices { event: 3 }]);
     // From now on, all of them.
     interface.stage.is_mute.store(false, Ordering::Relaxed);
     pretender.happens(joined(6));
@@ -442,6 +444,23 @@ async fn closing_the_window_only_hides_it_and_is_explained_once() {
     eventually(async || interface.others() == ["hide", "hide", "open"]).await;
     interface.quit().await;
     service.abort();
+}
+
+/// Nobody else would end it, and it would keep the next one from starting.
+#[test]
+#[ignore = "needs `rclinc`, see scripts/check-gui.sh"]
+fn the_interface_leaves_no_background_service_when_it_fails() {
+    let directory = data_dir();
+    let client = Client::new(directory.path());
+    let failing = Runtime::new().unwrap();
+    failing.block_on(async {
+        let interface = Interface::start(directory.path(), program(), never);
+        interface.page("SetupWelcome").await;
+        client.id().await.unwrap();
+    });
+    drop(failing);
+    let answer = Runtime::new().unwrap().block_on(client.id());
+    assert!(answer.is_err(), "{answer:?}");
 }
 
 /// The first setup, a change that needs a restart, a check, and starting over, with a

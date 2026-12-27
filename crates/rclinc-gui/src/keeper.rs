@@ -45,6 +45,16 @@ struct State {
     installed: Option<bool>,
 }
 
+impl Drop for State {
+    /// `Keeper::end` is the friendly way. This is for an interface that fails.
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.own {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// What `rclinc service status --json` says.
 #[derive(Deserialize)]
 struct ServiceStatus {

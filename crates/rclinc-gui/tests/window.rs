@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
 use std::{
-    fs,
+    fs, io,
     path::Path,
     process::{Command, Output},
     thread,
@@ -37,36 +37,40 @@ fn self_test(home: &Path) -> Output {
     command.output().unwrap()
 }
 
-/// Reads a file. On Windows, the processes of the web view end a little later than the
-/// program and lock some files until then.
-fn read(path: &Path) -> Vec<u8> {
-    let end = Instant::now() + Duration::from_secs(20);
-    loop {
-        match fs::read(path) {
-            Ok(content) => return content,
-            Err(error) if Instant::now() > end => panic!("{}: {error}", path.display()),
-            Err(_) => thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
-/// Looks for `needle` in all files below `directory`. Returns how many there are.
-fn search(directory: &Path, needle: &[u8]) -> usize {
+/// Looks for `needles` in all files below `directory`. Returns how many files there are.
+fn search(directory: &Path, needles: &[&[u8]]) -> io::Result<usize> {
     let mut count = 0;
-    for entry in fs::read_dir(directory).unwrap() {
-        let entry = entry.unwrap();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
         let path = entry.path();
-        let kind = entry.file_type().unwrap();
+        let kind = entry.file_type()?;
         if kind.is_dir() {
-            count += search(&path, needle);
+            count += search(&path, needles)?;
         } else if kind.is_file() {
-            let content = read(&path);
-            let found = content.windows(needle.len()).any(|window| window == needle);
-            assert!(!found, "found in {}", path.display());
+            let content = fs::read(&path)?;
+            for needle in needles {
+                let found = content
+                    .windows(needle.len())
+                    .any(|window| window == *needle);
+                assert!(!found, "found in {}", path.display());
+            }
             count += 1;
         }
     }
-    count
+    Ok(count)
+}
+
+/// Like `search`, once nobody changes the files any more. On Windows, the processes of the
+/// web view end a little later than the program. Until then, they lock and rename some.
+fn search_patiently(directory: &Path, needles: &[&[u8]]) -> usize {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match search(directory, needles) {
+            Ok(count) => return count,
+            Err(error) if Instant::now() > end => panic!("{error}"),
+            Err(_) => thread::sleep(Duration::from_millis(50)),
+        }
+    }
 }
 
 #[test]
@@ -83,8 +87,7 @@ fn invariant_s20_s21_the_window_shows_text_as_it_is_and_keeps_none() {
 
     assert!(!said.contains(MARKER) && !errors.contains(MARKER));
     let wide: Vec<u8> = MARKER.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let count = search(home.path(), MARKER.as_bytes());
-    search(home.path(), &wide);
+    let count = search_patiently(home.path(), &[MARKER.as_bytes(), &wide]);
     println!("looked into {count} files");
     assert!(count > 0);
 }

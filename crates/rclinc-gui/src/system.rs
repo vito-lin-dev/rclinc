@@ -30,6 +30,12 @@ pub(crate) fn program() -> anyhow::Result<PathBuf> {
     Ok(own.with_file_name(format!("rclinc{}", env::consts::EXE_SUFFIX)))
 }
 
+/// The name that people see. A Linux system may only have one for the network.
+fn computer() -> String {
+    let name = whoami::devicename().or_else(|_| whoami::hostname());
+    name.unwrap_or_default()
+}
+
 /// What the model has to know about this computer.
 pub(crate) fn surroundings(program: &Path, knows_closing: bool) -> Surroundings {
     let locale = sys_locale::get_locale().unwrap_or_default();
@@ -37,7 +43,7 @@ pub(crate) fn surroundings(program: &Path, knows_closing: bool) -> Surroundings 
     Surroundings {
         platform: PLATFORM,
         language: Language::of_system(&locale),
-        computer: whoami::devicename().unwrap_or_default(),
+        computer: computer(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
         program: Some(program.display().to_string()),
         lasting: !is_in_image && is_lasting(program),
