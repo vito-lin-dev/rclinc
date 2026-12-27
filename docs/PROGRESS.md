@@ -588,5 +588,16 @@ runs on the CI, still expected the complete log.
 - [REPORT-phase5.md](REPORT-phase5.md) says what works, what differs from the specification and
   what nobody has tried. Everything that needs a person is in parts 16 to 18 of
   [VERIFY.md](VERIFY.md).
-- A person still has to try the interface on macOS, Linux and a physical computer with
-  Windows. Nothing has been merged or released.
+- On 2026-12-27 the owner tried the installers of `4bd71d7` on macOS and Ubuntu, and merged the
+  branch into `main`. Nobody has tried a physical computer with Windows.
+
+## Last corrections before the release
+
+- If an old background service comes from another copy, the interface offers to use its own
+  version instead of telling people to restart the computer. Tests cover each case; the CI
+  really replaces a service.
+- `rclinc --version`, `doctor` and the settings show the commit.
+- The texts about public servers, the firewall of Windows and being found from other networks
+  say what is really the case. The words for Windows were compared with its question in the
+  virtual machine.
+- Tags like `v0.1.0-rc.1` pass the check and become pre-releases. The workflow has never run.

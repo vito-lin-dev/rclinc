@@ -8,19 +8,21 @@
 
 **完成到 G7，沒有放棄的里程碑。** 一般使用者可以下載一個安裝檔，不用終端機就完成設定。
 
-**在 Windows 虛擬機中，已經從安裝檔開始操作過每一個畫面。** 操作與看截圖的是開發用的 AI，不是真人。macOS 與 Linux 只有 CI 在真正的視窗中顯示畫面並讀回文字。**三個平台都還沒有真人看過。**
+**在 Windows 虛擬機中，已經從安裝檔開始操作過每一個畫面。** 操作與看截圖的是開發用的 AI，不是真人。
+
+**擁有者在 2026-12-27 以 `4bd71d7` 的安裝檔實測 macOS（Apple silicon）與 Ubuntu（GNOME 46），列出的項目都通過**，見第 3 節。實體的 Windows 電腦仍然沒有測過。之後的修正在第 14 節。
 
 擁有者在開發期間更改了一項決定：**視窗固定使用淺色**，不跟隨系統的深色模式。語言仍然跟隨系統，可以在設定中切換。
 
-`main` 沒有變動。沒有 force push，沒有推送標籤，沒有建立 pull request 或 release。這台 Mac 上正在使用的 rclinc 沒有被更動。
+開發期間 `main` 沒有變動，擁有者在實測之後自行合併到 `4bd71d7`。沒有 force push，沒有推送標籤，沒有建立 pull request 或 release。這台 Mac 上正在使用的 rclinc 沒有被更動。
 
 | 階段目標 | 是否達成 |
 | --- | --- |
-| 1. 一個安裝檔，全程不需要終端機 | Windows：達成，在虛擬機中完整走過。macOS 與 Linux：安裝檔做好了，並在 CI 上安裝與啟動，但沒有人走過首次設定 |
+| 1. 一個安裝檔，全程不需要終端機 | macOS 與 Ubuntu：擁有者實測通過。Windows：在虛擬機中完整走過 |
 | 2. 日常用語與可以直接按的下一步 | 達成。測試檢查用語，每一則錯誤都有三個部分 |
-| 3. 三個平台都有系統匣圖示與小視窗 | Windows：達成。macOS 與 Linux：程式相同，沒有人看過。GNOME 會不會顯示圖示不知道 |
+| 3. 三個平台都有系統匣圖示與小視窗 | 達成。Linux 只在一台 Ubuntu（GNOME 46）看過圖示，不代表所有 GNOME 都會顯示 |
 | 4. 繁體中文與英文，可以切換 | 達成 |
-| 5. 圖形介面送出通知，Windows 因此也有通知 | Windows：達成，看到真正的通知。macOS 與 Linux：只用替身測試 |
+| 5. 圖形介面送出通知，Windows 因此也有通知 | 達成，三個平台都看到真正的通知，Windows 是在虛擬機中 |
 | 6. 透過同一個程式庫溝通，畫面即時更新 | 達成 |
 
 ## 2. 里程碑狀態
@@ -48,9 +50,10 @@
 | 自我測試（166 個畫面，在真正的視窗中顯示並讀回文字） | 通過，開發機與 CI | 通過，CI 的虛擬螢幕 | 通過，CI |
 | 打包 | 兩種架構的 `.dmg` | `.deb` 與 AppImage | x64 的安裝程式 |
 | 從安裝檔安裝，執行 `rclinc --version` 與自我測試 | 通過，CI；Intel 最後一次通過是 52050444360 | 通過，CI | 通過，CI |
-| 實際操作 | **沒有** | **沒有** | 虛擬機，由開發用的 AI 操作並看截圖 |
-| 真人操作 | **沒有** | **沒有** | **沒有** |
+| 實際操作 | 擁有者，Apple silicon | 擁有者，Ubuntu（GNOME 46） | 虛擬機，由開發用的 AI 操作並看截圖。**沒有真人操作過** |
 | 簽章 | 沒有 | 沒有 | 沒有 |
+
+擁有者在 macOS 與 Ubuntu 實測的項目：安裝並開啟、沿用既有的背景服務、系統匣圖示、最近複製、暫停與恢復、關閉後重新開啟、結束後仍同步、首次設定、錯誤的配對碼、通知、移除裝置、檢查頁、重新登入後自動恢復。
 
 Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的程式。另一台裝置是同一台虛擬機中的第二個 rclinc。兩者都沒有使用公用的伺服器。
 
@@ -81,7 +84,7 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 系統詢問的原文（Windows）：
 
 - SmartScreen：「Windows 已保護您的電腦」「Microsoft Defender SmartScreen 已防止某個無法辨識的應用程式啟動。執行此應用程式可能會讓您的電腦暴露在風險中。」按鈕是「其他資訊」與「不要執行」。
-- 防火牆：「是否要允許公開和私人網路存取此應用程式?」「Windows 防火牆已封鎖所有公用和私人網路上 rclinc 的部分功能。」發行者是「未知」，按鈕是「允許」與「取消」。
+- 防火牆：「是否要允許公開和私人網路存取此應用程式?」「Windows 防火牆已封鎖所有公用和私人網路上 rclinc 的部分功能。」發行者是「未知」，按鈕是「允許」與「取消」。按下「顯示較多」後是「允許存取這些網路類型」與「公用網路」「私人網路」兩個核取方塊，**預設只勾選目前這個網路的類型**（截圖 58，網路是公用網路）。英文版的字樣沒有實際看過。
 
 ## 4. 介面文字
 
@@ -121,10 +124,10 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 | --- | --- | --- |
 | `WelcomeTitle` | 歡迎使用 rclinc | Welcome to rclinc |
 | `WelcomeWhat` | 在一台電腦複製文字，就能在另一台貼上。rclinc 讓你自己的電腦共用複製的文字。 | Copy a text on one computer and paste it on another. rclinc shares the text you copy between your own computers. |
-| `WelcomePrivacy` | 複製的內容只會送到你自己的裝置，傳送時全程加密，也不需要註冊帳號。 | What you copy only goes to your own devices, and it is encrypted on the way. No account is needed. |
+| `WelcomePrivacy` | 複製的內容只會送到你自己的裝置，傳送時全程加密，也不需要註冊帳號。預設會使用公用伺服器，協助不同網路的裝置找到彼此。這些伺服器看得到裝置 ID 與 IP 位址，但看不到內容。 | What you copy only goes to your own devices, and it is encrypted on the way. No account is needed. By default, public servers help devices in different networks find each other. They can see the ID and IP address of your devices, but not what you copy. |
 | `WelcomeQuestions` | 系統可能會詢問 | Your system may ask something |
 | `QuestionsMac` | macOS 可能會詢問是否允許 rclinc 尋找區域網路上的裝置，以及是否接受傳入的網路連線。兩者都請選「允許」，否則你的裝置可能找不到彼此。 | macOS may ask whether rclinc may find devices on your local network, and whether it may accept incoming network connections. Choose "Allow" both times. Otherwise your devices may not find each other. |
-| `QuestionsWindows` | Windows 可能會詢問是否允許公開和私人網路存取這個應用程式。請按「允許」，否則你的裝置可能找不到彼此。按「顯示較多」可以只選私人網路。 | Windows may ask whether public and private networks may access this app. Choose "Allow". Otherwise your devices may not find each other. Under "Show more" you can choose private networks only. |
+| `QuestionsWindows` | Windows 可能會詢問「是否要允許公開和私人網路存取此應用程式?」。請按「顯示較多」，只勾選「私人網路」，再按「允許」，否則你的裝置可能找不到彼此。如果 Windows 把你家裡或辦公室的網路當成公用網路，請在 Windows 的網路設定中改成私人網路。 | Windows may ask: "Do you want to allow public and private networks to access this app?" Choose "Show more", select only "Private networks", then choose "Allow". Otherwise your devices may not find each other. If Windows treats your network at home or at work as public, change it to private in the network settings of Windows. |
 | `QuestionsLinux` | 如果這台電腦有開啟防火牆，可能要先允許 rclinc 通過，你的裝置才找得到彼此。 | If this computer uses a firewall, it may have to let rclinc through before your devices find each other. |
 | `WelcomeBegin` | 開始設定 | Set up rclinc |
 | `NameTitle` | 為這台電腦取名 | Name this computer |
@@ -289,12 +292,14 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 | `CheckOwnCopy` | 目前使用的是這個應用程式內附的背景服務。 | The background service of this app is in use. |
 | `CheckOtherCopy` | 目前使用的是這台電腦上另外安裝的 rclinc。這個應用程式會與它一起運作，不會重複安裝。 | Another copy of rclinc on this computer is in use. This app works with it and does not install a second one. |
 | `CheckVersionGood` | 這個應用程式與背景服務的版本相符。 | This app and the background service fit together. |
-| `CheckVersionBad` | 這個應用程式與背景服務的版本不同。請更新兩者，再重新啟動電腦。 | This app and the background service are different versions. Update both and restart the computer. |
+| `CheckVersionBad` | 這個應用程式與背景服務的版本不同。請重新啟動背景服務。 | This app and the background service are different versions. Restart the background service. |
+| `CheckVersionCopy` | 這個應用程式與另外安裝的 rclinc 版本不同。請更新那一份，或改用這個應用程式內附的版本。 | This app and the copy of rclinc that was installed separately are different versions. Update that copy, or use the version in this app instead. |
+| `CheckVersionManual` | 這個應用程式與執行中的 rclinc 版本不同，而且它是以其他方式啟動的。請先結束它，再從這裡啟動背景服務。 | This app and the running rclinc are different versions, and that one was started in another way. End it, then start the background service here. |
 | `CheckServiceGood` | 背景服務正在執行。 | The background service is running. |
 | `CheckServiceManual` | 背景服務正在執行，但不會自動啟動，可以在設定中更改。 | The background service is running, but does not start by itself. You can change that in the settings. |
 | `CheckServiceBad` | 背景服務沒有執行。請在「最近複製」頁面啟動它。 | The background service is not running. Start it on the page "Recent". |
-| `CheckKeyGood` | 這台電腦的密鑰受到保護。 | The secret key of this computer is protected. |
-| `CheckKeyBad` | 這台電腦的密鑰有問題。如果不是剛還原備份造成的，請在這台電腦上重新開始。 | Something is wrong with the secret key of this computer. If that is not from a backup you just restored, start over on this computer. |
+| `CheckKeyGood` | 這台電腦的金鑰受到保護。 | The secret key of this computer is protected. |
+| `CheckKeyBad` | 這台電腦的金鑰有問題。如果不是剛還原備份造成的，請在這台電腦上重新開始。 | Something is wrong with the secret key of this computer. If that is not from a backup you just restored, start over on this computer. |
 | `CheckControlGood` | 只有你能控制這台電腦上的 rclinc。 | Only you can control rclinc on this computer. |
 | `CheckControlBad` | 其他人可能可以控制這台電腦上的 rclinc。請重新啟動電腦。 | Others may be able to control rclinc on this computer. Restart the computer. |
 | `CheckSettingsGood` | 設定沒有問題。 | The settings are fine. |
@@ -307,7 +312,9 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 | `CheckSyncBad` | 目前沒有雙向分享，因為已經暫停，或是設定為單向。 | Copies are not shared in both directions right now, because of a pause or the settings. |
 | `CheckNetworkGood` | 這台電腦已經連上網路。 | This computer is connected to a network. |
 | `CheckNetworkBad` | 這台電腦沒有網路，或是連不上中繼伺服器。同一個網路的裝置可能仍然找得到彼此。 | This computer has no network, or the relay server cannot be reached. Devices in the same network may still find each other. |
-| `CheckLookupGood` | 你的裝置可以從其他網路找到這台電腦，或是這項功能已經關閉。 | Your devices can find this computer from other networks, or this is turned off. |
+| `CheckLookupGood` | 你的裝置可以從其他網路找到這台電腦。 | Your devices can find this computer from other networks. |
+| `CheckLookupOff` | 從其他網路尋找這台電腦的功能已經關閉。 | Finding this computer from other networks is turned off. |
+| `CheckLookupUnknown` | 還不知道其他網路的裝置能不能找到這台電腦，請稍後再檢查一次。 | It is not known yet whether devices in other networks can find this computer. Check again in a moment. |
 | `CheckLookupBad` | 其他網路的裝置可能找不到這台電腦。如果你的裝置都在同一個網路，可以在設定中開啟「只在區域網路使用」。 | Devices in other networks may not find this computer. If all your devices are in one network, turn on "Only use the local network" in the settings. |
 | `CheckDeviceGood` | 有一台你的裝置已經連線。 | One of your devices is connected. |
 | `CheckDeviceBad` | 有一台你的裝置沒有連線。請確認它已經開機，而且正在執行 rclinc。 | One of your devices is not connected. Look whether it is turned on and rclinc is running there. |
@@ -328,6 +335,7 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 | `LanguageChinese` | 繁體中文 | 繁體中文 |
 | `SettingsLoginHint` | 關閉之後，只有在這個應用程式開啟時，你的裝置才會連線。 | Otherwise your devices are only connected while this app is open. |
 | `SettingsLoginOther` | 另外安裝的那一份背景服務，無論如何都會自動啟動。 | The background service of the copy that was installed separately starts by itself in any case. |
+| `SettingsLoginPlace` | 這個應用程式目前從磁碟映像檔或 AppImage 執行，下次登入時可能已經不在，所以無法改用它內附的版本。 | This app runs from a disk image or an AppImage, which may be gone after the next login. That is why the version in this app cannot be used instead. |
 | `SettingsNotify` | 通知 | Notifications |
 | `SettingsNotifyHint` | 有裝置加入或移除時通知你。 | Tells you when a device is added or removed. |
 | `SettingsHide` | 隱藏複製的文字 | Hide copied texts |
@@ -376,6 +384,18 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 | `FixOther` | 輸入 ID | Enter the ID |
 | `FixSettings` | 開啟設定 | Open the settings |
 | `FixRestart` | 重新啟動背景服務 | Restart the background service |
+| `FixReplace` | 改用這個應用程式內附的版本 | Use the version in this app |
+
+#### 改用這個應用程式內附的版本
+
+| 名稱 | 繁體中文 | English |
+| --- | --- | --- |
+| `ReplaceTitle` | 要改用這個應用程式內附的版本嗎？ | Use the version in this app? |
+| `ReplaceWhat` | 背景服務會停止一下，接著改由這個應用程式內附的版本執行，之後每次登入也會啟動這一份。 | The background service stops for a moment. Then the version in this app takes over, now and at every login. |
+| `ReplaceKeeps` | 這台電腦的 ID、設定與你的裝置都會保留，不需要重新連接。只有最近複製的內容會清除。 | The ID of this computer, the settings and your devices stay as they are, and nothing has to be connected again. Only the recent copies are cleared. |
+| `ReplaceOther` | 另外安裝的那一份不會被刪除，但登入時不再啟動。如果不需要它，可以自行移除。 | The copy that was installed separately is not deleted, but does not start at login any more. If you do not need it, you can remove it yourself. |
+| `ReplaceWhere` | 另外安裝的那一份：{program} | The other copy: {program} |
+| `ReplaceDone` | 已經改用這個應用程式內附的版本。 | The version in this app is in use now. |
 
 #### 錯誤訊息
 
@@ -385,7 +405,11 @@ Windows 虛擬機是 Mac 上的 Windows 11 ARM64，以模擬方式執行 x64 的
 | --- | --- | --- |
 | `ServiceStopped` | 背景服務沒有執行<br>它已經結束，或從來沒有啟動。沒有它就無法分享任何內容。<br>請重新啟動它。 | The background service is not running<br>It has ended or was never started. Nothing is shared without it.<br>Start it again. |
 | `ServiceFailed` | 背景服務無法啟動<br>原因可能列在技術細節中。<br>請再試一次。如果沒有改善，請重新啟動電腦。 | The background service does not start<br>The technical details may tell the reason.<br>Try again. If that does not help, restart the computer. |
-| `ServiceOlder` | 背景服務的版本太舊<br>這個應用程式已經更新，但背景服務仍在執行舊的版本。<br>請重新啟動電腦。如果另外安裝過 rclinc，也請更新那一份。 | The background service is too old for this app<br>This app was updated, but the background service still runs the old version.<br>Restart the computer. If you installed rclinc separately as well, update that copy. |
+| `ServiceOlder` | 背景服務的版本太舊<br>這個應用程式已經更新，但背景服務仍在執行更新之前的版本。<br>請重新啟動背景服務。 | The background service is too old for this app<br>This app was updated, but the background service still runs the version from before.<br>Restart the background service. |
+| `ServiceOlderCopy` | 背景服務的版本太舊<br>登入時啟動的是另外安裝的 rclinc，它比這個應用程式舊。重新啟動之後，執行的仍然是那一份。<br>請改用這個應用程式內附的版本，或更新另外安裝的那一份。 | The background service is too old for this app<br>Another copy of rclinc, which was installed separately, starts at login and is older than this app. Restarting brings the same one back.<br>Use the version in this app instead, or update the other copy. |
+| `ServiceOlderPlace` | 背景服務的版本太舊<br>登入時啟動的是另外安裝的 rclinc，它比這個應用程式舊。這個應用程式目前從磁碟映像檔或 AppImage 執行，下次登入時可能已經不在，所以無法取代那一份。<br>在 Mac 上，請把這個應用程式移到「應用程式」檔案夾再開啟。在 Linux 上，請改用安裝套件，不要使用 AppImage。也可以更新另外安裝的那一份。 | The background service is too old for this app<br>Another copy of rclinc, which was installed separately, starts at login and is older than this app. This app cannot take its place, because it runs from a disk image or an AppImage, which may be gone after the next login.<br>On a Mac, move this app to the "Applications" folder and open it from there. On Linux, install the package instead of using the AppImage. Or update the other copy. |
+| `ServiceOlderManual` | 背景服務的版本太舊<br>執行中的是較舊的 rclinc，它是以其他方式啟動的，不是由這個應用程式，也不是在登入時啟動。<br>請在啟動它的地方結束它。之後這個應用程式會啟動內附的版本。 | The background service is too old for this app<br>An older rclinc is running that was started in another way, not by this app and not at login.<br>End it where it was started. After that, this app starts its own version. |
+| `ReplaceFailed` | 無法改用內附的版本<br>舊的背景服務沒有結束，或是系統沒有接受這項變更。<br>請再試一次。技術細節會說明系統的回應。 | The version in this app could not take over<br>The old background service did not end, or the system did not accept the change.<br>Try again. The technical details tell what the system said. |
 | `ServiceNewer` | 這個應用程式的版本太舊<br>這台電腦上另一份 rclinc 的版本比較新。<br>請更新這個應用程式。 | This app is too old for the background service<br>Another copy of rclinc on this computer is newer.<br>Update this app. |
 | `ServiceForeign` | 無法從這裡重新啟動背景服務<br>它是以手動方式啟動的，不是由這個應用程式啟動。<br>請在啟動它的地方結束它，再從這裡啟動。 | The background service cannot be restarted from here<br>It was started by hand, not by this app.<br>End it where it was started. Then start it here. |
 | `WrongPlace` | 無法從這個位置設定自動啟動<br>應用程式目前的位置在下次登入時可能不存在，例如磁碟映像檔。<br>在 Mac 上，請把它移到「應用程式」檔案夾再開啟。在 Linux 上，請改用安裝套件，不要使用 AppImage。 | rclinc cannot start by itself from here<br>This app runs from a place that may be gone after the next login, such as a disk image.<br>On a Mac, move it to the "Applications" folder and open it from there. On Linux, install the package instead of using the AppImage. |
@@ -514,8 +538,8 @@ S1 到 S17 與 S23 沒有改變，原有的測試都通過。
 
 ## 11. 未經執行驗證的部分
 
-- **macOS：** 真人操作的圖形介面、從 `.dmg` 安裝、Gatekeeper 的原文、選單列圖示、通知（包含沒有簽章時會不會出現）、區域網路的詢問、登入時開啟。
-- **Linux：** 真人操作的圖形介面、在真正的桌面安裝 `.deb` 與 AppImage、通知、登入時開啟，以及**系統匣圖示在 GNOME 上是否顯示**。
+- **macOS：** Intel 的 Mac、更新、移除、重新開始、切換語言，以及區域網路的詢問與 Gatekeeper 的原文（沒有紀錄）。
+- **Linux：** AppImage、GNOME 以外的桌面、其他 GNOME 電腦上的圖示，以及更新、移除、重新開始、切換語言。
 - **Windows：** 實體電腦、x64 的 Windows、在 SmartScreen 按「仍要執行」、允許防火牆的詢問，以及與另一台實體電腦連線。
 - 圖形介面經由公用的伺服器跨網路配對與同步。
 - **簽章與公證。** 流程寫好了，但沒有憑證，所以從來沒有執行過。
@@ -538,9 +562,22 @@ S1 到 S17 與 S23 沒有改變，原有的測試都通過。
 
 ## 13. 建議的下一步
 
-1. 依 `docs/VERIFY.md` 第 16 部分，在一台沒有裝過 rclinc 的電腦上從安裝檔走一次。先看系統詢問的原文、圖示與通知。
-2. 校對第 4 節的文字。
-3. 在 Linux 的 GNOME 上看圖示會不會出現。不會的話，決定要不要在說明中建議一個擴充套件。
-4. 接受之後合併，並把 README 中的截圖補上。
-5. 決定是否購買 Apple 與 Windows 的憑證。沒有憑證時，每位使用者第一次開啟都會被系統擋下。需要的設定在 `docs/RELEASING.md`。
-6. 第一次發佈。
+1. 發佈候選版 `v0.1.0-rc.1`，指令在 `docs/RELEASING.md` 的「候選版」。這也是發佈流程第一次真正執行。
+2. 以候選版在一台實體的 Windows 電腦上做 `docs/VERIFY.md` 第 16 到 18 部分。
+3. 校對第 4 節的文字，並把 README 中的截圖補上。
+4. 決定是否購買 Apple 與 Windows 的憑證。沒有憑證時，每位使用者第一次開啟都會被系統擋下。需要的設定在 `docs/RELEASING.md`。
+
+## 14. 發佈前的最後修正
+
+2026-12-27，擁有者實測 `4bd71d7` 之後提出，都在 `phase-5` 分支。
+
+| 項目 | 結果 |
+| --- | --- |
+| 背景服務的版本太舊 | 依登入時啟動的是哪一份給建議：自己的這一份是重新啟動；另一份是「改用這個應用程式內附的版本」；手動啟動的是在原處結束。從磁碟映像檔或 AppImage 執行時沒有這個按鈕，並說明原因 |
+| 沒有版本編號的舊 daemon | 找到的錯誤：`service install --replace` 把它們當成「沒有在執行」，Windows 上因此停不下來。已修正，並以 `daad26f` 建置的舊版確認 |
+| 在確認的問題中關閉視窗 | 找到的錯誤：再打開之後「取消」沒有作用。已修正，附測試 |
+| commit 編號 | `rclinc --version` 的第四行、`doctor` 與設定頁。取不到時是 `unknown`，建置照常成功 |
+| 文字 | 見第 4 節。`CheckLookup…` 除了「可以找到」與「已關閉」，多了「還不知道」：剛啟動時兩者都不是事實 |
+| 候選版 | 標籤 `v0.1.0-rc.1` 原本會被拒絕，也不會標成 pre-release。已修正，附測試 |
+
+兩項既有的測試比對 `--version` 的完整輸出與 `doctor` 的版本那一行。因為擁有者要求顯示 commit，它們現在也檢查 commit，其餘的內容不變。
