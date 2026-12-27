@@ -522,3 +522,13 @@ runs on the CI, still expected the complete log.
   clipboard, events or pairing. Subscribers that do not read are cut off.
 - `tests/subscription.rs` checks every kind, the bytes that are sent, the limit, and that
   neither other subscribers nor the synchronisation notice one that is stuck.
+
+## G2 Skeleton of the graphical interface
+
+- `crates/rclinc-gui` with Tauri 2.13: a window, a page without any build step, and two
+  commands. No plugins and no permissions of Tauri itself.
+- `--self-test` shows made-up screens in the real window. The page reports what can be read
+  on it, and the program compares. With `innerHTML` instead of `textContent`, both the
+  static check and the self-test fail.
+- `scripts/check-gui.sh` runs format, lints, tests and the self-test. The CI does so on all
+  three systems, in jobs of their own; the jobs of the command line install nothing new.

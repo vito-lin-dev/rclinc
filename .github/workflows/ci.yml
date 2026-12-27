@@ -75,6 +75,36 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: scripts/check-extension.sh
 
+  # The graphical interface, in a job of its own: the one above proves that the command line
+  # needs none of what is installed here (D56).
+  gui:
+    name: gui (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      # The list for Debian on https://v2.tauri.app/start/prerequisites/, and a virtual screen.
+      - name: Install graphics libraries
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11
+      - name: Format, lints, tests and self-test
+        shell: bash
+        run: |
+          screen=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            screen=(dbus-run-session -- xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24')
+          fi
+          "${screen[@]}" scripts/check-gui.sh
+
   # The programs as a release would have them, kept with the run.
   build:
     name: build

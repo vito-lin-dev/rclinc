@@ -569,3 +569,19 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   that could carry a text by mistake.
 - **The part of a test in `cli.rs` that plays a daemon exchanges versions now.** It reads and
   writes the control channel itself. What the test expects has not changed.
+- **`rclinc-gui` is a workspace of its own**, with its own `Cargo.lock`. `scripts/check.sh` and
+  the CI use `--workspace`, which would build every member no matter what `default-members`
+  says, and then the command line would need graphics libraries after all (D56).
+- **The page asks for the next view and gets an answer as soon as there is one.** The
+  alternative is Tauri's event system, but then the page would be allowed to call functions
+  of Tauri. Now it can call our own commands and nothing else (S22). After 20 seconds it
+  gets an answer without a view and asks again, so no request stays open for long.
+- **Only one interface for each data directory is ensured with a locked file and a second
+  control channel** in `gui/` below the data directory. Tauri's plugin knows only one
+  interface for each application, and on Linux it needs D-Bus.
+- **The window never opens developer tools**, not even in a debug build.
+- **On Windows, `build.rs` adds the manifest to everything it links.** Tauri only adds it to the
+  program, and without it the tests do not start.
+- **The self-test runs with `HOME` and similar variables pointing to a temporary directory**,
+  so the web view leaves nothing in that of the user, and everything it writes can be
+  searched for the marker (S21).

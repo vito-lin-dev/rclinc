@@ -7,6 +7,9 @@ members = [
     "crates/rclinc-net",
     "crates/rclinc-daemon",
 ]
+# It needs graphics libraries, which nobody who only wants the command line should have to
+# install. See scripts/check-gui.sh.
+exclude = ["crates/rclinc-gui"]
 
 [workspace.package]
 version = "0.1.0"
