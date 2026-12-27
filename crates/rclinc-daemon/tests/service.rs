@@ -183,6 +183,32 @@ fn restarting_needs_a_service() {
     );
 }
 
+#[tokio::test]
+async fn a_daemon_without_a_service_can_be_stopped_as_well() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = data_dir(&directory);
+    let home = tempfile::tempdir().unwrap();
+    let mut daemon = rclinc(&data_dir, &["daemon"]);
+    let mut daemon = daemon.stderr(Stdio::null()).spawn().unwrap();
+    let started = Instant::now();
+    while !matches!(control::request(&data_dir, &Request::Id).await, Ok(Some(_))) {
+        assert!(started.elapsed() < PATIENCE, "the daemon does not start");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let run = |arguments: &[&str]| {
+        let mut command = service(&data_dir, arguments);
+        command.env("HOME", home.path());
+        command.env_remove("XDG_CONFIG_HOME");
+        succeed(command)
+    };
+    run(&["stop", "--dry-run"]);
+    assert_eq!(daemon.try_wait().unwrap(), None);
+    run(&["stop"]);
+    assert!(daemon.wait().unwrap().success());
+    // There is nothing left to stop.
+    assert!(run(&["stop"]).contains("not running"));
+}
+
 /// The daemon runs without anybody waiting for it, and ends when it is asked to.
 #[tokio::test]
 async fn the_background_program_runs_the_daemon_until_it_is_stopped() {
@@ -243,6 +269,12 @@ fn the_service_starts_and_stops_the_daemon() {
         println!("{}", succeed(service(&data_dir, &["install", "--replace"])));
         assert_eq!(status(), running);
 
+        println!("{}", succeed(service(&data_dir, &["stop"])));
+        assert_eq!(
+            status(),
+            running.replace("daemon     running", "daemon     not running")
+        );
+        // Restarting also starts one that is not running.
         println!("{}", succeed(service(&data_dir, &["restart", "--dry-run"])));
         println!("{}", succeed(service(&data_dir, &["restart"])));
         assert_eq!(status(), running);

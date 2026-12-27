@@ -272,6 +272,12 @@ enum ServiceCommand {
         #[arg(long, conflicts_with = "dry_run")]
         json: bool,
     },
+    /// Stop the daemon until the next login. Without a service, stop it for good.
+    Stop {
+        /// Only show which commands run.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Stop the daemon and start it again, for example after a change of the settings.
     Restart {
         /// Only show which commands run.
@@ -519,6 +525,7 @@ async fn serve(
             Ok(format!("{}\n", json::service(installed, running)))
         }
         ServiceCommand::Status { dry_run, .. } => service::status(data_dir, dry_run).await,
+        ServiceCommand::Stop { dry_run } => service::stop(data_dir, is_default, dry_run).await,
         ServiceCommand::Restart { dry_run } => {
             service::restart(data_dir, is_default, dry_run).await
         }

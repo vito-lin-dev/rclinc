@@ -213,6 +213,25 @@ pub(crate) async fn state(data_dir: &Path) -> anyhow::Result<(bool, bool)> {
     Ok((installed, is_running(&service.data_dir).await))
 }
 
+/// Stops the daemon, however it was started. A service stays set up. Returns what to tell
+/// the user.
+pub(crate) async fn stop(
+    data_dir: &Path,
+    is_default: bool,
+    dry_run: bool,
+) -> anyhow::Result<String> {
+    let service = running(data_dir, is_default).await?;
+    if dry_run {
+        let steps = service.map(|service| show(&service.stop_steps()));
+        return Ok(steps.unwrap_or_default() + "ask the daemon to end\n");
+    }
+    if let Some(service) = service {
+        service.stop().await?;
+    }
+    stop_daemon(data_dir, PATIENCE).await?;
+    Ok("The daemon is not running.\n".to_owned())
+}
+
 /// Stops the daemon and starts it again. Returns what to tell the user.
 pub(crate) async fn restart(
     data_dir: &Path,
