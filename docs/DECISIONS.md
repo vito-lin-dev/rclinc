@@ -662,3 +662,19 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   without them.
 - **`rclinc service stop` is new.** The installer needs it, and until now there was only
   `restart` and `uninstall`.
+- **Relays of one's own wait in `gui.own_relays`** while "Only use the local network" is on. The
+  daemon refuses a list of relays that is not used, which protects people who edit the file.
+- **An update on Windows keeps starting at login.** The installer of Tauri suggests to run the
+  uninstaller of the old version first. That one then leaves a note in the registry, and the
+  installer brings back what it says. A service that belongs to an `rclinc` in another
+  directory is not touched.
+- **`scripts/version.sh` fails if the interface has another version** than the other crates. It is
+  a workspace of its own and cannot inherit it.
+- **The window is always light.** The owner decided this on 2026-12-27, instead of following the
+  system. The language still follows it, and can be changed in the settings.
+- **On a new computer, nothing starts before the user has left the first page.** It explains what
+  the system may ask, and the firewall of Windows asks as soon as the background service
+  listens. This was seen in a virtual machine.
+- **`rclinc-gui --quit` ends the one that is open.** The installer for Windows uses it before an
+  update. The check that Tauri has for this fails on Windows on ARM, where the system itself
+  keeps programs for x64 open while they run.
