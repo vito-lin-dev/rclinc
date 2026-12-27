@@ -630,7 +630,7 @@ async fn the_switch_from_another_copy_keeps_this_device() {
             directory.path(),
             &["service", "status", "--json"],
         );
-        assert!(status.contains("\"is_this_program\":true"), "{status}");
+        assert!(status.contains("\"starts_this_program\":true"), "{status}");
         let new = fs::read_to_string(directory.path().join("config.toml")).unwrap();
         assert_eq!(new, config);
         // The other copy is still there, and ending the interface ends nothing else.

@@ -175,8 +175,9 @@ fn the_status_tells_which_program_the_service_starts() {
         );
         let status = run(&["status", "--json"]);
         for part in [
-            format!("\"program\":\"{program}\""),
-            format!("\"is_this_program\":{is_own}"),
+            format!("\"starts\":\"{program}\""),
+            format!("\"starts_this_program\":{is_own}"),
+            "\"installed\":true,\"running\":false,\"schema\":1,\"starts\"".to_owned(),
         ] {
             assert!(status.contains(&part), "{status}");
         }

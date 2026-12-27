@@ -59,8 +59,9 @@ impl Drop for State {
 #[derive(Deserialize)]
 struct ServiceStatus {
     installed: bool,
-    program: Option<String>,
-    is_this_program: Option<bool>,
+    /// The program. Missing if the settings do not tell.
+    starts: Option<String>,
+    starts_this_program: Option<bool>,
 }
 
 /// What `rclinc doctor --json` says.
@@ -102,9 +103,9 @@ impl Keeper {
         Seen {
             installed: Some(service.installed),
             // Another path may lead to the same program.
-            program: match service.is_this_program {
+            program: match service.starts_this_program {
                 Some(true) => Some(self.program.display().to_string()),
-                _ => service.program.clone(),
+                _ => service.starts.clone(),
             },
             own,
         }

@@ -48,8 +48,8 @@ pub(crate) fn service(at_login: &AtLogin, running: bool) -> Value {
     let installed = *at_login != AtLogin::Nothing;
     let mut service = json!({ "schema": SCHEMA, "installed": installed, "running": running });
     if let AtLogin::This(program) | AtLogin::Other(program) = at_login {
-        service["program"] = json!(program.display().to_string());
-        service["is_this_program"] = json!(matches!(at_login, AtLogin::This(_)));
+        service["starts"] = json!(program.display().to_string());
+        service["starts_this_program"] = json!(matches!(at_login, AtLogin::This(_)));
     }
     service
 }
@@ -417,7 +417,7 @@ mod tests {
         );
         names(&findings, &mut found);
         let service = service(&AtLogin::Other("/bin/rclinc".into()), false);
-        assert_eq!(service["is_this_program"], json!(false));
+        assert_eq!(service["starts_this_program"], json!(false));
         names(&service, &mut found);
         let document = include_str!("../../../docs/JSON.md");
         let rows = document.lines().filter_map(|line| line.strip_prefix("| `"));
