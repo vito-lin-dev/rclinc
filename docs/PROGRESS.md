@@ -543,3 +543,15 @@ runs on the CI, still expected the complete log.
   well, with their tests. G4 connects them to the system.
 - The daemon tells programs why joining failed, what kind of event has happened, and where its
   program is.
+
+## G4 First setup and the background service
+
+- `driver.rs` carries out what the model wants and tells it the result. `keeper.rs` runs the
+  background service: through the system if it is set up, otherwise as a child.
+- The page draws every kind of block, and the self-test shows all 166 states of all pages in
+  the real window, among them every step of the first setup in both languages.
+- `tests/driver.rs` goes through the first setup, a change that needs a restart, a check and
+  starting over with a real background service in a temporary directory. On the CI, it also
+  turns the switch for starting at login on and off for real.
+- The CI had failed once on Windows because a client that never reads kept other connections
+  open. That was a mistake in the daemon and is corrected, with a test.

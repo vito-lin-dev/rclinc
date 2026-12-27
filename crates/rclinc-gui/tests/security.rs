@@ -4,7 +4,8 @@
 
 use std::{fs, path::Path, sync::Arc};
 
-use rclinc_gui::{Screen, View, WINDOW, build};
+use rclinc_gui::{Screen, WINDOW, build, channel};
+use rclinc_ui_model::View;
 use serde_json::{Value, json};
 use tauri::{
     WebviewWindow, WebviewWindowBuilder,
@@ -130,7 +131,7 @@ fn invariant_s21_the_page_keeps_nothing() {
 }
 
 /// Everything the page can call.
-const COMMANDS: [&str; 2] = ["next_view", "report"];
+const COMMANDS: [&str; 3] = ["next_view", "act", "report"];
 
 #[test]
 fn invariant_s22_the_page_can_only_call_the_listed_commands() {
@@ -182,16 +183,21 @@ fn call(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Resu
 fn invariant_s22_tauri_refuses_everything_else() {
     let screen = Arc::new(Screen::default());
     let view = View {
-        language: "en".to_owned(),
-        lines: vec!["hello".to_owned()],
+        page: "hello".to_owned(),
+        ..View::default()
     };
     screen.show(view, false);
-    let app = build(mock_builder(), screen, None).unwrap();
+    let (inputs, _inbox) = channel();
+    let app = build(mock_builder(), screen, inputs, None).unwrap();
     let window = WebviewWindowBuilder::new(&app, WINDOW, Default::default());
     let window = window.build().unwrap();
 
     let shown = call(&window, "next_view", json!({ "seen": 0 })).unwrap();
-    assert_eq!(shown["view"]["lines"], json!(["hello"]));
+    assert_eq!(shown["view"]["page"], "hello");
+    let done = json!({ "action": "Dismiss", "fields": {} });
+    assert!(call(&window, "act", done).is_ok());
+    let unknown = json!({ "action": { "Run": "something" }, "fields": {} });
+    assert!(call(&window, "act", unknown).is_err());
     for command in [
         "plugin:event|listen",
         "plugin:window|close",

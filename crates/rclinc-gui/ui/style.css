@@ -1,10 +1,289 @@
 :root {
   color-scheme: light dark;
+  --text: #1c1917;
+  --quiet: #57534e;
+  --back: #fafaf9;
+  --card: #ffffff;
+  --line: #d6d3d1;
+  --main: #0f766e;
+  --on-main: #ffffff;
+  --good: #15803d;
+  --busy: #1d4ed8;
+  --paused: #b45309;
+  --bad: #b91c1c;
   font: 14px/1.5 system-ui, sans-serif;
+  color: var(--text);
+  background: var(--back);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #f5f5f4;
+    --quiet: #a8a29e;
+    --back: #1c1917;
+    --card: #292524;
+    --line: #57534e;
+    --main: #2dd4bf;
+    --on-main: #042f2e;
+    --good: #4ade80;
+    --busy: #93c5fd;
+    --paused: #fbbf24;
+    --bad: #fca5a5;
+  }
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
-  padding: 16px;
   overflow-wrap: anywhere;
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 16px;
+}
+
+h1,
+h2,
+p,
+ul,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+h1 {
+  font-size: 20px;
+  line-height: 1.3;
+  outline: none;
+}
+
+h2 {
+  font-size: 15px;
+}
+
+.hint,
+.line,
+summary {
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+button:hover {
+  border-color: var(--quiet);
+}
+
+button.main,
+button[aria-pressed="true"] {
+  border-color: var(--main);
+  background: var(--main);
+  color: var(--on-main);
+}
+
+button.danger {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+:focus-visible {
+  outline: 2px solid var(--busy);
+  outline-offset: 2px;
+}
+
+nav {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  gap: 4px;
+  margin: -16px -16px 0;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--back);
+}
+
+nav button {
+  flex: 1;
+  padding: 4px;
+}
+
+.buttons,
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+fieldset {
+  border: 0;
+}
+
+legend {
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+input[type="text"],
+textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+textarea {
+  font: 12px/1.5 ui-monospace, monospace;
+}
+
+.switch label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.switch input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--main);
+}
+
+.switch .hint {
+  margin-left: 26px;
+}
+
+.state,
+.problem {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--quiet);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.problem {
+  border-left-color: var(--bad);
+}
+
+.state[data-mood="good"] {
+  border-left-color: var(--good);
+}
+
+.state[data-mood="busy"] {
+  border-left-color: var(--busy);
+}
+
+.state[data-mood="paused"] {
+  border-left-color: var(--paused);
+}
+
+.state[data-mood="bad"] {
+  border-left-color: var(--bad);
+}
+
+.message {
+  color: var(--good);
+}
+
+.working {
+  color: var(--busy);
+}
+
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+li[data-mood="good"] {
+  border-left: 4px solid var(--good);
+}
+
+li[data-mood="busy"] {
+  border-left: 4px solid var(--busy);
+}
+
+li[data-mood="paused"] {
+  border-left: 4px solid var(--paused);
+}
+
+li[data-mood="bad"] {
+  border-left: 4px solid var(--bad);
+}
+
+.open,
+.content {
+  display: flex;
+  flex-direction: column;
+}
+
+.open {
+  align-items: flex-start;
+  margin: -6px -8px;
+  padding: 6px 8px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.code {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  font: 600 36px/1.2 ui-monospace, monospace;
+  letter-spacing: 4px;
+  text-align: center;
+  user-select: all;
+}
+
+details p {
+  margin-top: 4px;
+  color: var(--quiet);
+  font-size: 13px;
+  white-space: pre-wrap;
 }

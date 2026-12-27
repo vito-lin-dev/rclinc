@@ -3,5 +3,5 @@
   "identifier": "main",
   "description": "What the page can call. Nothing of Tauri or its plugins, only our own commands.",
   "windows": ["main"],
-  "permissions": ["allow-next-view", "allow-report"]
+  "permissions": ["allow-next-view", "allow-act", "allow-report"]
 }

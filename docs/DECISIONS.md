@@ -612,3 +612,28 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   notification, because those may be turned off or not work at all.
 - **The daemon knows the part `[gui]` of `config.toml` but only checks it.** Otherwise it would
   refuse to start with a file that the interface has written.
+- **The interface runs the `rclinc` next to it** for everything about the service, for the check
+  and for starting over, instead of linking the daemon. So the command line and the interface
+  do the same, and what an administrator reads about one is true for the other.
+- **`service restart` and `service status --json` are new**, because the interface has to do and
+  know that. `service restart` also starts a service that is not running.
+- **A background service that the interface has started is asked to end when the interface
+  does**, whether by its menu or because the system ends it. If the interface crashes, the
+  background service goes on, and the next interface uses it like any other.
+- **One switch for the background service and the interface.** Starting at login sets up the
+  service and lets the interface open without its window, because without the interface
+  nobody would see the icon. The crate behind Tauri's plugin does the second part. The
+  plugin itself would add commands for the page (S22).
+- **A service of another copy of rclinc is never replaced.** The interface uses it, the switch is
+  not there, and "Check" says which copy is running.
+- **No start at login from an AppImage, a disk image or a place from which macOS runs apps that
+  were never moved.** The path is another one each time, so the service would point to
+  nothing.
+- **On Windows, ending a subscription throws away what the client has not read.** The crate for
+  pipes would wait for the client, in one thread for all connections, so one client that
+  never reads would keep all others open. A client that is cut off asks for the state anyway.
+- **The page keeps the elements that are still right.** It compares blocks as text and only
+  makes new ones where something has changed, so a list that is updated takes away neither
+  the focus nor what somebody is typing. This is all it remembers.
+- **The self-test compares all text in the order of the page**, including names for assistive
+  technology, whether switches are on, and which action belongs to each button.

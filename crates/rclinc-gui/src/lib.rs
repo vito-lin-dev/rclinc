@@ -2,24 +2,36 @@
 //!
 //! It shows what a running daemon says and passes on what the user wants. It never touches
 //! the clipboard of the system itself and has no part in the synchronisation (D52, D54).
+//!
+//! What to show and what to do is decided in `rclinc-ui-model`. Here is only what needs a
+//! window, a process or a connection.
 #![forbid(unsafe_code)]
 
+mod driver;
 mod instance;
+mod keeper;
 mod screen;
 mod self_test;
+mod system;
+mod tray;
+mod window;
 
 use std::{path::PathBuf, sync::Arc, thread, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
-use tauri::{App, AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use rclinc_client::Client;
+use rclinc_ui_model::{Action, Fields, Input};
+use tauri::{App, AppHandle, RunEvent, Runtime, WindowEvent};
 
+pub use driver::{Driver, Inbox, Inputs, Stage, channel};
 pub use instance::{Instance, claim};
-pub use screen::{Report, Screen, View};
+pub use keeper::{Keeper, OpenAtLogin};
+pub use screen::{Report, Screen};
 use self_test::SelfTest;
-
-/// The only window. The page may only call our commands from there.
-pub const WINDOW: &str = "main";
+pub use system::open_at_login;
+pub use tray::{choose, name};
+pub use window::WINDOW;
 
 /// Everything of the graphical interface is in this directory below the data directory.
 const DIRECTORY: &str = "gui";
@@ -32,15 +44,20 @@ struct Arguments {
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
 
+    /// Start without the window. The icon in the menu bar or taskbar opens it.
+    #[arg(long)]
+    background: bool,
+
     /// Show every screen with made-up content, check what can be read on it, and end. Needs
     /// `--data-dir`, starts no service and shows no icon.
-    #[arg(long, requires = "data_dir")]
+    #[arg(long, requires = "data_dir", conflicts_with = "background")]
     self_test: bool,
 }
 
 /// Runs until the user quits.
 pub fn main() -> anyhow::Result<()> {
     let arguments = Arguments::parse();
+    let is_special = arguments.data_dir.is_some();
     let default = directories::ProjectDirs::from("", "", "rclinc");
     let default = default.map(|directories| directories.data_local_dir().to_owned());
     let data_dir = arguments.data_dir.or(default);
@@ -52,30 +69,68 @@ pub fn main() -> anyhow::Result<()> {
         return Ok(());
     };
     let screen = Arc::new(Screen::default());
-    let self_test = arguments.self_test.then(|| {
+    let (inputs, inbox) = channel();
+    if arguments.self_test {
         thread::spawn(|| {
             thread::sleep(self_test::PATIENCE);
             eprintln!("self-test: the window did not show everything in time");
             std::process::exit(1);
         });
-        SelfTest::start(&screen)
-    });
-    let is_test = self_test.is_some();
-    let app = build(tauri::Builder::default(), screen, self_test)?;
-    let window = open_window(&app, &directory)?;
-    if is_test {
+        let self_test = SelfTest::start(&screen)?;
+        let app = build(tauri::Builder::default(), screen, inputs, Some(self_test))?;
+        let window = window::create(&app, &directory)?;
         #[cfg(target_os = "macos")]
         app.handle()
             .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+        window.show()?;
+        std::process::exit(app.run_return(|_, _| {}));
     }
-    window.show()?;
-    let handle = app.handle().clone();
+
+    let app = build(
+        tauri::Builder::default(),
+        Arc::clone(&screen),
+        inputs.clone(),
+        None,
+    )?;
+    let window = window::create(&app, &directory)?;
+    if !arguments.background {
+        window.show()?;
+    }
+    let program = system::program()?;
+    let surroundings = system::surroundings(&program, driver::knows_closing(&directory));
+    let keeper = Keeper::new(&data_dir, is_special, program, open_at_login);
+    let keeper = Arc::new(keeper);
+    let stage = Arc::new(window::Real::new(app.handle(), screen));
+    tauri::async_runtime::spawn(Driver::run(
+        surroundings,
+        Client::new(&data_dir),
+        Arc::clone(&keeper),
+        stage,
+        (inputs.clone(), inbox),
+    ));
+    let visits = inputs.clone();
     tauri::async_runtime::spawn(async move {
         while instance.next_visit().await.is_ok() {
-            show_window(&handle);
+            visits.send(Input::Visited);
         }
     });
-    let code = app.run_return(|_, _| {});
+    let code = app.run_return(move |_, event| match event {
+        RunEvent::WindowEvent {
+            event: WindowEvent::CloseRequested { api, .. },
+            ..
+        } => {
+            // The window is only hidden, so that the icon can show it again.
+            api.prevent_close();
+            inputs.send(Input::Closed);
+        }
+        // A click on the icon in the Dock.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => inputs.send(Input::Visited),
+        // However it came to that. The background service must not stay behind if it was
+        // started here.
+        RunEvent::Exit => tauri::async_runtime::block_on(keeper.end()),
+        _ => {}
+    });
     // Gives up the directory only now.
     std::process::exit(code)
 }
@@ -84,39 +139,15 @@ pub fn main() -> anyhow::Result<()> {
 pub fn build<R: Runtime>(
     builder: tauri::Builder<R>,
     screen: Arc<Screen>,
+    inputs: Inputs,
     self_test: Option<SelfTest>,
 ) -> anyhow::Result<App<R>> {
     let builder = builder
         .manage(screen)
+        .manage(inputs)
         .manage(self_test)
-        .invoke_handler(tauri::generate_handler![next_view, report]);
+        .invoke_handler(tauri::generate_handler![next_view, act, report]);
     Ok(builder.build(tauri::generate_context!())?)
-}
-
-/// Creates the window as `tauri.conf.json` describes it, still hidden.
-fn open_window<R: Runtime>(
-    app: &App<R>,
-    directory: &std::path::Path,
-) -> anyhow::Result<WebviewWindow<R>> {
-    let windows = &app.config().app.windows;
-    let config = windows.iter().find(|config| config.label == WINDOW);
-    let config = config.context("the window is not configured")?;
-    let window = WebviewWindowBuilder::from_config(app, config)?
-        // Only Windows needs one, also for a window that keeps nothing.
-        .data_directory(directory.join("webview"))
-        .on_navigation(|url| {
-            // Our own page: "tauri://localhost", on Windows "http://tauri.localhost".
-            url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
-        });
-    Ok(window.build()?)
-}
-
-fn show_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(window) = app.get_webview_window(WINDOW) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
 }
 
 /// What the page asks again and again. It gets an answer as soon as there is something other
@@ -129,6 +160,12 @@ async fn next_view(
     // Not longer, because a system may give up a request that takes too long.
     let next = tokio::time::timeout(Duration::from_secs(20), screen.next(seen));
     Ok(next.await.ok())
+}
+
+/// The user did something on the page.
+#[tauri::command]
+fn act(action: Action, fields: Fields, inputs: tauri::State<'_, Inputs>) {
+    inputs.send(Input::Act(action, fields));
 }
 
 /// What can be read on the page. Only a self-test asks for it.

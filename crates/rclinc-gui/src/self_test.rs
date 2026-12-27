@@ -5,7 +5,11 @@ use std::{
     time::Duration,
 };
 
-use crate::screen::{Report, Screen, View};
+use rclinc_core::DeviceName;
+use rclinc_ui_model::{Action, Block, Button, Details, Language, Line, Platform, View, samples};
+use serde_json::Value;
+
+use crate::screen::{Report, Screen};
 
 /// The window has to show everything within this time.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(25);
@@ -13,34 +17,44 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(25);
 /// Appears in all made-up clipboard text, so that a test can look for it on the disk.
 pub const MARKER: &str = "RCLINC_TEST_MARKER_";
 
-/// Text that would do something if the page took it for HTML.
-const HOSTILE: [&str; 4] = [
+/// Text that would do something if the page took it for HTML. The first one is short enough
+/// for the name of a device.
+const HOSTILE: [&str; 5] = [
+    "<img src=x onerror=RCLINC_SCRIPT_RAN=1>",
     "<script>window.RCLINC_SCRIPT_RAN = 1</script>",
     "<img src=x onerror=\"window.RCLINC_SCRIPT_RAN = 1\">",
     "<b onclick='window.RCLINC_SCRIPT_RAN = 1'>bold</b> &amp; &lt;i&gt;",
     "javascript:window.RCLINC_SCRIPT_RAN=1//\"'`${1}",
 ];
 
+/// All elements the page needs.
+const ELEMENTS: [&str; 17] = [
+    "button", "details", "div", "fieldset", "h1", "h2", "input", "label", "legend", "li", "nav",
+    "p", "section", "span", "summary", "textarea", "ul",
+];
+
 /// The screens that are still to be shown.
 pub struct SelfTest(Mutex<Progress>);
 
 struct Progress {
-    left: std::vec::IntoIter<View>,
+    left: std::vec::IntoIter<(String, View)>,
+    name: String,
     current: View,
     count: usize,
 }
 
 impl SelfTest {
     /// Shows the first screen.
-    pub fn start(screen: &Screen) -> Self {
-        let mut left = views().into_iter();
-        let current = left.next().unwrap_or_default();
+    pub fn start(screen: &Screen) -> anyhow::Result<Self> {
+        let mut left = views()?.into_iter();
+        let (name, current) = left.next().unwrap_or_default();
         screen.show(current.clone(), true);
-        Self(Mutex::new(Progress {
+        Ok(Self(Mutex::new(Progress {
             left,
+            name,
             current,
             count: 1,
-        }))
+        })))
     }
 
     /// Compares the present screen with what the page says and shows the next one. Returns
@@ -50,46 +64,191 @@ impl SelfTest {
         if report.revision != screen.revision() {
             return None;
         }
-        let problem = if report.marked {
-            Some("a script in a text has run".to_owned())
-        } else if !report.problems.is_empty() {
-            Some(format!("the page has problems: {:?}", report.problems))
-        } else if report.lines != progress.current.lines {
-            let expected = &progress.current.lines;
-            Some(format!(
-                "expected {expected:?}, but it shows {:?}",
-                report.lines
-            ))
-        } else {
-            report
-                .names
-                .iter()
-                .find(|name| *name != "p")
-                .map(|name| format!("there is an unexpected element <{name}>"))
-        };
-        if let Some(problem) = problem {
-            return Some(Err(format!("screen {}: {problem}", progress.count)));
+        if let Err(problem) = compare(&progress.current, report) {
+            return Some(Err(format!("{}: {problem}", progress.name)));
         }
-        let Some(next) = progress.left.next() else {
+        let Some((name, next)) = progress.left.next() else {
             return Some(Ok(progress.count));
         };
-        progress.current = next.clone();
+        (progress.name, progress.current) = (name, next.clone());
         progress.count += 1;
         screen.show(next, true);
         None
     }
 }
 
-fn views() -> Vec<View> {
-    let hostile = HOSTILE.iter().map(|text| format!("{MARKER}{text}"));
-    vec![
-        View {
-            language: "en".to_owned(),
-            lines: vec!["rclinc".to_owned()],
-        },
-        View {
-            language: "zh-Hant".to_owned(),
-            lines: hostile.collect(),
-        },
-    ]
+fn compare(view: &View, report: &Report) -> Result<(), String> {
+    if report.marked {
+        return Err("a script in a text has run".to_owned());
+    }
+    if !report.problems.is_empty() {
+        return Err(format!("the page has problems: {:?}", report.problems));
+    }
+    let mut names = report.names.iter();
+    if let Some(name) = names.find(|name| !ELEMENTS.contains(&name.as_str())) {
+        return Err(format!("there is an unexpected element <{name}>"));
+    }
+    if report.language != view.language {
+        return Err(format!("the language is {:?}", report.language));
+    }
+    let expected = Expected::of(view);
+    same("text", &expected.texts, &report.texts)?;
+    same("actions", &expected.actions, &report.actions)
+}
+
+fn same<T: PartialEq + std::fmt::Debug>(
+    what: &str,
+    expected: &[T],
+    shown: &[T],
+) -> Result<(), String> {
+    let longest = expected.len().max(shown.len());
+    let different = (0..longest).find(|index| expected.get(*index) != shown.get(*index));
+    different.map_or(Ok(()), |index| {
+        let (expected, shown) = (expected.get(index), shown.get(index));
+        Err(format!(
+            "{what} {index} should be {expected:?}, but is {shown:?}"
+        ))
+    })
+}
+
+/// What should be on the page, from top to bottom.
+#[derive(Default)]
+struct Expected {
+    texts: Vec<String>,
+    actions: Vec<Value>,
+}
+
+impl Expected {
+    fn of(view: &View) -> Self {
+        let mut expected = Self::default();
+        expected.buttons(&view.tabs);
+        view.blocks.iter().for_each(|block| expected.block(block));
+        expected
+    }
+
+    fn text(&mut self, line: &Line) {
+        // Empty text cannot be told from none.
+        if !line.as_str().is_empty() {
+            self.texts.push(line.as_str().to_owned());
+        }
+    }
+
+    fn state(&mut self, state: &str) {
+        self.texts.push(format!("({state})"));
+    }
+
+    fn action(&mut self, action: &Action) {
+        let action = serde_json::to_value(action);
+        self.actions.push(action.unwrap_or_default());
+    }
+
+    fn button(&mut self, button: &Button) {
+        button.name.iter().for_each(|name| self.text(name));
+        if button.selected {
+            self.state("selected");
+        }
+        self.action(&button.action);
+        self.text(&button.label);
+    }
+
+    fn buttons(&mut self, buttons: &[Button]) {
+        buttons.iter().for_each(|button| self.button(button));
+    }
+
+    fn details(&mut self, details: &Details) {
+        self.text(&details.label);
+        details.lines.iter().for_each(|line| self.text(line));
+    }
+
+    fn block(&mut self, block: &Block) {
+        match block {
+            Block::Title { text }
+            | Block::Heading { text }
+            | Block::Text { text }
+            | Block::Hint { text }
+            | Block::Message { text }
+            | Block::Working { text } => self.text(text),
+            Block::State { text, hint, .. } => {
+                self.text(text);
+                hint.iter().for_each(|hint| self.text(hint));
+            }
+            Block::Problem {
+                what,
+                why,
+                fix,
+                buttons,
+                details,
+            } => {
+                [what, why, fix].iter().for_each(|text| self.text(text));
+                self.buttons(buttons);
+                details.iter().for_each(|details| self.details(details));
+            }
+            Block::Buttons { buttons } => self.buttons(buttons),
+            Block::Field {
+                label,
+                value,
+                submit,
+                change,
+                ..
+            } => {
+                self.text(label);
+                self.text(value);
+                submit.iter().for_each(|action| self.action(action));
+                change.iter().for_each(|action| self.action(action));
+            }
+            Block::Switch {
+                label,
+                hint,
+                on,
+                action,
+            } => {
+                self.state(if *on { "on" } else { "off" });
+                self.action(action);
+                self.text(label);
+                hint.iter().for_each(|hint| self.text(hint));
+            }
+            Block::Choice { label, options } => {
+                self.text(label);
+                self.buttons(options);
+            }
+            Block::List { label, items } => {
+                self.text(label);
+                for item in items {
+                    if let Some(open) = &item.open {
+                        self.text(open.name.as_ref().unwrap_or(&open.label));
+                        self.action(&open.action);
+                    }
+                    self.text(&item.title);
+                    item.lines.iter().for_each(|line| self.text(line));
+                    self.buttons(&item.buttons);
+                    let details = item.details.iter();
+                    details.for_each(|details| self.details(details));
+                }
+            }
+            Block::Code { label, text } | Block::Report { label, text } => {
+                self.text(label);
+                self.text(text);
+            }
+            Block::Details { details } => self.details(details),
+        }
+    }
+}
+
+/// Every page in every state, in both languages.
+fn views() -> anyhow::Result<Vec<(String, View)>> {
+    let mut views = Vec::new();
+    for language in [Language::English, Language::Chinese] {
+        let samples = samples::Samples {
+            language,
+            platform: Platform::Linux,
+            name: DeviceName::new(HOSTILE[0])?,
+            texts: HOSTILE.map(|text| format!("{MARKER}{text}")).to_vec(),
+            reason: HOSTILE[2].to_owned(),
+        };
+        for (name, model) in samples.all() {
+            let name = format!("{name} ({})", language.code());
+            views.push((name, model.view(samples::NOW)));
+        }
+    }
+    Ok(views)
 }

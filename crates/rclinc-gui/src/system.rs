@@ -1,0 +1,152 @@
+//! What the operating system knows about this computer and does for this program.
+
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+use anyhow::Context;
+use notify_rust::Notification;
+use rclinc_clipboard::service::is_build_output;
+use rclinc_ui_model::{Language, Platform, Surroundings};
+
+/// The option that starts the interface without its window.
+pub(crate) const IN_BACKGROUND: &str = "--background";
+
+/// The name of this app where others can see it. The same as in `tauri.conf.json`.
+const IDENTIFIER: &str = "io.github.vito-lin-dev.rclinc";
+
+const PLATFORM: Platform = if cfg!(target_os = "macos") {
+    Platform::Mac
+} else if cfg!(windows) {
+    Platform::Windows
+} else {
+    Platform::Linux
+};
+
+/// The `rclinc` that belongs to this app. The installers put it next to the main program.
+pub(crate) fn program() -> anyhow::Result<PathBuf> {
+    let own = env::current_exe().context("cannot find this program")?;
+    Ok(own.with_file_name(format!("rclinc{}", env::consts::EXE_SUFFIX)))
+}
+
+/// What the model has to know about this computer.
+pub(crate) fn surroundings(program: &Path, knows_closing: bool) -> Surroundings {
+    let locale = sys_locale::get_locale().unwrap_or_default();
+    let is_in_image = env::var_os("APPIMAGE").is_some();
+    Surroundings {
+        platform: PLATFORM,
+        language: Language::of_system(&locale),
+        computer: whoami::devicename().unwrap_or_default(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        program: Some(program.display().to_string()),
+        lasting: !is_in_image && is_lasting(program),
+        knows_closing,
+    }
+}
+
+/// Whether a program will still be at this place after the next login.
+fn is_lasting(program: &Path) -> bool {
+    // A disk image that was opened, and the place from which macOS runs an app that nobody has
+    // moved since it was downloaded.
+    let is_in_image = program.starts_with("/Volumes")
+        || program
+            .components()
+            .any(|part| part.as_os_str() == "AppTranslocation");
+    !is_in_image && !is_build_output(program)
+}
+
+/// Opens this program at login, without its window, or not any more.
+pub fn open_at_login(on: bool) -> Result<(), String> {
+    let program = env::current_exe().map_err(|error| error.to_string())?;
+    let mut launch = auto_launch::AutoLaunchBuilder::new();
+    launch
+        .set_app_name(IDENTIFIER)
+        .set_app_path(&program.to_string_lossy())
+        .set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent)
+        // Without this, it would try to change the start of everybody first.
+        .set_windows_enable_mode(auto_launch::WindowsEnableMode::CurrentUser)
+        .set_args(&[IN_BACKGROUND]);
+    let launch = launch.build().map_err(|error| error.to_string())?;
+    let result = match on {
+        true => launch.enable(),
+        // Some systems complain if there is nothing to remove.
+        false if !launch.is_enabled().unwrap_or(true) => Ok(()),
+        false => launch.disable(),
+    };
+    result.map_err(|error| error.to_string())
+}
+
+/// Shows a notification. Returns why it could not, as far as the system says so.
+pub(crate) fn notify(title: &str, body: &str) -> Result<(), String> {
+    let mut notification = Notification::new();
+    notification.appname("rclinc").summary(title);
+    #[cfg(target_os = "macos")]
+    // Fails if it was done before, which is fine.
+    let _ = notify_rust::set_application(IDENTIFIER);
+    #[cfg(windows)]
+    // Windows only knows the names of installed programs.
+    if program().is_ok_and(|program| !is_build_output(&program)) {
+        notification.app_id(IDENTIFIER);
+    }
+    #[cfg(target_os = "linux")]
+    let body = {
+        // Some desktops understand markup in the text, and only those want it escaped.
+        let abilities = notify_rust::get_capabilities().map_err(|error| error.to_string())?;
+        match abilities.iter().any(|ability| ability == "body-markup") {
+            true => &without_markup(body),
+            false => body,
+        }
+    };
+    notification.body(body);
+    notification
+        .show()
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn without_markup(text: &str) -> String {
+    let text = text.replace('&', "&amp;");
+    text.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_of_the_app_is_the_same_everywhere() {
+        let config = include_str!("../tauri.conf.json");
+        assert!(config.contains(&format!("\"identifier\": \"{IDENTIFIER}\"")));
+    }
+
+    #[test]
+    fn places_that_vanish_are_recognised() {
+        for (program, expected) in [
+            ("/Applications/rclinc.app/Contents/MacOS/rclinc", true),
+            ("/usr/bin/rclinc", true),
+            ("/Volumes/rclinc/rclinc.app/Contents/MacOS/rclinc", false),
+            (
+                "/private/var/folders/a/T/AppTranslocation/B/d/rclinc.app/Contents/MacOS/rclinc",
+                false,
+            ),
+            ("/home/someone/rclinc/target/release/rclinc", false),
+        ] {
+            assert_eq!(is_lasting(Path::new(program)), expected, "{program}");
+        }
+    }
+
+    #[test]
+    fn the_computer_is_known() {
+        let surroundings = surroundings(Path::new("/usr/bin/rclinc"), true);
+        assert!(!surroundings.computer.is_empty());
+        assert!(surroundings.knows_closing);
+    }
+
+    #[test]
+    fn invariant_s19_notifications_have_no_markup() {
+        let expected = "&lt;b&gt;a&lt;/b&gt; &amp;amp;";
+        assert_eq!(without_markup("<b>a</b> &amp;"), expected);
+    }
+}

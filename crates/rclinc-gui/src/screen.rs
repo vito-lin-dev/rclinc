@@ -1,16 +1,9 @@
 //! What the page shows.
 
+use rclinc_ui_model::View;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::watch;
-
-/// Something to show. All of its text is shown as it is.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct View {
-    /// The language of the text, for assistive technology.
-    pub language: String,
-    /// One paragraph each.
-    pub lines: Vec<String>,
-}
 
 /// A view on its way to the page.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -27,8 +20,12 @@ pub(crate) struct Shown {
 pub struct Report {
     /// Which view it is about.
     pub revision: u64,
-    /// The text of each paragraph.
-    pub lines: Vec<String>,
+    /// The language of the page.
+    pub language: String,
+    /// All text from top to bottom, including names for assistive technology.
+    pub texts: Vec<String>,
+    /// What the elements do, from top to bottom.
+    pub actions: Vec<Value>,
     /// The names of all elements.
     pub names: Vec<String>,
     /// Whether a script in a text has run.
@@ -42,10 +39,11 @@ pub struct Report {
 pub struct Screen(watch::Sender<Shown>);
 
 impl Screen {
-    /// Shows something else.
+    /// Shows something else. With `report`, the page tells what can be read on it.
     pub fn show(&self, view: View, report: bool) {
         self.0.send_if_modified(|shown| {
-            let changed = shown.revision == 0 || shown.view != view;
+            // A report about the same view would not come.
+            let changed = shown.revision == 0 || report || shown.view != view;
             if changed {
                 *shown = Shown {
                     revision: shown.revision + 1,
