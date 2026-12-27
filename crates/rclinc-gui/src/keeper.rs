@@ -100,7 +100,14 @@ impl Keeper {
     pub async fn start(&self, owner: Owner) -> Result<(), Failure> {
         let mut state = self.state.lock().await;
         let result = match owner {
-            Owner::System => self.succeed(&["service", "restart"]).await.map(drop),
+            // Somebody may have removed the service in the meantime.
+            Owner::System => {
+                state.installed = self.is_installed().await;
+                match state.installed {
+                    Some(false) => self.start_own(&mut state).await,
+                    _ => self.succeed(&["service", "restart"]).await.map(drop),
+                }
+            }
             Owner::Interface | Owner::Other => self.start_own(&mut state).await,
         };
         result.map_err(|details| Failure {
