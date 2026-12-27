@@ -13,11 +13,19 @@ pub(crate) struct Snapshot {
     /// The timestamps tell the entries apart.
     pub(crate) history: Vec<LamportTs>,
     pub(crate) devices: Devices,
-    pub(crate) sync: (Direction, Option<Pause>),
+    pub(crate) sync: Sharing,
     pub(crate) clipboard: BackendStatus,
     /// How many events there were so far.
     pub(crate) events: u64,
     pub(crate) pairing: Option<PairingReport>,
+}
+
+/// What is shared, and what was not.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Sharing {
+    pub(crate) direction: Direction,
+    pub(crate) pause: Option<Pause>,
+    pub(crate) dropped: [u64; 3],
 }
 
 #[derive(Debug, Clone, PartialEq)]

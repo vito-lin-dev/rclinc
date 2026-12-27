@@ -26,7 +26,7 @@ use tokio::{
 
 use crate::{
     DataDir,
-    changes::{Devices, Snapshot},
+    changes::{Devices, Sharing, Snapshot},
     control::{
         self, ClipboardReport, Diagnosis, PairingReport, PendingRequest, RelayReport, Request,
         Response, StatusReport,
@@ -345,7 +345,15 @@ impl Running {
                 peers,
                 public_blocked: status.public_blocked,
             },
-            sync: (status.direction, status.pause),
+            sync: Sharing {
+                direction: status.direction,
+                pause: status.pause,
+                dropped: [
+                    status.dropped_sensitive,
+                    status.dropped_too_large,
+                    status.dropped_clock_exhausted,
+                ],
+            },
             clipboard: self.clipboard.status(),
             events: self.events.count,
             pairing: self.sponsoring.as_ref().map(|it| it.report(Instant::now())),
