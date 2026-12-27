@@ -672,7 +672,7 @@ fn starting_over_after_a_removal_leaves_nothing_to_remove() {
     let old = "(0101010101)";
     for (group, expected) in [(GroupReport::Member, true), (GroupReport::Revoked, false)] {
         let status = StatusReport {
-            group: group.clone(),
+            group,
             ..samples.status()
         };
         let mut app = App::new(samples.connected(status, SERVICE));
