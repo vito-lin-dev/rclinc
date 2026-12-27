@@ -82,8 +82,9 @@ function field({ id, label, value, digits, submit, change }) {
   if (submit) {
     input.enterKeyHint = "done";
     input.addEventListener("keydown", (event) => {
-      // Return can also end the choice of a Chinese character.
-      if (event.key === "Enter" && !event.isComposing) {
+      // Return can also end the choice of a Chinese character. Some web views only tell with
+      // the number 229.
+      if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
         act(submit);
       }
     });
