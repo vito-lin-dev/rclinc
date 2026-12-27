@@ -91,6 +91,15 @@ pub fn without_window(command: &mut Command) {
 /// A connection between command line and daemon.
 pub type ControlStream = Stream;
 
+/// Ends a connection without waiting until the other side has read everything.
+///
+/// Otherwise the pipe is kept open until then, and so are all that are closed after it,
+/// because one thread waits for them one after the other.
+pub fn hang_up(stream: ControlStream) {
+    let Stream::NamedPipe(pipe) = &stream;
+    pipe.inner().assume_flushed();
+}
+
 /// Accepts connections from the command line.
 #[derive(Debug)]
 pub struct ControlListener(Listener);

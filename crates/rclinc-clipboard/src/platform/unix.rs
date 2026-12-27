@@ -89,6 +89,11 @@ pub fn without_window(_command: &mut Command) {}
 /// A connection between command line and daemon.
 pub type ControlStream = UnixStream;
 
+/// Ends a connection without waiting until the other side has read everything.
+pub fn hang_up(stream: ControlStream) {
+    drop(stream);
+}
+
 /// Accepts connections from the command line.
 #[derive(Debug)]
 pub struct ControlListener {

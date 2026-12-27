@@ -49,6 +49,12 @@ async fn every_kind_of_change_is_announced_without_its_content() {
     let lookup = MemoryLookup::new();
     let (mut a, mut b) = (Device::new(&lookup).await, Device::new(&lookup).await);
     let mut raw = subscribe_raw(&a).await;
+    // The daemon does not wait until somebody has read the last ones.
+    let raw = tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        let _ = raw.read_to_end(&mut bytes).await;
+        bytes
+    });
     let mut news = subscribe(&a).await;
 
     a.command(Command::Init { name: None }).await;
@@ -81,10 +87,7 @@ async fn every_kind_of_change_is_announced_without_its_content() {
     a.stop().await;
 
     // The daemon has ended, so this is everything that was sent.
-    let mut bytes = Vec::new();
-    let _ = timeout(PATIENCE, raw.read_to_end(&mut bytes))
-        .await
-        .unwrap();
+    let bytes = timeout(PATIENCE, raw).await.unwrap().unwrap();
     let frames: Vec<_> = bytes.chunks(5).collect();
     assert!(frames.len() >= 10, "{frames:?}");
     for frame in frames {
@@ -270,4 +273,19 @@ async fn the_daemon_takes_over_what_a_subscriber_cannot_show() {
     assert_eq!(told(&device, 6), 0);
     drop((subscription, again));
     device.stop().await;
+}
+
+/// On Windows, one thread closes all connections. It must not wait for a client that never
+/// reads, or nobody else would learn that a subscription is over.
+#[tokio::test]
+async fn a_client_that_does_not_read_does_not_keep_other_connections_open() {
+    let mut device = Device::new(&MemoryLookup::new()).await;
+    let stuck = subscribe_raw(&device).await;
+    let mut news = subscribe(&device).await;
+    device.command(Command::Init { name: None }).await;
+    wait_for(&mut news, Topic::Devices).await;
+    device.stop().await;
+    let ended = timeout(PATIENCE, async { while news.next().await.is_ok() {} });
+    ended.await.unwrap();
+    drop(stuck);
 }

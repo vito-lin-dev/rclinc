@@ -22,12 +22,12 @@ mod windows;
 #[cfg(unix)]
 pub use unix::{
     ControlListener, ControlStream, connect_control, control_is_private, create_private_file,
-    firewall, is_private, rewind_stderr, service_manager, start_in_background, sync_directory,
-    terminated, without_window,
+    firewall, hang_up, is_private, rewind_stderr, service_manager, start_in_background,
+    sync_directory, terminated, without_window,
 };
 #[cfg(windows)]
 pub use windows::{
     ControlListener, ControlStream, access, connect_control, control_is_private,
-    create_private_file, firewall, is_private, rewind_stderr, service_manager, start_in_background,
-    sync_directory, terminated, without_window,
+    create_private_file, firewall, hang_up, is_private, rewind_stderr, service_manager,
+    start_in_background, sync_directory, terminated, without_window,
 };

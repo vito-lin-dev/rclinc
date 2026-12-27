@@ -4,7 +4,7 @@
 use std::{path::Path, time::Duration};
 
 use rclinc_client::{Client, ClientError, Connection, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES};
-use rclinc_clipboard::platform::{ControlListener, ControlStream};
+use rclinc_clipboard::platform::{self, ControlListener, ControlStream};
 use rclinc_core::codec::encode_frame;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -110,7 +110,7 @@ async fn announce(stream: ControlStream, mut queue: Queue) -> anyhow::Result<()>
         }
         anyhow::Ok(())
     };
-    tokio::select! {
+    let result = tokio::select! {
         result = write => result,
         // Writing may be stuck for as long as the client does not read.
         _ = &mut cut_off => {
@@ -119,5 +119,8 @@ async fn announce(stream: ControlStream, mut queue: Queue) -> anyhow::Result<()>
         }
         // It has nothing more to say, so it has left.
         _ = from_client.read_u8() => Ok(()),
-    }
+    };
+    // One that does not read must not get in the way of the others.
+    platform::hang_up(from_client.unsplit(to_client));
+    result
 }
