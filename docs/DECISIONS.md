@@ -444,7 +444,8 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`--redact` keeps ports**, which show whether `network.bind` works, and hides relays,
   whose names often tell who runs them.
 - **The same workflow builds the programs for every push and for a release**
-  (`build.yml`), so only the last step of a release, publishing, has never run.
+  (`build.yml`), so only the last step of a release, publishing, was new when
+  the first candidate was published.
 - **A program is only packed after it has shown the right version** on its own system. The
   Intel Mac therefore has a machine of its own instead of a build across systems.
 - **The formula has no version before the first release.** `scripts/update-formula.sh`
