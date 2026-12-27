@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Tests scripts/version.sh, scripts/update-formula.sh, scripts/publish.sh and the search for
-# the commit in a copy, without the network.
+# Tests scripts/version.sh, scripts/update-formula.sh, scripts/publish.sh with
+# scripts/release-notes.sh, and the search for the commit in a copy, without the network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 mkdir -p "$copy/packaging"
-cp -R scripts Cargo.toml "$copy"
+cp -R scripts docs Cargo.toml CHANGELOG.md "$copy"
 mkdir -p "$copy/crates/rclinc-gui"
 cp crates/rclinc-gui/Cargo.toml "$copy/crates/rclinc-gui"
 cp -R packaging/homebrew "$copy/packaging"
@@ -78,11 +78,15 @@ mkdir fake packages
 cat > fake/gh << 'END'
 #!/bin/sh
 printf '%s\n' "$@" > asked
+while [ $# -gt 1 ]; do
+    [ "$1" != --notes-file ] || cp "$2" notes
+    shift
+done
 END
 chmod +x fake/gh
 # publish <tag>, as the CI does it
 publish() {
-    rm -f asked packages/SHA256SUMS
+    rm -f asked notes packages/SHA256SUMS
     PATH="$PWD/fake:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=owner/name \
         scripts/publish.sh "$1" packages > /dev/null 2>&1
 }
@@ -99,9 +103,46 @@ for word in create "v$version" --verify-tag owner/name packages/SHA256SUMS packa
 done
 ! asked --prerelease || fail "a release is marked as a pre-release"
 (cd packages && shasum -a 256 -c SHA256SUMS > /dev/null) || fail "the checksums are wrong"
+# What the page says, compared with the names that the other scripts give the files, and with the
+# documents it leads to.
+files="aarch64-apple-darwin.tar.gz linux.AppImage linux.deb mac-apple-silicon.dmg mac-intel.dmg \
+windows-setup.exe x86_64-apple-darwin.tar.gz x86_64-pc-windows-msvc.zip \
+x86_64-unknown-linux-gnu.tar.gz"
+check_notes() {
+    local tag=$1 name link path anchor
+    # shellcheck disable=SC2086 # one line for each
+    printf "rclinc-$version-%s\n" $files > expected
+    grep -o 'rclinc-[0-9][A-Za-z0-9_.-]*' notes | sort > named
+    diff expected named > /dev/null || fail "the notes of $tag name other files: $(cat named)"
+    [ "$(grep -n -F "rclinc-$version-linux.AppImage" notes | cut -d : -f 1)" -lt \
+        "$(grep -n -F "rclinc-$version-aarch64-apple-darwin" notes | cut -d : -f 1)" ] ||
+        fail "the notes of $tag do not start with the app"
+    grep -q 'Windows support is experimental' notes || fail "the notes of $tag promise Windows"
+    grep -o '(https://[^)]*)' notes | tr -d '()' > links
+    for link in CHANGELOG.md docs/INSTALL.md \
+        docs/GUI.md#what-macos-says-about-an-app-that-is-not-signed \
+        docs/GUI.md#what-windows-says-about-an-app-that-is-not-signed; do
+        grep -q -F -x "https://github.com/owner/name/blob/$tag/$link" links ||
+            fail "the notes of $tag have no link to $link"
+    done
+    while read -r link; do
+        [ "$link" != https://github.com/owner/name/issues ] || continue
+        path=${link#"https://github.com/owner/name/blob/$tag/"}
+        [ "$path" != "$link" ] || fail "a link in the notes of $tag leads elsewhere: $link"
+        [ -f "${path%%#*}" ] || fail "a link in the notes of $tag leads nowhere: $link"
+        [ "$path" != "${path#*#}" ] || continue
+        anchor=${path#*#}
+        sed -n 's/^##* //p' "${path%%#*}" | tr 'A-Z ' 'a-z-' | tr -d '".,' |
+            grep -q -F -x -e "$anchor" || fail "there is no section $anchor"
+    done < links
+}
+check_notes "v$version"
+! grep -q candidate notes || fail "a release is called a candidate"
 publish "v$version-rc.1" || fail "a candidate cannot be published"
 asked "v$version-rc.1" || fail "the candidate has another tag"
 asked --prerelease || fail "a candidate is not marked as a pre-release"
+check_notes "v$version-rc.1"
+grep -q "^A candidate for $version, for testing" notes || fail "a candidate is not called one"
 ! publish "v$version-beta.1" || fail "a wrong tag is published"
 [ ! -e asked ] || fail "a release with a wrong tag was created"
 ! PATH="$PWD/fake:$PATH" GITHUB_ACTIONS= scripts/publish.sh "v$version" packages 2> /dev/null ||

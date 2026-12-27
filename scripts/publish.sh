@@ -13,6 +13,8 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
     exit 1
 fi
 version=$(scripts/version.sh "$tag")
+notes=$(mktemp)
+trap 'rm -f "$notes"' EXIT
 
 (cd "$files" && shasum -a 256 rclinc-* > SHA256SUMS && cat SHA256SUMS)
 # Archives for four systems, two disk images, one installer and two packages.
@@ -22,14 +24,17 @@ if [ "$count" -ne 9 ]; then
     exit 1
 fi
 
-notes="See CHANGELOG.md for the changes and docs/INSTALL.md for how to install."
 options=()
-if [ "$tag" != "v$version" ]; then
-    # GitHub never shows a pre-release as the latest version.
-    options=(--prerelease)
-    notes="A candidate for $version, for testing. The files are named like those of $version. \
-\`rclinc --version\` shows the commit it was built from. $notes"
-fi
+{
+    if [ "$tag" != "v$version" ]; then
+        # GitHub never shows a pre-release as the latest version.
+        options=(--prerelease)
+        echo "A candidate for $version, for testing. The files are named like those of $version." \
+            "\`rclinc --version\` shows the commit it was built from."
+        echo
+    fi
+    scripts/release-notes.sh "$tag"
+} > "$notes"
 # Without a tag on GitHub, `gh` would create one.
 gh release create "$tag" "$files"/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-    --title "rclinc $tag" --notes "$notes" ${options[@]+"${options[@]}"}
+    --title "rclinc $tag" --notes-file "$notes" ${options[@]+"${options[@]}"}
