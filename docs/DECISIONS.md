@@ -637,3 +637,12 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   the focus nor what somebody is typing. This is all it remembers.
 - **The self-test compares all text in the order of the page**, including names for assistive
   technology, whether switches are on, and which action belongs to each button.
+- **Entries in the menu of the icon carry their action in their name.** The menu may change
+  while it is open, and then a number would mean something else.
+- **Quitting never ends a background service that the system runs.** It asks first and says what
+  goes on running.
+- **The interface shows notifications with the crate behind Tauri's plugin**, because the plugin
+  hides whether it has worked, and then the daemon could not take over (D59). On Linux it
+  asks the desktop whether it understands markup, like the daemon does.
+- **If the icon cannot be created, the interface goes on without one.** Starting rclinc again
+  opens the window of the running one, and quitting is also in the settings.

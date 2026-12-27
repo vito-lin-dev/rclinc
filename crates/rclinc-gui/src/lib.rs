@@ -24,7 +24,7 @@ use rclinc_client::Client;
 use rclinc_ui_model::{Action, Fields, Input};
 use tauri::{App, AppHandle, RunEvent, Runtime, WindowEvent};
 
-pub use driver::{Driver, Inbox, Inputs, Stage, channel};
+pub use driver::{Driver, Inbox, Inputs, Stage, channel, knows_closing};
 pub use instance::{Instance, claim};
 pub use keeper::{Keeper, OpenAtLogin};
 pub use screen::{Report, Screen};
@@ -97,7 +97,7 @@ pub fn main() -> anyhow::Result<()> {
         window.show()?;
     }
     let program = system::program()?;
-    let surroundings = system::surroundings(&program, driver::knows_closing(&directory));
+    let surroundings = system::surroundings(&program, knows_closing(&directory));
     let keeper = Keeper::new(&data_dir, is_special, program, open_at_login);
     let keeper = Arc::new(keeper);
     let stage = Arc::new(window::Real::new(app.handle(), screen));

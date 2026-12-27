@@ -555,3 +555,14 @@ runs on the CI, still expected the complete log.
   turns the switch for starting at login on and off for real.
 - The CI had failed once on Windows because a client that never reads kept other connections
   open. That was a mistake in the daemon and is corrected, with a test.
+
+## G5 Main window, icon and notifications
+
+- The icon has a menu with seven entries. `tests/driver.rs` sends each one through the function
+  that Tauri calls and checks which request reaches the background service.
+- A client that shows notifications says so when it subscribes. The daemon tests check that each
+  event is told once: by the daemon without such a client, by the client otherwise, and by
+  the daemon again after the last one has left or could not show one.
+- Closing the window hides it and is explained once. A lost connection is shown and comes back
+  by itself.
+- The text of notifications has no clipboard text, although the window shows it (S18).

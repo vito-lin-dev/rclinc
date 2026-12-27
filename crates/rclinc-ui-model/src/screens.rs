@@ -894,6 +894,10 @@ impl Model {
         });
         let version = [("version", self.around.version.as_str())];
         blocks.push(hint(self.language().fill(Text::SettingsVersion, &version)));
+        // Not every desktop shows the icon with its menu.
+        blocks.push(Block::Buttons {
+            buttons: vec![button(self.say_text(Text::TrayQuit), Action::AskQuit)],
+        });
     }
 
     fn starting_over(&self, blocks: &mut Vec<Block>) {

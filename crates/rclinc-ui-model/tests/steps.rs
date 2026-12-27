@@ -590,6 +590,22 @@ fn settings_are_saved_and_used() {
     assert_eq!(app.model.view(NOW).language, "zh-Hant");
 }
 
+/// Not every desktop shows the icon, so everything in its menu is also in the window.
+#[test]
+fn the_window_can_do_what_the_menu_can() {
+    let mut app = App::running(SERVICE);
+    let mut window = String::new();
+    for tab in [Tab::Recent, Tab::Devices, Tab::Check, Tab::Settings] {
+        app.act(Action::Go(tab));
+        window += &format!("{:?}", app.model.view(NOW));
+    }
+    let items = app.model.tray(NOW).items;
+    for action in items.into_iter().filter_map(|item| item.action) {
+        let is_there = window.contains(&format!("action: {action:?},"));
+        assert!(is_there || action == Action::Open, "{action:?}");
+    }
+}
+
 #[test]
 fn hiding_copies_forgets_them_at_once() {
     let mut app = App::running(SERVICE);

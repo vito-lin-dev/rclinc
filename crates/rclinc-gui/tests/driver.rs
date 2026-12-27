@@ -5,25 +5,37 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use rclinc_client::{
-    Client, ClientError, Connection, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response,
+    Client, ClientError, Connection, DeviceLabel, EventKind, LoggedEvent, MAX_REQUEST_BYTES,
+    MAX_RESPONSE_BYTES, Request, Response, Topic,
 };
-use rclinc_clipboard::platform::ControlListener;
+use rclinc_clipboard::platform::{ControlListener, ControlStream};
 use rclinc_core::{Command, DeviceName, Direction, Pause};
 use rclinc_gui::{
-    Driver, Inputs, Keeper, OpenAtLogin, Screen, Stage, build, channel, choose, name, open_at_login,
+    Driver, Inputs, Keeper, OpenAtLogin, Screen, Stage, build, channel, choose, knows_closing,
+    name, open_at_login,
 };
 use rclinc_ui_model::{
-    Action, Fields, Input, Language, Platform, Step, Surroundings, Tab, Tray, View,
-    samples::Samples,
+    Action, Fields, Input, Language, Platform, Step, Surroundings, Tab, Tray, TrayItem, View,
+    samples::{self, Samples},
 };
 use tauri::{App, test::MockRuntime, test::mock_builder};
 use tempfile::TempDir;
-use tokio::{sync::watch, task::JoinHandle, time::timeout};
+use tokio::{
+    sync::{broadcast, watch},
+    task::{JoinHandle, JoinSet},
+    time::timeout,
+};
+
+/// Part of the made-up clipboard text.
+const MARKER: &str = "RCLINC_TEST_MARKER_";
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -33,6 +45,9 @@ struct Seen {
     view: watch::Sender<View>,
     tray: watch::Sender<Option<Tray>>,
     others: Mutex<Vec<String>>,
+    notified: watch::Sender<Vec<String>>,
+    /// Whether the system shows no notifications.
+    is_mute: AtomicBool,
 }
 
 impl Stage for Seen {
@@ -48,8 +63,13 @@ impl Stage for Seen {
     fn hide(&self) {
         self.others.lock().unwrap().push("hide".to_owned());
     }
-    fn notify(&self, _: &str, _: &str) -> Result<(), String> {
-        Err("no".to_owned())
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        if self.is_mute.load(Ordering::Relaxed) {
+            return Err("no".to_owned());
+        }
+        let text = format!("{title}: {body}");
+        self.notified.send_modify(|notified| notified.push(text));
+        Ok(())
     }
     fn quit(&self) {
         self.others.lock().unwrap().push("quit".to_owned());
@@ -151,6 +171,13 @@ impl Interface {
             .send(Input::Act(action, fields.collect::<Fields>()));
     }
 
+    /// Waits until there have been so many notifications.
+    async fn notified(&self, count: usize) -> Vec<String> {
+        let mut notified = self.stage.notified.subscribe();
+        let enough = notified.wait_for(|notified| notified.len() >= count);
+        timeout(PATIENCE, enough).await.unwrap().unwrap().clone()
+    }
+
     fn others(&self) -> Vec<String> {
         self.stage.others.lock().unwrap().clone()
     }
@@ -183,33 +210,104 @@ fn never(_: bool) -> Result<(), String> {
     panic!("this test must not change that")
 }
 
-/// Answers like a background service that is fine, and passes on what it was asked.
-async fn pretend(listener: ControlListener, asked: watch::Sender<Vec<Request>>, status: Response) {
-    let mut watching = Vec::new();
-    loop {
-        let stream = listener.accept().await.unwrap();
+/// Answers like a background service that is fine, and writes down what it is asked.
+struct Pretender {
+    samples: Samples,
+    /// Those that have happened so far.
+    events: Mutex<Vec<LoggedEvent>>,
+    /// What to tell those who are watching.
+    news: broadcast::Sender<Topic>,
+    asked: watch::Sender<Vec<Request>>,
+}
+
+impl Pretender {
+    fn new() -> Arc<Self> {
+        let samples = Samples {
+            language: Language::English,
+            platform: Platform::Linux,
+            name: DeviceName::new("one").unwrap(),
+            texts: vec![format!("{MARKER}copied")],
+            reason: String::new(),
+        };
+        Arc::new(Self {
+            samples,
+            events: Mutex::default(),
+            news: broadcast::Sender::new(16),
+            asked: watch::Sender::default(),
+        })
+    }
+
+    async fn start(self: &Arc<Self>, data_dir: &Path) -> JoinHandle<()> {
+        let listener = ControlListener::bind(data_dir).await.unwrap();
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            // Ends the connections together with this.
+            let mut connections = JoinSet::new();
+            loop {
+                let stream = listener.accept().await.unwrap();
+                let service = Arc::clone(&service);
+                connections.spawn(async move { service.answer(stream).await });
+            }
+        })
+    }
+
+    async fn answer(&self, stream: ControlStream) {
         let mut connection = Connection::accept(stream).await.unwrap();
-        let request = connection
-            .receive::<Request>(MAX_REQUEST_BYTES)
-            .await
-            .unwrap();
+        let request: Request = connection.receive(MAX_REQUEST_BYTES).await.unwrap();
+        let mut news = self.news.subscribe();
+        let events = self.events.lock().unwrap().clone();
         let response = match &request {
-            Request::Subscribe { .. } => Response::Subscribed { events: 0 },
-            Request::Status => status.clone(),
-            Request::Peers => Response::Peers(Vec::new()),
-            Request::History { .. } => Response::History(Vec::new()),
-            Request::Events => Response::Events(Vec::new()),
-            Request::Command(_) => Response::Done,
+            Request::Subscribe { .. } => Response::Subscribed {
+                events: events.len() as u64,
+            },
+            Request::Status => Response::Status(Box::new(self.samples.status())),
+            Request::Peers => Response::Peers(self.samples.devices()),
+            Request::History { show } => Response::History(self.samples.copies(*show)),
+            Request::Events => Response::Events(events),
+            Request::Command(_) | Request::TakeOverNotices { .. } => Response::Done,
             _ => Response::Failed("not here".to_owned()),
         };
+        let is_watching = matches!(request, Request::Subscribe { notifies: true });
+        self.asked.send_modify(|asked| asked.push(request));
         connection
             .send(&response, MAX_RESPONSE_BYTES)
             .await
             .unwrap();
-        if let Request::Subscribe { .. } = request {
-            watching.push(connection);
+        while is_watching && let Ok(topic) = news.recv().await {
+            connection.send(&topic, 16).await.unwrap();
         }
-        asked.send_modify(|asked| asked.push(request));
+    }
+
+    /// Waits until it was asked for something.
+    async fn is_asked(&self, matches: impl Fn(&Request) -> bool) -> Vec<Request> {
+        let mut asked = self.asked.subscribe();
+        let found = asked.wait_for(|asked| asked.iter().any(&matches));
+        timeout(PATIENCE, found).await.unwrap().unwrap().clone()
+    }
+
+    fn happens(&self, kind: EventKind) {
+        let mut events = self.events.lock().unwrap();
+        let number = events.len() as u64;
+        events.push(LoggedEvent {
+            time: number,
+            warning: false,
+            text: String::new(),
+            kind,
+            number,
+        });
+        self.news.send(Topic::Events).unwrap();
+    }
+}
+
+fn joined(number: u8) -> EventKind {
+    let label = |number, name: &str| DeviceLabel {
+        id: samples::device(number),
+        name: Some(DeviceName::new(name).unwrap()),
+    };
+    EventKind::DeviceJoined {
+        device: label(number, &format!("new {number}")),
+        introducer: label(1, "one"),
+        introducer_revoked: false,
     }
 }
 
@@ -218,20 +316,9 @@ async fn pretend(listener: ControlListener, asked: watch::Sender<Vec<Request>>, 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_entry_of_the_menu_does_what_it_says() {
     let directory = data_dir();
-    let samples = Samples {
-        language: Language::English,
-        platform: Platform::Linux,
-        name: DeviceName::new("one").unwrap(),
-        texts: Vec::new(),
-        reason: String::new(),
-    };
-    let listener = ControlListener::bind(directory.path()).await.unwrap();
-    let asked = watch::Sender::new(Vec::new());
-    let mut news = asked.subscribe();
-    let status = Response::Status(Box::new(samples.status()));
-    let service = tokio::spawn(pretend(listener, asked, status));
-
-    let interface = Interface::start(directory.path(), "there is no such program".into(), never);
+    let pretender = Pretender::new();
+    let service = pretender.start(directory.path()).await;
+    let interface = Interface::start(directory.path(), "no program".into(), never);
     let can_pause = |tray: &Tray| {
         let mut items = tray.items.iter();
         items.any(|item| item.action == Some(Action::Pause(None)))
@@ -250,8 +337,7 @@ async fn every_entry_of_the_menu_does_what_it_says() {
     // It is disabled as long as there is no pause.
     choose(handle, &name(Some(&Action::Resume)));
     let resume = Request::Command(Command::Resume);
-    let arrived = news.wait_for(|asked| asked.contains(&resume));
-    let asked = timeout(PATIENCE, arrived).await.unwrap().unwrap().clone();
+    let asked = pretender.is_asked(|request| *request == resume).await;
     let pauses = asked.iter().filter_map(|request| match request {
         Request::Command(Command::Pause(Pause { until })) => Some(*until),
         _ => None,
@@ -264,6 +350,96 @@ async fn every_entry_of_the_menu_does_what_it_says() {
     assert_eq!(interface.others(), ["open", "open"]);
     choose(handle, "nothing");
     choose(handle, "{\"Run\":\"something\"}");
+    interface.quit().await;
+    service.abort();
+}
+
+/// The interface tells about what happens while it is watching, and leaves the rest to the
+/// background service.
+#[tokio::test(flavor = "multi_thread")]
+async fn invariant_s18_the_interface_notifies_once_and_without_clipboard_text() {
+    let directory = data_dir();
+    // The settings of the others turn them off. Here, nothing reaches the system either.
+    fs::remove_file(directory.path().join("config.toml")).unwrap();
+    let pretender = Pretender::new();
+    // This one was before.
+    let _early = pretender.news.subscribe();
+    pretender.happens(joined(2));
+    let service = pretender.start(directory.path()).await;
+    let interface = Interface::start(directory.path(), "no program".into(), never);
+    // The text is in the window, so it could be in a notification.
+    interface.shows(MARKER).await;
+
+    pretender.happens(joined(3));
+    interface.notified(1).await;
+    pretender.happens(joined(4));
+    let notified = interface.notified(2).await;
+    assert!(
+        notified[0].contains("new 3") && notified[1].contains("new 4"),
+        "{notified:?}"
+    );
+    assert!(!format!("{notified:?}").contains(MARKER));
+    let asked = pretender.asked.borrow().clone();
+    let is_taken_over = |request: &Request| matches!(request, Request::TakeOverNotices { .. });
+    assert!(!asked.iter().any(is_taken_over));
+
+    // If the system does not show it, the background service has to.
+    interface.stage.is_mute.store(true, Ordering::Relaxed);
+    pretender.happens(joined(5));
+    let asked = pretender.is_asked(is_taken_over).await;
+    assert_eq!(asked.last(), Some(&Request::TakeOverNotices { event: 3 }));
+    // From now on, all of them.
+    interface.stage.is_mute.store(false, Ordering::Relaxed);
+    pretender.happens(joined(6));
+    interface.act(Action::Go(Tab::Check), &[]);
+    interface.shows("new 6").await;
+    assert_eq!(interface.notified(2).await.len(), 2);
+    interface.quit().await;
+    service.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_connection_is_shown_and_comes_back() {
+    let directory = data_dir();
+    let pretender = Pretender::new();
+    let service = pretender.start(directory.path()).await;
+    let interface = Interface::start(directory.path(), "no program".into(), never);
+    let state = async |interface: &Interface, is_there: bool| {
+        let can_pause = |item: &TrayItem| item.action == Some(Action::Pause(None));
+        interface
+            .tray(|tray| tray.items.iter().any(can_pause) == is_there)
+            .await
+    };
+    let before = state(&interface, true).await;
+    service.abort();
+    let _ = service.await;
+    let lost = state(&interface, false).await;
+    assert_ne!(lost.items[0].label, before.items[0].label);
+    let service = pretender.start(directory.path()).await;
+    assert_eq!(state(&interface, true).await, before);
+    interface.quit().await;
+    service.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_window_only_hides_it_and_is_explained_once() {
+    let directory = data_dir();
+    let pretender = Pretender::new();
+    let service = pretender.start(directory.path()).await;
+    let gui = directory.path().join("gui");
+    let interface = Interface::start(directory.path(), "no program".into(), never);
+    interface.page("Recent").await;
+    assert!(!knows_closing(&gui));
+    interface.inputs.send(Input::Closed);
+    interface.page("Closing").await;
+    assert_eq!(interface.others(), [""; 0]);
+    interface.act(Action::Dismiss, &[]);
+    interface.page("Recent").await;
+    assert_eq!(interface.others(), ["hide"]);
+    assert!(knows_closing(&gui));
+    interface.inputs.send(Input::Closed);
+    interface.inputs.send(Input::Visited);
+    eventually(async || interface.others() == ["hide", "hide", "open"]).await;
     interface.quit().await;
     service.abort();
 }
