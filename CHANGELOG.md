@@ -16,6 +16,9 @@ to `0.2`, but not with the third.
 
 The first version with a number.
 
+- **A graphical interface** in English and Traditional Chinese: first setup, recent copies,
+  devices, a check that says what to do, settings, an icon with a menu, and notifications, also
+  on Windows. The installers for macOS, Windows and Linux contain the command line as well.
 - Share the text clipboard between Linux, macOS and Windows, directly and end-to-end
   encrypted, with a common history of the last 10 texts in memory.
 - Skip what password managers mark as sensitive.

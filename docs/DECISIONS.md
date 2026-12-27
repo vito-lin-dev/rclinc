@@ -678,3 +678,5 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`rclinc-gui --quit` ends the one that is open.** The installer for Windows uses it before an
   update. The check that Tauri has for this fails on Windows on ARM, where the system itself
   keeps programs for x64 open while they run.
+- **"Delete the application data" in the uninstaller for Windows also deletes the keys.** Tauri
+  shows this choice and only knows the directory of the web view. It is off by default.

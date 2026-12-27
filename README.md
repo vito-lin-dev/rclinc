@@ -1,16 +1,62 @@
 # rclinc
 
-rclinc shares the text clipboard between your own computers: copy on one, paste
-on another, whether or not they are on the same network. Linux, Windows and macOS
-devices can be mixed.
+rclinc shares the text clipboard between your own computers: copy on one, paste on another,
+whether or not they are on the same network. macOS, Windows and Linux can be mixed.
 
-- Devices connect directly and end-to-end encrypted through
-  [iroh](https://www.iroh.computer/). There is no account and no server that sees
-  your texts.
-- The last 10 texts form a history that is the same on all devices.
-- Texts and history live in memory only and are never written to disk by rclinc.
-- By design, what password managers mark as sensitive is skipped and stays on the
-  device. **So far this has only been confirmed on macOS and GNOME**, see below.
+- What you copy goes directly to your own devices, encrypted end to end. There is no account
+  and no server that sees your texts.
+- The last 10 texts are on all devices, to copy them again.
+- Texts are only kept in memory. rclinc never writes them to disk.
+- By design, what password managers mark as sensitive is skipped and stays on the device.
+  **So far this has only been confirmed on macOS and GNOME**, see
+  [below](#what-has-been-verified).
+
+There is an app with a window, described here, and a [command line](#the-command-line) that can
+do the same and more.
+
+## Install the app
+
+**Nothing has been released yet.** Until then, the files are attached to each successful run of
+the CI, see [docs/GUI.md](docs/GUI.md#installing).
+
+| System | File |
+| --- | --- |
+| macOS 12 or later | `rclinc-<version>-mac-apple-silicon.dmg` or `…-mac-intel.dmg`: open it and drag rclinc to Applications |
+| Windows 10 or 11 | `rclinc-<version>-windows-setup.exe`: run it |
+| Debian 12, Ubuntu 22.04 or later | `rclinc-<version>-linux.deb`: `sudo apt install ./rclinc-<version>-linux.deb` |
+| Other Linux | `rclinc-<version>-linux.AppImage`: make it executable and start it |
+
+**macOS and Windows will warn you**, because the app is not signed yet.
+[docs/GUI.md](docs/GUI.md#what-macos-says-about-an-app-that-is-not-signed) tells what you see
+and how to go on. On GNOME, also turn on the [extension](docs/GUI.md#requirements).
+
+## First steps
+
+1. **On your first computer,** open rclinc and choose "Set up rclinc". Give the computer a name,
+   and answer that this is the first one. The app then shows a code with six digits.
+2. **On the second computer,** open rclinc, give it a name, and choose "No, connect to my other
+   devices". Enter the code. It is valid for five minutes and for one attempt.
+3. Copy a text on one, and paste it on the other.
+
+If your system asks whether rclinc may find devices in the local network or accept
+connections, allow it. Otherwise your devices may not find each other.
+
+If the two computers are in different networks, turn on "The other computer is in another
+network" and also enter the long ID that is shown below the code.
+
+To add another computer later, choose "Add a device" under "Devices".
+
+## Everyday use
+
+- **Copy and paste as always.** The app need not be open if "Start when I log in" is on.
+- **Recent** lists the last texts. Choose one to copy it again.
+- **Devices** shows who is connected. Remove a device there if you sell or lose it.
+- **Check** looks for the reason if something does not work, and says what to do. It also makes
+  a report without names and addresses to ask others for help.
+- **Settings:** language, starting at login, notifications, hiding texts, only sending or only
+  receiving, and only using the local network.
+- **To pause,** use the window or the icon, for example before you copy something that should
+  stay on this computer.
 
 ## What has been verified
 
@@ -29,10 +75,11 @@ devices can be mixed.
 | Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Virtual machine |
 | `service install`, starting at login | Real devices | Real devices | Real service on CI | Virtual machine |
 | `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests |
-| Desktop notifications | Real devices: the one of `doctor --notify` | Real devices: the one of `doctor --notify` | Real message bus on CI | Not available |
+| Desktop notifications | Real devices: the one of `doctor --notify` | Real devices: the one of `doctor --notify` | Real message bus on CI | Virtual machine, only from the graphical interface |
 | `reset`, `pair join --name` | Test devices on one Mac | Only automated tests | Only automated tests | Only automated tests |
 | Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Graphical interface | Only automated tests | Only automated tests | Only automated tests | Virtual machine |
 | Homebrew formula, downloads of a release | Nobody has tried them | – | Nobody has tried them | Nobody has tried them |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
@@ -51,6 +98,12 @@ devices can be mixed.
 - **Windows has not been used on a physical computer yet.** One attempt, on a computer managed
   by a company, ended before pairing: its security software cut the connection to iroh's
   public DNS service.
+- **The graphical interface on Windows:** on 2026-12-27, in the same virtual machine: the
+  installer, the first setup in both ways, every page, the icon, notifications, starting at
+  login and an update. The AI that helps to develop rclinc did this and looked at the screen;
+  no person has yet. The other device was a second rclinc in that machine. On macOS and
+  Linux, nobody has, but the CI shows every page in a real window and reads its text. It is
+  not known whether GNOME shows the icon.
 - **Only automated tests:** these use a stand-in for the clipboard, and devices that
   all run on one computer. Those for connections across networks use a relay inside
   the test. On real devices, every connection was direct, so nobody has seen texts travel
@@ -68,7 +121,12 @@ devices can be mixed.
 rest, and [docs/TEST-COVERAGE.md](docs/TEST-COVERAGE.md) lists which tests run on
 which platform (both in Chinese).
 
-## Install
+## The command line
+
+Everything below is about `rclinc` in a terminal. The app contains it. Settings, networks, the
+firewall and security concern both.
+
+## Install the command line
 
 With a stable [Rust toolchain](https://rustup.rs/) and a C compiler:
 
@@ -157,7 +215,7 @@ device who joined and who let it in.
 | `rclinc copy --hash <prefix>` | The same, by the beginning of the hash that `history` shows |
 | `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
 | `rclinc resume` | End the pause |
-| `rclinc service install` | Start the daemon now and at every login; also `status` and `uninstall` |
+| `rclinc service install` | Start the daemon now and at every login; also `status`, `stop`, `restart` and `uninstall` |
 | `rclinc reset` | Give this device a new identity, for example to join again after it was revoked |
 | `rclinc doctor` | Check what may keep rclinc from working, and say what to do about it |
 | `rclinc doctor --notify` | Show a notification, to see whether they reach you |
@@ -468,7 +526,8 @@ The first version accepts these risks:
 - The programs are not signed. macOS is expected to block those of a release after a
   download until you allow them, and Windows may warn. Programs that you or Homebrew
   compiled are not affected, see [docs/INSTALL.md](docs/INSTALL.md).
-- There are no notifications on Windows. `rclinc events` lists the same events.
+- On Windows, only the app shows notifications, not the daemon by itself. `rclinc events`
+  lists the same events.
 - An older version cannot read the `state` file of a newer one. The newer one keeps the old
   file as `state.format-<number>.backup`, but that knows nothing of members added or
   revoked since. Versions before 0.1.0 say `has an unknown format`.
@@ -552,9 +611,11 @@ Also good to know:
 
 - `scripts/check.sh` checks format and lints and runs all tests. It neither
   touches your clipboard nor contacts anything outside the local network.
+- `scripts/check-gui.sh` does the same for the graphical interface, and shows every page for a
+  moment. [docs/GUI.md](docs/GUI.md#building-it) describes how to build it.
 - `scripts/check-multicast.sh` runs the tests in which devices find each other
   through mDNS.
-- `scripts/package.sh` builds and packs the programs for a release, and
+- `scripts/package.sh` and `scripts/package-gui.sh` build the files of a release, and
   `scripts/update-formula.sh` updates the Homebrew formula. `docs/RELEASING.md` (in
   Chinese) describes how to publish a version.
 - `scripts/cross-check.sh` type-checks the Linux and Windows backends.

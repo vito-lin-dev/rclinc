@@ -1,4 +1,8 @@
-# Installing, updating and removing rclinc
+# Installing, updating and removing the command line
+
+**For most people, the app is easier: see [GUI.md](GUI.md).** It contains the command line. This
+page is about installing `rclinc` alone, and about what concerns both: before an update, going
+back, and removing everything.
 
 **State:** nothing has been released yet, so the ways marked with (*) do not work before
 the first release. `cargo install` from a local copy has been tried on macOS. The Homebrew
