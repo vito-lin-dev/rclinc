@@ -37,3 +37,69 @@ jobs:
           name: rclinc-${{ matrix.target }}
           path: target/package/rclinc-*
           if-no-files-found: error
+
+  # The graphical interface with the command line inside, as people download it.
+  installer:
+    name: installer (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest one with the web view that Tauri needs: programs that are built here
+          # also run on newer systems, but not the other way round.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      # The list for Debian on https://v2.tauri.app/start/prerequisites/, and a virtual screen.
+      - name: Install graphics libraries
+        if: ${{ runner.os == 'Linux' }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11 \
+            xdg-utils
+      # It takes minutes to build, and only depends on its version.
+      - uses: actions/cache@v5
+        id: bundler
+        with:
+          path: ~/.cargo/bin/cargo-tauri${{ runner.os == 'Windows' && '.exe' || '' }}
+          key: tauri-cli-2.13.1-${{ matrix.os }}
+      - name: Install the bundler of Tauri
+        if: ${{ steps.bundler.outputs.cache-hit != 'true' }}
+        run: cargo install tauri-cli --version 2.13.1 --locked
+      # Without these secrets, which docs/RELEASING.md describes, nothing is signed.
+      - name: Build and pack
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: scripts/package-gui.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rclinc-installer-${{ matrix.target }}
+          path: target/package/rclinc-*
+          if-no-files-found: error
+      - name: Install and try
+        shell: bash
+        run: |
+          screen=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            screen=(dbus-run-session -- xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24')
+          fi
+          "${screen[@]}" scripts/test-package-gui.sh ${{ matrix.target }}

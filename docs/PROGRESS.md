@@ -566,3 +566,13 @@ runs on the CI, still expected the complete log.
 - Closing the window hides it and is explained once. A lost connection is shown and comes back
   by itself.
 - The text of notifications has no clipboard text, although the window shows it (S18).
+
+## G6 Installers and the release workflow
+
+- `scripts/package-gui.sh <target>` builds a disk image, a Windows installer, or a Debian
+  package and an AppImage. Each contains `rclinc` from the same source.
+- `scripts/test-package-gui.sh <target>` installs them on the CI, runs `rclinc --version` and the
+  self-test of the interface from there, and removes them again. On Windows it also installs
+  over a running background service.
+- The release workflow adds the five files and their checksums. It signs if there are
+  certificates, which has never been tried.

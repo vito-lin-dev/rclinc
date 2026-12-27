@@ -9,7 +9,7 @@
 ## 1. 發佈之前
 
 1. `phase-4` 已合併進 `main` 並推送。
-2. 在 GitHub 的 Actions 頁面確認 `main` 最新的 commit **每一個工作**都是綠色，包含四個 `binary` 工作。被取消的不算通過。
+2. 在 GitHub 的 Actions 頁面確認 `main` 最新的 commit **每一個工作**都是綠色，包含四個 `binary` 與四個 `installer` 工作。被取消的不算通過。
 3. 依 [VERIFY.md](VERIFY.md) 至少在自己的電腦做完第 14 部分（升級）與第 11 部分（自動啟動）。
 4. `CHANGELOG.md` 把 `(not released yet)` 換成日期。README「Known limitations」中的「There is no release yet」與 INSTALL.md 開頭的狀態說明也要改。
 5. 版本號在 `Cargo.toml` 的 `[workspace.package]`。這次已經是 `0.1.0`；以後更改時，執行一次 `cargo build` 更新 `Cargo.lock`，一起 commit。
@@ -39,12 +39,12 @@ git push origin v0.1.0
 
 只推送這一個標籤。不要用 `git push --tags`，本機有許多開發時留下的標籤。
 
-GitHub 會執行 `Release`：檢查標籤與版本、建置四個檔案並各自執行一次、計算校驗碼、建立 release。標籤與版本不符時會在第一步停止，什麼都不會發佈。
+GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五個安裝檔並各自試用一次、計算校驗碼、建立 release。標籤與版本不符時會在第一步停止，什麼都不會發佈。
 
 ## 3. 確認 release
 
 1. 在 Actions 頁面等 `Release` 完成。
-2. release 應該有五個檔案：
+2. release 應該有十個檔案：下面的五個，以及「圖形介面的安裝檔」中的五個。
 
    | 檔案 | 平台 |
    | --- | --- |
@@ -54,13 +54,13 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個檔案並各自
    | `rclinc-0.1.0-x86_64-pc-windows-msvc.zip` | Windows |
    | `SHA256SUMS` | 校驗碼 |
 
-3. 把五個檔案下載到同一個空資料夾，在裡面執行：
+3. 把十個檔案下載到同一個空資料夾，在裡面執行：
 
    ```bash
    shasum -a 256 -c SHA256SUMS
    ```
 
-   預期：四行都是 `OK`。
+   預期：九行都是 `OK`。
 
 4. 解壓縮符合自己電腦的檔案並執行 `rclinc --version`。macOS 會不會擋下、怎麼放行，見 [INSTALL.md](INSTALL.md)；請把結果記到 VERIFY.md 第 10 部分。
 
@@ -68,6 +68,43 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個檔案並各自
 
 - **還沒有建立 release：** 可以在 Actions 頁面重新執行失敗的工作，macOS 分配不到機器時就是這樣處理。若要改程式，先刪除標籤（`git push origin :refs/tags/v0.1.0`、`git tag -d v0.1.0`），修正後從第 1 節重來。
 - **release 已經建立：** 不要更換檔案或移動標籤，因為 Homebrew 的校驗碼會對不上。把有問題的 release 標為 pre-release，修正後發佈下一個版本。
+
+### 圖形介面的安裝檔
+
+`Release` 也會產生五個安裝檔，內容與每次推送時 CI 做的相同：
+
+| 檔案 | 平台 |
+| --- | --- |
+| `rclinc-0.1.0-mac-apple-silicon.dmg` | macOS，Apple silicon |
+| `rclinc-0.1.0-mac-intel.dmg` | macOS，Intel |
+| `rclinc-0.1.0-windows-setup.exe` | Windows |
+| `rclinc-0.1.0-linux.deb` | Debian、Ubuntu |
+| `rclinc-0.1.0-linux.AppImage` | 其他 Linux |
+
+每一個都含有同一個 commit 建置的 `rclinc`，Windows 另含 `rclinc-background`。不必發佈也能先試用：在 Actions 頁面打開任何一次成功的執行，下載 `rclinc-installer-…`。
+
+## 簽章：取得憑證之後才需要
+
+沒有憑證時流程照樣成功，並在執行紀錄的最上方寫出「未簽章」。使用者第一次開啟時會看到系統的警告，見 [INSTALL.md](INSTALL.md)。
+
+**狀態：簽章與公證從來沒有執行過，因為沒有憑證。** 第一次請先在自己的分支試。
+
+在 GitHub 的 Settings → Secrets and variables → Actions 新增下列機密值。只有 `Release` 會使用，一般推送的 CI 讀不到。
+
+| 名稱 | 內容 | 說明 |
+| --- | --- | --- |
+| `APPLE_CERTIFICATE` | 「Developer ID Application」憑證的 `.p12` 檔，以 base64 編碼 | [Tauri：macOS](https://v2.tauri.app/distribute/sign/macos/) |
+| `APPLE_CERTIFICATE_PASSWORD` | 匯出 `.p12` 時設定的密碼 | 同上 |
+| `APPLE_ID` | Apple 帳號的電子郵件，用於公證 | 同上 |
+| `APPLE_PASSWORD` | 這個帳號的「App 專用密碼」，不是登入密碼 | 同上 |
+| `APPLE_TEAM_ID` | 開發者團隊的代號 | 同上 |
+| `WINDOWS_CERTIFICATE` | `.pfx` 憑證，以 base64 編碼 | [Tauri：Windows](https://v2.tauri.app/distribute/sign/windows/) |
+| `WINDOWS_CERTIFICATE_PASSWORD` | 匯出 `.pfx` 時設定的密碼 | 同上 |
+
+- macOS 需要付費的 Apple Developer 帳號。五個都設定時會簽章並送交公證；只設定前兩個時只簽章，紀錄中會寫出沒有公證。
+- Windows 的方式只適用於能匯出成 `.pfx` 的憑證。Tauri 的文件說明這只包含 2023 年 6 月 1 日之前取得的 OV 憑證；之後的憑證要使用發行單位提供的工具或 Azure，那時要修改 `scripts/package-gui.sh`。
+- 有簽章也不保證 Windows 立刻不再警告，它還看檔案與憑證累積的信譽。
+- 不要把憑證或密碼放進這個 repository、commit 訊息或 issue。
 
 ## 4. 建立 Homebrew tap
 

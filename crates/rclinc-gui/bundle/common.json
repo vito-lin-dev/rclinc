@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/rclinc"],
+    "category": "Utility",
+    "license": "MIT OR Apache-2.0",
+    "homepage": "https://github.com/vito-lin-dev/rclinc",
+    "shortDescription": "Shares the text clipboard between your own computers",
+    "longDescription": "rclinc shares the text clipboard between your own computers. What you copy travels directly between them, encrypted, without an account.",
+    "createUpdaterArtifacts": false
+  }
+}

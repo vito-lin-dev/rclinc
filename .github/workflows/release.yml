@@ -20,6 +20,8 @@ jobs:
   build:
     needs: version
     uses: ./.github/workflows/build.yml
+    # The certificates, if there are any.
+    secrets: inherit
 
   publish:
     needs: build
@@ -35,8 +37,8 @@ jobs:
         working-directory: files
         run: |
           sha256sum rclinc-* | tee SHA256SUMS
-          # One for each system.
-          [ "$(wc -l < SHA256SUMS)" = 4 ]
+          # Archives for four systems, two disk images, one installer and two packages.
+          [ "$(wc -l < SHA256SUMS)" = 9 ]
       - name: Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

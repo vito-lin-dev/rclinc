@@ -646,3 +646,19 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   asks the desktop whether it understands markup, like the daemon does.
 - **If the icon cannot be created, the interface goes on without one.** Starting rclinc again
   opens the window of the running one, and quitting is also in the settings.
+- **The installers are made by the bundler of Tauri, with settings in
+  `crates/rclinc-gui/bundle/`** that only `scripts/package-gui.sh` uses. They name programs
+  that have to be built before, and without them a plain `cargo build` would fail.
+- **The Linux packages are built on Ubuntu 22.04**, the oldest system with the web view that
+  Tauri needs. Programs that are built on a newer one do not start on older ones.
+- **The Debian package contains the GNOME extension**, in the directory for all users. It still
+  has to be turned on by hand.
+- **Without a certificate, apps for macOS get a signature that proves nothing (ad hoc).** Apple
+  silicon refuses to run programs without any. macOS still warns, like without one.
+- **The Windows installer is for one user and needs no administrator.** It stops the background
+  service before it replaces the programs, and removing rclinc removes the service. Keys,
+  settings and history stay.
+- **Only a release can use the certificates.** A push to a branch builds the same installers
+  without them.
+- **`rclinc service stop` is new.** The installer needs it, and until now there was only
+  `restart` and `uninstall`.

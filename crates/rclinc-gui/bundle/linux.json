@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "section": "utils",
+        "files": {
+          "/usr/share/gnome-shell/extensions/rclinc@localhost/extension.js": "../../gnome-extension/extension.js",
+          "/usr/share/gnome-shell/extensions/rclinc@localhost/metadata.json": "../../gnome-extension/metadata.json"
+        }
+      }
+    }
+  }
+}
