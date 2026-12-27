@@ -1,29 +1,103 @@
 ; Additions to the installer that Tauri generates.
 ;
-; The background service runs from the directory of the installation. Windows can neither
-; replace nor remove a program that is running, so it has to end first.
+; - Windows can neither replace nor remove a program that is running, so the background
+;   service has to end first.
+; - To update, the installer of Tauri suggests to run the uninstaller of the old version, which
+;   must not turn off starting at login. The uninstaller leaves a note then, and the installer
+;   turns it on again.
+; - A service of an rclinc that was installed in another way is left alone. Its entry has the
+;   name that Tauri uses for the app itself, and removes.
 
-!macro RCLINC_STOP COMMAND
-  ${If} ${FileExists} "$INSTDIR\rclinc.exe"
-    nsExec::Exec '"$INSTDIR\rclinc.exe" service ${COMMAND}'
-    Pop $0
+!define RCLINC_RUN "Software\Microsoft\Windows\CurrentVersion\Run"
+; See `open_at_login` in src/system.rs.
+!define RCLINC_INTERFACE "io.github.vito-lin-dev.rclinc"
+
+; The command that starts the background service at login, if there is one.
+Var RclincService
+; Whether it is that of this installation: "own", "other" or "none".
+Var RclincWhose
+Var RclincText
+
+!macro RCLINC_LOOK
+  ReadRegStr $RclincService HKCU "${RCLINC_RUN}" "rclinc"
+  StrLen $RclincText '"$INSTDIR\'
+  StrCpy $RclincText $RclincService $RclincText
+  ${If} $RclincService == ""
+    StrCpy $RclincWhose "none"
+  ${ElseIf} $RclincText == '"$INSTDIR\'
+    StrCpy $RclincWhose "own"
+  ${Else}
+    StrCpy $RclincWhose "other"
+  ${EndIf}
+!macroend
+
+!macro RCLINC_RUN_SERVICE COMMAND
+  nsExec::Exec '"$INSTDIR\rclinc.exe" service ${COMMAND}'
+  Pop $RclincText
+!macroend
+
+; Ends the interface, which could start the service again, and then the service.
+!macro RCLINC_STOP
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  !insertmacro RCLINC_LOOK
+  ${If} $RclincWhose != "other"
+  ${AndIf} ${FileExists} "$INSTDIR\rclinc.exe"
+    !insertmacro RCLINC_RUN_SERVICE stop
     ; The program that starts the service at login ends a moment after it.
     Sleep 1000
   ${EndIf}
 !macroend
 
+; Moves an entry for programs that start at login to the note, or back.
+!macro RCLINC_MOVE NAME FROM TO
+  ReadRegStr $RclincText HKCU "${FROM}" "${NAME}"
+  ${If} $RclincText != ""
+    WriteRegStr HKCU "${TO}" "${NAME}" $RclincText
+    DeleteRegValue HKCU "${FROM}" "${NAME}"
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro RCLINC_STOP stop
+  !insertmacro RCLINC_STOP
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  !insertmacro RCLINC_LOOK
+  ${If} $RclincWhose == "none"
+    !insertmacro RCLINC_MOVE "rclinc" "${MANUPRODUCTKEY}\Login" "${RCLINC_RUN}"
+    !insertmacro RCLINC_LOOK
+    ${If} $RclincWhose == "other"
+      ; The old version was in another directory, where nothing is left.
+      DeleteRegValue HKCU "${RCLINC_RUN}" "rclinc"
+    ${Else}
+      !insertmacro RCLINC_MOVE "${RCLINC_INTERFACE}" "${MANUPRODUCTKEY}\Login" "${RCLINC_RUN}"
+    ${EndIf}
+  ${EndIf}
+  DeleteRegKey HKCU "${MANUPRODUCTKEY}\Login"
+  ${If} $RclincWhose == "own"
+    !insertmacro RCLINC_RUN_SERVICE restart
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ${If} $UpdateMode = 1
-    !insertmacro RCLINC_STOP stop
-  ${Else}
-    !insertmacro RCLINC_STOP stop
-    !insertmacro RCLINC_STOP uninstall
-    ; The interface at login, see `open_at_login` in src/system.rs.
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "io.github.vito-lin-dev.rclinc"
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "io.github.vito-lin-dev.rclinc"
+  !insertmacro RCLINC_STOP
+  ${If} $UpdateMode <> 1
+    DeleteRegKey HKCU "${MANUPRODUCTKEY}\Login"
+    ; Otherwise it runs from a copy in another directory. See PageLeaveReinstall.
+    ${If} $EXEDIR == $INSTDIR
+    ${AndIf} $RclincWhose == "own"
+      !insertmacro RCLINC_MOVE "rclinc" "${RCLINC_RUN}" "${MANUPRODUCTKEY}\Login"
+      !insertmacro RCLINC_MOVE "${RCLINC_INTERFACE}" "${RCLINC_RUN}" "${MANUPRODUCTKEY}\Login"
+    ${ElseIf} $RclincWhose == "own"
+      !insertmacro RCLINC_RUN_SERVICE uninstall
+    ${EndIf}
+    DeleteRegValue HKCU "${RCLINC_RUN}" "${RCLINC_INTERFACE}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${RCLINC_INTERFACE}"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $RclincWhose == "other"
+    WriteRegStr HKCU "${RCLINC_RUN}" "rclinc" $RclincService
   ${EndIf}
 !macroend

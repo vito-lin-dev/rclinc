@@ -36,20 +36,64 @@ if ($test.ExitCode -ne 0) { throw "the self-test ends with $($test.ExitCode)" }
 
 # From here on with the default data directory, which only exists on this machine for this.
 # The service of the background runs from the folder that the next installation writes to.
+$interface = 'io.github.vito-lin-dev.rclinc'
+function Get-Entry([string]$Name) { (Get-ItemProperty $run).$Name }
+function Assert-Running([string]$When) {
+    $state = & $rclinc service status --json | ConvertFrom-Json
+    if (-not ($state.installed -and $state.running)) { throw "the service does not run $When" }
+}
+function Uninstall([string]$Arguments) {
+    $program = Join-Path $folder 'uninstall.exe'
+    $process = Start-Process $program -ArgumentList $Arguments -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "the uninstaller ends with $($process.ExitCode)" }
+    # It may copy itself elsewhere and go on there.
+    Wait-For 'removing the programs' { -not (Test-Path $rclinc) }
+}
+
 & $rclinc service install
 if ($LASTEXITCODE -ne 0) { throw 'the service cannot be set up' }
+Set-ItemProperty $run $interface "`"$gui`" --background"
+$entry = Get-Entry rclinc
 Install
-if (-not (Get-ItemProperty $run).rclinc) { throw 'the update has removed the service' }
-& $rclinc service restart
-if ($LASTEXITCODE -ne 0) { throw 'the service does not start after the update' }
+if ((Get-Entry rclinc) -ne $entry) { throw 'installing again has changed the service' }
+Assert-Running 'after installing again'
+'installing again keeps the service'
 
-$uninstall = Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
-if ($uninstall.ExitCode -ne 0) { throw "the uninstaller ends with $($uninstall.ExitCode)" }
-# It copies itself elsewhere and goes on there.
-Wait-For 'removing the programs' { -not (Test-Path $rclinc) }
-if ((Get-ItemProperty $run).rclinc) { throw 'the service is still set up' }
+# This is what the installer does by default if the version is newer.
+Uninstall "/S _?=$folder"
+if (Get-Entry rclinc) { throw 'there is a service without a program' }
+Remove-Item (Join-Path $folder 'uninstall.exe')
+Install
+if ((Get-Entry rclinc) -ne $entry) { throw 'the update has turned off the service' }
+if (-not (Get-Entry $interface)) { throw 'the update has turned off the interface at login' }
+Assert-Running 'after the update'
+'an update keeps the service'
+
+Uninstall '/S'
+if ((Get-Entry rclinc) -or (Get-Entry $interface)) { throw 'something still starts at login' }
 if (Get-Process rclinc, rclinc-background -ErrorAction SilentlyContinue) {
     throw 'the daemon is still running'
 }
-'the uninstaller has removed everything'
+Install
+if (Get-Entry rclinc) { throw 'a new installation has set up a service' }
+'the uninstaller removes the service for good'
+
+# Somebody else's copy of the programs, with the service.
+$other = New-Item -ItemType Directory (Join-Path $env:TEMP 'another rclinc')
+Copy-Item (Join-Path $folder 'rclinc.exe'), (Join-Path $folder 'rclinc-background.exe') $other
+$ours = $rclinc
+$rclinc = Join-Path $other 'rclinc.exe'
+& $rclinc service install
+if ($LASTEXITCODE -ne 0) { throw 'the other service cannot be set up' }
+$entry = Get-Entry rclinc
+$process = (Get-Process rclinc).Id
+Install
+$rclinc = $ours
+Uninstall '/S'
+$rclinc = Join-Path $other 'rclinc.exe'
+if ((Get-Entry rclinc) -ne $entry) { throw 'the service of another copy has been changed' }
+if ((Get-Process rclinc).Id -ne $process) { throw 'the service of another copy was stopped' }
+Assert-Running 'if it belongs to another copy'
+& $rclinc service uninstall
+'the service of another copy is left alone'
 exit 0
