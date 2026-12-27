@@ -24,8 +24,29 @@
 | [16. 從安裝檔開始使用圖形介面](#16-從安裝檔開始使用圖形介面) | 三個平台，最好是沒有裝過 rclinc 的電腦 | 依您的設定 |
 | [17. 圖形介面的通知](#17-圖形介面的通知) | 兩台已配對的裝置 | 依您的設定 |
 | [18. 兩種語言](#18-兩種語言) | 一台 | 不會 |
+| [19. 把使用中的電腦連接到其他裝置](#19-把使用中的電腦連接到其他裝置) | 兩台，最好三台 | 依您的設定 |
 
 ## 目前的實測結果
+
+### 2026-12-27：從 Releases 下載候選版 `v0.1.0-rc.1`
+
+由專案擁有者執行，檔案由 `Release` 流程從 `b04dcd7` 建置。**不包含之後加入的「把這台連接到我的其他裝置」**，那要做[第 19 部分](#19-把使用中的電腦連接到其他裝置)。
+
+| 項目 | 結果 |
+| --- | --- |
+| 校驗碼 | 九個檔案都是 `OK` |
+| Ubuntu，GNOME 46，`.deb` | 以 `sudo apt install --reinstall` 更新成功。版本號與已安裝的相同，所以需要 `--reinstall`。執行 `rclinc service install --replace` 之後，`service status` 的 `program` 是 `/usr/bin/rclinc` |
+| macOS 27.2.1（Apple silicon），`.dmg` | 第一次開啟被擋下，放行後可以使用。背景服務執行 `/Applications/rclinc.app/Contents/MacOS/rclinc` |
+| Intel 的 Mac、AppImage、命令列的壓縮檔、Homebrew | 沒有測 |
+| 實體的 Windows 電腦 | 沒有測，短期內也不會有 |
+
+macOS 的警告原文是 `"rclinc.app" Not Opened`，以及 `Apple could not verify "rclinc.app" is free of malware that may harm your Mac or compromise your privacy.`（[截圖](images/macos-not-opened.png)）。從 Applications 開啟時有 **Move to Trash** 與 **Done** 兩個按鈕；在磁碟映像檔裡直接開啟時只有 **Done**。
+
+過程中遇到三個問題，安裝說明已經寫進避免的方法：
+
+1. 放行之前在終端機執行應用程式裡的 `rclinc`，只顯示 `Killed: 9`。之後 Applications 裡的應用程式不見了，最可能是在警告中按了 Move to Trash，沒有確認。
+2. 沒有拖到 Applications，直接在磁碟映像檔的視窗裡開啟。
+3. 舊版還在執行時就安裝新版，看到的仍然是舊版的視窗。
 
 ### 2026-12-27：更新 macOS 與 Linux
 
@@ -843,11 +864,13 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 ## 10. 各種安裝方式
 
-確認 [INSTALL.md](INSTALL.md) 的每一種方式都裝得起來。開發時只做過 `cargo install --path`，裝到專案內的暫存目錄；CI 只建置下載檔並在各平台執行 `rclinc --version`。
+確認 [INSTALL.md](INSTALL.md) 的每一種方式都裝得起來。
+
+**目前的狀態：** `cargo install` 在 macOS 與 Linux 上用過。候選版 `v0.1.0-rc.1`（`b04dcd7`）的 `.dmg` 與 `.deb` 由擁有者下載、安裝並使用過，見[結果](#2026-12-27從-releases-下載候選版-v010-rc1)。下面第 4 到 6 步的命令列壓縮檔沒有人下載試過，CI 只建置它們並執行 `rclinc --version`。Homebrew 的 tap 還沒有建立，第 3 步做不到。
 
 ### 前置條件
 
-- 標有「發佈後」的步驟，要等第一個 release 完成，見 [RELEASING.md](RELEASING.md)。
+- 標有「發佈後」的步驟使用 [Releases 頁面](https://github.com/vito-lin-dev/rclinc/releases)的檔案，候選版也可以。標有「tap 建立後」的要等 [RELEASING.md](RELEASING.md) 第 4 節完成。
 - 每種方式裝完只需要確認版本，不必設定群組。同一台電腦試多種方式時，先移除前一種，並以 `command -v rclinc` 確認執行的是哪一個。
 
 ### 步驟
@@ -864,7 +887,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
    預期：第一行是 `rclinc 0.1.0`，接著是兩個協定的版本。
 
-2. 直接從 GitHub。`phase-4` 合併進 `main` 之前，加上 `--branch phase-4`：
+2. 直接從 GitHub：
 
    ```bash
    cargo install --locked --force --git https://github.com/vito-lin-dev/rclinc.git rclinc-daemon
@@ -872,7 +895,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
    預期：同上。
 
-3. （發佈後）macOS，Homebrew：
+3. （tap 建立後）macOS，Homebrew：
 
    ```bash
    brew install vito-lin-dev/rclinc/rclinc
@@ -886,7 +909,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 4. （發佈後）macOS，以瀏覽器下載符合您處理器的 `.tar.gz`，解壓縮後在終端機執行裡面的 `rclinc --version`。
 
-   **請記下有沒有被擋下、完整的訊息，以及依 INSTALL.md「Downloads on macOS」的步驟能不能放行。** 這一段只依 Apple 的說明撰寫，沒有人試過。
+   **請記下有沒有被擋下、完整的訊息，以及依 INSTALL.md「Downloads on macOS」的步驟能不能放行。** 圖形介面的 `.dmg` 依相同的步驟放行過；壓縮檔裡的程式沒有人試過。
 
 5. （發佈後）Windows，下載並解壓縮 `.zip`，在 PowerShell 執行 `.\rclinc.exe --version`。**請記下 SmartScreen 或防毒軟體有沒有反應。** 確認 `rclinc-background.exe` 在同一個資料夾。
 
@@ -1388,7 +1411,8 @@ rclinc service status
 - **macOS（Apple silicon）與 Ubuntu（GNOME 46）：** 2026-12-27，擁有者以 `4bd71d7` 的安裝檔實測通過下列項目：安裝並開啟、沿用既有的背景服務、系統匣圖示、最近複製、暫停與恢復、關閉後重新開啟、結束後仍同步、首次設定、錯誤的配對碼、通知、移除裝置、檢查頁、重新登入後自動恢復。
 - **GNOME 的圖示只在這一台看過。** 其他 GNOME 電腦會不會顯示，仍然不知道。
 - **Windows：** 2026-12-27 在 Windows 11 ARM64 的虛擬機中，由開發用的 AI 以畫面操作過第 16 到 18 部分的大多數步驟，另一台裝置是同一台虛擬機中的第二個 rclinc。沒有做的是：在 SmartScreen 按「仍要執行」、允許防火牆的詢問、與另一台電腦連線、第 17 部分的第 4 到 6 步，以及更改系統語言。**實體的 Windows 電腦仍然沒有測過。**
-- 上面沒有提到的步驟，例如更新、移除、重新開始與語言，在 macOS 與 Linux 上還沒有結果。`4bd71d7` 之後的修改也還沒有人在實機上試過。
+- **從 Releases 下載的候選版 `v0.1.0-rc.1`（`b04dcd7`）：** 2026-12-27，擁有者在同一台 Mac 與 Ubuntu 上安裝並使用，見[結果](#2026-12-27從-releases-下載候選版-v010-rc1)。這是 `b04dcd7` 的結果，不包含[第 19 部分](#19-把使用中的電腦連接到其他裝置)的新功能。
+- 上面沒有提到的步驟，例如移除、重新開始與語言，在 macOS 與 Linux 上還沒有結果。
 
 ### 前置條件
 
@@ -1397,9 +1421,9 @@ rclinc service status
 
 ### 安裝
 
-1. **macOS：** 打開 `.dmg`，把 rclinc 拖到「應用程式」，再從「應用程式」開啟。預期：macOS 拒絕開啟；到「系統設定」→「隱私權與安全性」最下方按「強制打開」之後可以開啟。**請記下每個視窗的原文**，文件目前只引用 Apple 的說明，沒有人實際看過 rclinc 的。
+1. **macOS：** 更新時先結束正在執行的 rclinc。打開 `.dmg`，把 rclinc 拖到「應用程式」並退出磁碟映像檔，再從「應用程式」開啟。預期：出現 `"rclinc.app" Not Opened`；按 **Done**，**不要按 Move to Trash**。到「系統設定」→「隱私權與安全性」最下方按 **Open Anyway** 並再確認一次之後，可以開啟。放行之前不要從終端機執行應用程式裡的 `rclinc`。英文系統的原文已經有了；**中文系統的按鈕與文字請記下來**。
 2. **Windows：** 執行 `…-windows-setup.exe`。預期：出現「Windows 已保護您的電腦」（按鈕是「其他資訊」與「不要執行」），按「其他資訊」與「仍要執行」後可以安裝，不要求系統管理員權限。安裝程式的語言跟著系統。
-3. **Linux：** `sudo apt install ./rclinc-….deb`。預期：沒有缺少相依套件的錯誤，應用程式清單中出現 rclinc。GNOME 另外要登出再登入，並啟用擴充套件。
+3. **Linux：** `sudo apt install ./rclinc-….deb`；已經安裝相同版本號時加上 `--reinstall`。預期：沒有缺少相依套件的錯誤，應用程式清單中出現 rclinc。GNOME 另外要登出再登入，並啟用擴充套件。
 4. 三個平台都看圖示：應用程式清單、工作列或 Dock 中的圖示清楚，不模糊。
 
 ### 首次設定：第一台
@@ -1489,3 +1513,34 @@ rclinc service status
 ### 失敗時另外收集
 
 - 截圖，以及畫面的語言與系統的語言。
+
+---
+
+## 19. 把使用中的電腦連接到其他裝置
+
+兩台電腦各自設定成「第一台」之後，或把一台電腦從原本的群組移到另一個。**狀態：只有自動化測試，沒有人在實機上試過。** 測試以真正的背景服務與暫存的資料目錄進行，剪貼簿是模擬的。
+
+### 前置條件
+
+- 甲：要移過去的電腦。乙：要連接到的電腦。兩台都設定完成，各自有自己的群組。最好另有丙，與甲在同一個群組，才看得到「不會跟著過去」。
+- **甲會離開原本的群組並得到新的 ID，這無法復原。** 只在願意重新配對時做。
+- 在甲的終端機記下現在的 ID：`rclinc id`。從 Applications 安裝的 Mac 用 `/Applications/rclinc.app/Contents/MacOS/rclinc id`，**放行應用程式之後**才能執行。
+
+### 步驟
+
+1. 甲：「裝置」→「把這台連接到我的其他裝置」。預期：說明只有這台會移過去、會得到新的 ID、最近複製的內容會清除，並列出丙。沒有丙時不出現這份清單。
+2. 按「取消」。預期：回到「裝置」，`rclinc id` 與之前相同，丙仍在清單中。
+3. 再進入一次，輸入五位數或字母，按「離開並連接」。預期：說明配對碼不對，`rclinc id` 仍與之前相同。
+4. 乙：「加入新裝置」，取得配對碼。甲：輸入**錯誤**的六位數，按「離開並連接」。預期：甲先顯示正在取得新的 ID，再說明「這台已經離開原本的裝置，但還沒有連接成功」與原因。乙的配對碼因此失效。
+5. 乙：取得新的配對碼。甲：在同一頁輸入。預期：一分鐘內顯示「已經連接到你的其他裝置。」，不需要重新取名，也不出現首次設定。
+6. 兩台互相複製一段文字，兩個方向各一次。預期：都貼得出來。
+7. 甲：`rclinc id` 與之前**不同**，名稱與「設定」的每一項都和之前相同，丙不在清單中。
+8. 丙：預期甲的舊項目還在，顯示「未連線」。從丙移除它。在丙複製的文字不會到甲。
+9. 開啟「登入時自動啟動」時，登出再登入甲。預期：仍與乙同步。
+10. 不同網路：重做一次，展開「另一台電腦在不同的網路」並輸入乙的 ID。預期：同第 5 步。
+11. 被移除的電腦：從乙移除甲。預期：甲顯示已被移除，並提供「連接到我的其他裝置」；照第 4 步的方式可以回來。
+
+### 失敗時另外收集
+
+- 畫面上的完整文字，以及停在哪一步。
+- 兩台的 `rclinc doctor --redact`，與資料目錄中的 `daemon.log`。

@@ -709,3 +709,25 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **"Check" has a third sentence about being found from other networks.** Shortly after the
   start, the daemon does not know yet whether it reaches the public servers, and neither "can be
   found" nor "is turned off" would be true.
+
+## Release 0.1.0
+
+- **A computer in use gets to other devices by a reset and then joining, not by merging two
+  groups.** A group is the history of who let whom in, and each history starts with its own
+  founder. Merging would need rules for two founders, for a device that one side has revoked,
+  and for two logical clocks, and a change of the protocol. It would also give all devices of
+  both sides access to each other after one code, although the user only wanted to move one.
+  `reset` and `pair join` exist already and are tested; the interface only does one after
+  the other.
+- **The code is asked for before the reset**, so somebody who does not have one yet, or who
+  mistypes it, has not lost anything.
+- **After the reset, only `Unreachable` is tried again without asking**, for up to a minute. It
+  always comes before the code is sent (S9), so the code is still good. After any other
+  failure the page says that the old devices are left, and why connecting failed.
+- **The Return key does not confirm the move.** It cannot be undone, so it needs its button.
+- **The devices that stay behind are listed only if there are any**, and so is the hint that the
+  other direction may be easier: without other devices it makes no difference.
+- **The date in `CHANGELOG.md` is that of the last candidate**, not of the release, because
+  both are built from the same commit.
+- **`ci.yml` runs for branches and pull requests, not for tags.** A tag is on a commit that the
+  CI has checked, and both workflows would compete for the machines with macOS.

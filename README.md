@@ -16,19 +16,30 @@ do the same and more.
 
 ## Install the app
 
-**Nothing has been released yet.** Until then, the files are attached to each successful run of
-the CI, see [docs/GUI.md](docs/GUI.md#installing).
+Download the file for your system from the
+[Releases page](https://github.com/vito-lin-dev/rclinc/releases):
 
 | System | File |
 | --- | --- |
-| macOS 12 or later | `rclinc-<version>-mac-apple-silicon.dmg` or `…-mac-intel.dmg`: open it and drag rclinc to Applications |
-| Windows 10 or 11 | `rclinc-<version>-windows-setup.exe`: run it |
+| macOS 12 or later | `rclinc-<version>-mac-apple-silicon.dmg` or `…-mac-intel.dmg`: open it, drag rclinc to Applications, and start it from there |
+| Windows 10 or 11, **experimental** | `rclinc-<version>-windows-setup.exe`: run it. Only tried in a virtual machine, never on a physical computer. Please [report problems](https://github.com/vito-lin-dev/rclinc/issues) |
 | Debian 12, Ubuntu 22.04 or later | `rclinc-<version>-linux.deb`: `sudo apt install ./rclinc-<version>-linux.deb` |
 | Other Linux | `rclinc-<version>-linux.AppImage`: make it executable and start it |
 
-**macOS and Windows will warn you**, because the app is not signed yet.
-[docs/GUI.md](docs/GUI.md#what-macos-says-about-an-app-that-is-not-signed) tells what you see
-and how to go on. On GNOME, also turn on the [extension](docs/GUI.md#requirements).
+**macOS and Windows will warn you**, because the app is not signed. On a Mac:
+
+1. If you update rclinc, quit the one that is running first.
+2. Open the `.dmg`, drag rclinc to Applications, and eject the disk image.
+3. Open rclinc from Applications. In the warning, choose **Done, not Move to Trash**.
+4. In System Settings, open Privacy & Security, scroll down, choose **Open Anyway**, and
+   confirm it once more.
+
+Only do this if you are certain where the file comes from: Apple warns that such an app may
+contain malware. [docs/GUI.md](docs/GUI.md#what-macos-says-about-an-app-that-is-not-signed)
+shows the warning and tells more,
+[also about Windows](docs/GUI.md#what-windows-says-about-an-app-that-is-not-signed).
+
+On GNOME, also turn on the [extension](docs/GUI.md#requirements).
 
 ## First steps
 
@@ -45,6 +56,11 @@ If the two computers are in different networks, turn on "The other computer is i
 network" and also enter the long ID that is shown below the code.
 
 To add another computer later, choose "Add a device" under "Devices".
+
+**If both computers were set up as the first one,** or if one of them belongs to other devices,
+open "Devices" on the one that should move and choose "Connect this computer to my other
+devices". It gets a new ID and leaves the devices it had; its name and settings stay.
+[docs/GUI.md](docs/GUI.md#connecting-a-computer-that-is-set-up-already) tells more.
 
 ## Everyday use
 
@@ -80,7 +96,10 @@ To add another computer later, choose "Add a device" under "Devices".
 | Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Graphical interface | Real devices | Real devices, one computer | Only automated tests | Virtual machine |
-| Homebrew formula, downloads of a release | Nobody has tried them | – | Nobody has tried them | Nobody has tried them |
+| Connecting a computer in use to other devices | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Installer from the Releases page | Real device, only Apple silicon | Real device, only the Debian package | Nobody has tried it | Nobody has tried it |
+| Command line from the Releases page | Nobody has tried it | Nobody has tried it | Nobody has tried it | Nobody has tried it |
+| Homebrew formula | Nobody has tried it | – | Nobody has tried it | – |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
   same local network, in one without internet access, and across two home networks. That was
@@ -105,6 +124,12 @@ To add another computer later, choose "Add a device" under "Devices".
   first setup, a wrong code, notifications, removing a device, "Check", and coming back
   after logging in again. **The icon was seen on this one computer with GNOME.** That does not
   mean that every GNOME shows it.
+- **Installers from the Releases page:** on 2026-12-27, the owner tried those of the candidate
+  `v0.1.0-rc.1`, built from `b04dcd7`. The checksums of all nine files were right. On Ubuntu
+  with GNOME 46, the Debian package updated the one before, and the background service then
+  ran `/usr/bin/rclinc`. On macOS 27.2.1 with Apple silicon, the app was blocked at first and
+  worked after it had been allowed, and the background service ran the `rclinc` in it.
+  That was before a computer in use could be connected to other devices.
 - **The graphical interface on Windows:** on 2026-12-27, in the same virtual machine: the
   installer, the first setup in both ways, every page, the icon, notifications, starting at
   login and an update. The AI that helps to develop rclinc did this and looked at the screen;
@@ -526,11 +551,13 @@ The first version accepts these risks:
 - **Security software of a company may block these services and raise an alarm.** On a
   computer that a company manages, ask its IT department before you use rclinc, and turn
   them off if all your devices are in one network. `rclinc doctor` tells if they are blocked.
-- There is no release yet. The protocol may still change, and different versions
-  are not guaranteed to work together. Use the same version on all devices.
-- The programs are not signed. macOS is expected to block those of a release after a
-  download until you allow them, and Windows may warn. Programs that you or Homebrew
-  compiled are not affected, see [docs/INSTALL.md](docs/INSTALL.md).
+- The protocol may still change, and different versions are not guaranteed to work
+  together. Use the same version on all devices.
+- Windows support is experimental: nobody has used rclinc on a physical computer with
+  Windows yet.
+- The programs are not signed. macOS blocks them after a download until you allow them, and
+  Windows warns. Programs that you compiled yourself are not affected, see
+  [docs/INSTALL.md](docs/INSTALL.md).
 - On Windows, only the app shows notifications, not the daemon by itself. `rclinc events`
   lists the same events.
 - An older version cannot read the `state` file of a newer one. The newer one keeps the old
@@ -575,7 +602,9 @@ start.
 
 **A single device that has been revoked** also needs a new identity to get back into its
 group, because a revocation cannot be undone. Run `rclinc reset` only there, then pair it
-like a new device.
+like a new device. The same goes for a device that should leave its group for another one,
+because groups cannot be merged. The app does both in one step, with "Connect this computer to
+my other devices".
 
 By hand, the same takes these steps:
 

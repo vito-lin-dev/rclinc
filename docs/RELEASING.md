@@ -2,7 +2,10 @@
 
 寫給專案擁有者。以 `0.1.0` 為例，從頭做到使用者可以用 Homebrew 安裝。
 
-**狀態：發佈流程與 Homebrew formula 都沒有執行過。** 建置的部分與每次推送的 CI 使用同一個 `build.yml`，所以執行過；建立 release 的那一步從來沒有執行過。第一次請預留時間處理意外。
+**狀態：**
+
+- **候選版的流程已經執行過。** 2026-12-27，`v0.1.0-rc.1`（`b04dcd7`）建立了 pre-release 與十個檔案。第一次執行沒有完成，重新執行失敗的工作後成功。
+- **正式版的 release 與 Homebrew formula 都還沒有執行過。** 正式版與候選版的差別只有 `--prerelease` 與說明的文字，由 `scripts/test-scripts.sh` 以替身代替 `gh` 測試。
 
 發佈是公開的，而且標籤一旦被別人抓走就收不回來。版本號不要重複使用：發現問題時修正後發佈 `0.1.1`。
 
@@ -13,24 +16,23 @@
 - GitHub 上標成 pre-release，不會成為「Latest」。頁面說明這是測試用的候選版。
 - 程式的版本仍是 `0.1.0`，檔名也與正式版相同。`rclinc --version` 的 `commit` 那一行可以分辨兩者。
 - 不更新 Homebrew。`scripts/update-formula.sh` 會拒絕候選版的標籤。
-- `CHANGELOG.md` 的 `(not released yet)` 先不改。
 
-**狀態：標籤的檢查與 `--prerelease` 有測試（`scripts/test-scripts.sh`，以替身代替 `gh`），但真正建立 release 的那一步還沒有執行過。**
+**最後一個候選版與正式版要打在同一個 commit，** 這樣試用過的才是發佈出去的。所以 `CHANGELOG.md` 的日期與所有文件，在最後一個候選版之前就要改好；打了候選版之後只要再改任何檔案，就要再發佈一個候選版。
 
-下面的指令都在 rclinc 的專案目錄執行，需要已登入的 `gh`。
+下面的指令都在 rclinc 的專案目錄執行，需要已登入的 `gh`。以 `v0.1.0-rc.2` 與分支 `release-0.1.0` 為例。切換分支用 `git checkout`；`git switch` 需要 git 2.23 以上，擁有者的電腦上沒有。
 
-1. 把 `phase-5` 合併進 `main`。`--ff-only` 保證沒有別的修改混進來；它拒絕時不要改用其他方式，先看 `main` 多了什麼。
+1. 把 `release-0.1.0` 合併進 `main`。`--ff-only` 保證沒有別的修改混進來；它拒絕時不要改用其他方式，先看 `main` 多了什麼。
 
    ```bash
    git fetch origin
    ```
 
    ```bash
-   git switch main
+   git checkout main
    ```
 
    ```bash
-   git merge --ff-only origin/phase-5
+   git merge --ff-only origin/release-0.1.0
    ```
 
    ```bash
@@ -46,20 +48,22 @@
 3. 確認標籤符合版本。預期：印出 `0.1.0`。
 
    ```bash
-   scripts/version.sh v0.1.0-rc.1
+   scripts/version.sh v0.1.0-rc.2
    ```
 
 4. 建立並推送標籤。**推送之後就會公開發佈候選版。** 只推送這一個標籤，不要用 `git push --tags`。
 
    ```bash
-   git tag -a v0.1.0-rc.1 -m "rclinc 0.1.0, candidate 1"
+   git tag -a v0.1.0-rc.2 -m "rclinc 0.1.0, candidate 2"
    ```
 
    ```bash
-   git push origin v0.1.0-rc.1
+   git push origin v0.1.0-rc.2
    ```
 
-5. 等 `Release` 完成，大約 20 分鐘。剛推送時可能還查不到，過幾秒再執行一次。
+   **`Release` 完成之前，不要在 GitHub 按「Create release from tag」。** 那會先建立一個空的 release，流程的最後一步就會因為 release 已經存在而失敗。
+
+5. 等 `Release` 完成，大約 20 分鐘。剛推送時可能還查不到，過幾秒再執行一次。Mac 的工作分配不到機器時，見[流程失敗時](#流程失敗時)。
 
    ```bash
    gh run watch "$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --exit-status --interval 30 && echo success
@@ -68,35 +72,40 @@
 6. 確認結果。預期：`true`，以及[第 3 節](#3-確認-release)列出的十個檔案。
 
    ```bash
-   gh release view v0.1.0-rc.1 --json isPrerelease,assets --jq '.isPrerelease, .assets[].name'
+   gh release view v0.1.0-rc.2 --json isPrerelease,assets --jq '.isPrerelease, .assets[].name'
    ```
 
 7. 下載並核對校驗碼。預期：九行都是 `OK`。
 
    ```bash
-   gh release download v0.1.0-rc.1 --dir target/rc.1
+   gh release download v0.1.0-rc.2 --dir target/rc.2
    ```
 
    ```bash
-   (cd target/rc.1 && shasum -a 256 -c SHA256SUMS)
+   (cd target/rc.2 && shasum -a 256 -c SHA256SUMS)
    ```
 
 8. 用這些檔案做 [VERIFY.md](VERIFY.md) 第 10 部分的下載項目與第 16 部分。請用瀏覽器下載要試的那一個，系統才會像對待一般使用者一樣顯示警告。
 
-發現問題時，在 `main` 修正，再從第 2 步開始發佈 `v0.1.0-rc.2`。不要移動已經推送的標籤。要收回一個候選版時，下面的指令會刪除它的 release 與 GitHub 上的標籤；已經下載的人仍然保有檔案。
+發現問題時，在 `main` 修正，再從第 2 步開始發佈下一個編號，例如 `v0.1.0-rc.3`。不要移動已經推送的標籤。要收回一個候選版時，下面的指令會刪除它的 release 與 GitHub 上的標籤；已經下載的人仍然保有檔案。
 
 ```bash
-gh release delete v0.1.0-rc.1 --cleanup-tag
+gh release delete v0.1.0-rc.2 --cleanup-tag
 ```
 
 ## 1. 發佈之前
 
-1. 要發佈的修改都已合併進 `main` 並推送，而且[候選版](#候選版)試用過，沒有需要修正的問題。
+1. 要發佈的修改都已合併進 `main` 並推送，而且最後一個[候選版](#候選版)試用過，沒有需要修正的問題。正式版的標籤要打在**同一個 commit**。以候選版 `v0.1.0-rc.2` 為例，下面兩行必須相同：
+
+   ```bash
+   git rev-parse "v0.1.0-rc.2^{commit}" HEAD
+   ```
+
 2. 在 GitHub 的 Actions 頁面確認 `main` 最新的 commit **每一個工作**都是綠色，包含四個 `binary` 與四個 `installer` 工作。被取消的不算通過。
 3. 依 [VERIFY.md](VERIFY.md) 至少在自己的電腦做完第 14 部分（升級）與第 11 部分（自動啟動）。
-4. `CHANGELOG.md` 把 `(not released yet)` 換成日期。README「Known limitations」中的「There is no release yet」與 INSTALL.md 開頭的狀態說明也要改。
+4. `CHANGELOG.md` 這一版的標題有日期，格式是 `(2026-12-28)`。這要在最後一個候選版之前做好。
 5. 版本號在 `Cargo.toml` 的 `[workspace.package]`。這次已經是 `0.1.0`；以後更改時，執行一次 `cargo build` 更新 `Cargo.lock`，一起 commit。
-6. 提交並推送這些修改，再等一次 CI。
+6. 第 4 與第 5 步若有修改，提交並推送，等 CI 通過，再發佈一個候選版。
 
 確認標籤與版本相符，也在工作目錄乾淨的情況下檢查一次：
 
@@ -122,9 +131,9 @@ git tag -a v0.1.0 -m "rclinc 0.1.0"
 git push origin v0.1.0
 ```
 
-只推送這一個標籤。不要用 `git push --tags`，本機有許多開發時留下的標籤。
+只推送這一個標籤。不要用 `git push --tags`，本機有許多開發時留下的標籤。`Release` 完成之前，也不要在 GitHub 按「Create release from tag」，理由與候選版相同。
 
-GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五個安裝檔並各自試用一次、計算校驗碼、建立 release。標籤與版本不符時會在第一步停止，什麼都不會發佈。
+GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五個安裝檔並各自試用一次、計算校驗碼、建立 release。標籤與版本不符時會在第一步停止，什麼都不會發佈。推送標籤只會執行 `Release`；`CI` 只在推送分支與 pull request 時執行，以免兩者互相搶 Mac 的機器。
 
 ## 3. 確認 release
 
@@ -151,8 +160,10 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 
 ### 流程失敗時
 
-- **還沒有建立 release：** 可以在 Actions 頁面重新執行失敗的工作，macOS 分配不到機器時就是這樣處理。若要改程式，先刪除標籤（`git push origin :refs/tags/v0.1.0`、`git tag -d v0.1.0`），修正後從第 1 節重來。
-- **release 已經建立：** 不要更換檔案或移動標籤，因為 Homebrew 的校驗碼會對不上。把有問題的 release 標為 pre-release，修正後發佈下一個版本。
+- **Mac 的工作分配不到機器：** 等整個流程結束，在**同一次執行**按「Re-run failed jobs」。已經成功的工作會保留。不要刪除標籤，也不要重新推送。
+- **還沒有建立 release，而需要改程式：** 先刪除標籤（`git push origin :refs/tags/v0.1.0`、`git tag -d v0.1.0`），修正後從第 1 節重來。
+- **最後一步說 release 已經存在：** 有人先在 GitHub 上從標籤建立了 release。確認它是空的，在網頁上只刪除那個 release、保留標籤，再按「Re-run failed jobs」。
+- **release 已經建立而有問題：** 不要更換檔案或移動標籤，因為 Homebrew 的校驗碼會對不上。把有問題的 release 標為 pre-release，修正後發佈下一個版本。
 
 ### 圖形介面的安裝檔
 

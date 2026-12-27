@@ -4,16 +4,17 @@
 page is about installing `rclinc` alone, and about what concerns both: before an update, going
 back, and removing everything.
 
-**State:** nothing has been released yet, so the ways marked with (*) do not work before
-the first release. `cargo install` from a local copy has been tried on macOS. The Homebrew
-formula and the downloads have never been installed by anybody; the CI only builds the
-downloads and runs `rclinc --version` in them.
+**State:** `cargo install` has been tried on macOS and Linux. Nobody has tried the archives
+of a release yet; the CI builds them and runs `rclinc --version` in them. Windows support is
+experimental: it has only been tried in a virtual machine.
+
+(*) **Homebrew does not work yet, also not after a release:** the tap it needs does not exist.
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| [Homebrew](#homebrew) (*) | recommended | not tried | – |
-| [cargo install](#cargo) | yes | recommended | recommended |
-| [Download](#download) (*) | [second choice](#downloads-on-macos) | yes | yes |
+| [Homebrew](#homebrew) (*) | not yet | not yet | – |
+| [cargo install](#cargo) | recommended | recommended | recommended |
+| [Download](#download) | [second choice](#downloads-on-macos) | yes | yes |
 
 After installing, go on with the [quick start](../README.md#quick-start). When the devices
 are paired, `rclinc service install` starts the daemon at every login, and
@@ -24,8 +25,8 @@ the ways below does that for you.
 
 ## Homebrew
 
-This compiles rclinc on your computer. It needs a tap, a repository with the formula,
-which the owner of rclinc sets up with the first release:
+**This does not work yet.** It needs a tap, a repository with the formula, and the owner of
+rclinc has not set one up. Once there is one, this will compile rclinc on your computer:
 
 ```bash
 brew install vito-lin-dev/rclinc/rclinc
@@ -48,7 +49,7 @@ the Build Tools for Visual Studio, which the installer of Rust offers.
 cargo install --locked --git https://github.com/vito-lin-dev/rclinc.git rclinc-daemon
 ```
 
-Add `--tag v0.1.0` for a certain version (*). From a local copy of the source code:
+Add `--tag v0.1.0` for a certain version. From a local copy of the source code:
 
 ```bash
 cargo install --locked --path crates/rclinc-daemon
@@ -65,7 +66,7 @@ Both put the programs into `~/.cargo/bin`. `rclinc-background` is only of use on
 ## Download
 
 The [releases](https://github.com/vito-lin-dev/rclinc/releases) have one archive for each
-system (*):
+system:
 
 | System | Archive |
 | --- | --- |
@@ -99,9 +100,8 @@ built on the CI's current Ubuntu; if yours says that a version of `GLIBC` is mis
 ### Downloads on macOS
 
 The programs are not signed by Apple's standards, so macOS is expected to block them when
-they were downloaded with a browser. **A program that Homebrew or cargo compiled on your
-own computer was not downloaded, so this does not concern it.** That is why those ways come
-first.
+they were downloaded with a browser. **A program that cargo compiled on your own computer was
+not downloaded, so this does not concern it.** That is why that way comes first.
 
 To allow a blocked program ([Apple's guide](https://support.apple.com/en-us/102445)):
 
@@ -113,8 +113,10 @@ Apple warns that programs without a signature and without its check for malware 
 your computer and expose your data. Do it only if you are certain where the program comes
 from and that nobody has changed it.
 
-Nobody has tried these steps with rclinc. What the owner did see, on macOS 27.2.1 with
-Apple silicon and a program compiled on the same Mac: neither a start by hand nor one by
+Nobody has tried these steps with an archive. With the app of the candidate `v0.1.0-rc.1`, they
+worked on macOS 27.2.1, see
+[GUI.md](GUI.md#what-macos-says-about-an-app-that-is-not-signed). What the owner also saw there,
+with Apple silicon and a program compiled on the same Mac: neither a start by hand nor one by
 launchd led to a question about the firewall or the clipboard, nor did replacing the
 program by a new build, and texts travelled both ways between that Mac and a Linux computer
 in the same network. This has two limits. It is not known which of the two had opened the

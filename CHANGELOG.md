@@ -12,13 +12,15 @@ to `0.2`, but not with the third.
   `state.format-<number>.backup` next to it. An older version refuses to start with a
   newer file and leaves it as it is.
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-28)
 
 The first version with a number.
 
 - **A graphical interface** in English and Traditional Chinese: first setup, recent copies,
   devices, a check that says what to do, settings, an icon with a menu, and notifications, also
   on Windows. The installers for macOS, Windows and Linux contain the command line as well.
+- A computer that is set up already can be connected to other devices, under "Devices" in the
+  app: it leaves its devices and gets a new ID, but keeps its name and settings.
 - If the background service comes from another copy of rclinc, the app can use its own
   version instead, and keeps the identity, settings and devices. `service status` and
   `doctor` show which program starts at login.

@@ -3,9 +3,12 @@
 A window, an icon in the menu bar or taskbar, and notifications, in English and Traditional
 Chinese. It contains the command line `rclinc`, so nothing else has to be installed.
 
-**State:** new, and not released yet. Every push builds the installers, installs them on
-machines of the CI and shows each page there with made-up content. [VERIFY.md](VERIFY.md)
-(in Chinese) lists what has been tried by hand, and what has not.
+**State:** new. It has been used on real computers with macOS and with Ubuntu.
+**Windows support is experimental:** it has only been tried in a virtual machine, never on a
+physical computer. Please [report problems](https://github.com/vito-lin-dev/rclinc/issues).
+Every push builds the installers, installs them on machines of the CI and shows each page there
+with made-up content. [VERIFY.md](VERIFY.md) (in Chinese) lists what has been tried by hand, and
+what has not.
 
 ## Requirements
 
@@ -29,28 +32,42 @@ one, because GNOME prefers it. The AppImage does not contain the extension.
 
 ## Installing
 
-| File | Do this |
-| --- | --- |
-| `rclinc-<version>-mac-apple-silicon.dmg`, `…-mac-intel.dmg` | Open it and drag rclinc to Applications. **Do not start it from the disk image**: then it cannot start at login |
-| `rclinc-<version>-windows-setup.exe` | Run it. It installs for you only and needs no administrator |
-| `rclinc-<version>-linux.deb` | `sudo apt install ./rclinc-<version>-linux.deb` |
-| `rclinc-<version>-linux.AppImage` | Make it executable and start it. It cannot start at login, because it runs from another place each time |
+Download the file for your system from the
+[Releases page](https://github.com/vito-lin-dev/rclinc/releases):
 
-Until the first release, the files are attached to each successful run of the CI on
-[GitHub](https://github.com/vito-lin-dev/rclinc/actions), under "Artifacts", as
-`rclinc-installer-…`. You have to be logged in to GitHub to download them.
+| System | File | Do this |
+| --- | --- | --- |
+| macOS | `rclinc-<version>-mac-apple-silicon.dmg`, `…-mac-intel.dmg` | [See below](#what-macos-says-about-an-app-that-is-not-signed) |
+| Windows, **experimental** | `rclinc-<version>-windows-setup.exe` | Run it. It installs for you only and needs no administrator. [Windows warns](#what-windows-says-about-an-app-that-is-not-signed) |
+| Debian, Ubuntu | `rclinc-<version>-linux.deb` | `sudo apt install ./rclinc-<version>-linux.deb` |
+| Other Linux | `rclinc-<version>-linux.AppImage` | Make it executable and start it. It cannot start at login, because it runs from another place each time |
+
+To update, do the same with the newer file. The Debian package only needs one thing more if it
+has the same version number as the one that is installed, for example after a candidate:
+`sudo apt install --reinstall ./rclinc-<version>-linux.deb`.
 
 ### What macOS says about an app that is not signed
 
-The app has no certificate from Apple, so macOS refuses to open it at first. To allow it
-([Apple's guide](https://support.apple.com/en-us/102445)):
+The app has no certificate from Apple, so macOS refuses to open it at first. To install and
+allow it ([Apple's guide](https://support.apple.com/en-us/102445)):
 
-1. Try to open rclinc once, and close the message.
-2. Open System Settings, Privacy & Security, and scroll down.
-3. Click Open Anyway. The message appears again; now it can be opened.
+1. If you update rclinc, quit the one that is running first, with its icon in the menu bar.
+   Otherwise you go on seeing the window of the old version.
+2. Open the `.dmg`, drag rclinc to Applications, and eject the disk image. Do not start rclinc
+   in the window of the disk image: from there, it cannot start at login.
+3. Open rclinc from Applications. This warning appears. Choose **Done**, and **not Move to
+   Trash**, which would delete the app:
+
+   <img src="images/macos-not-opened.png" width="278" alt="The warning of macOS: “rclinc.app” Not Opened. Apple could not verify “rclinc.app” is free of malware that may harm your Mac or compromise your privacy. The blue button on top is Move to Trash, the one below it is Done.">
+
+4. Open System Settings, Privacy & Security, and scroll down. Choose **Open Anyway** next to
+   the message about rclinc, and confirm it once more.
 
 Apple warns that such an app may contain malware. Only do this if you are certain where the
 file comes from and that nobody has changed it.
+
+**Until you have allowed it, do not run the `rclinc` inside the app from a terminal.** macOS ends
+it right away and only says `Killed: 9`.
 
 Without a certificate, every version looks like a new program to macOS. After an update it may
 ask about the local network again, or no longer allow it: look at Privacy & Security, Local
@@ -62,6 +79,32 @@ Windows shows "Windows protected your PC" and only goes on after "More info" and
 ([Microsoft on this](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)).
 A company can forbid that. If Smart App Control is on, Windows 11 blocks the app and offers no
 way around it; the same applies to every other program without a signature.
+
+## Connecting a computer that is set up already
+
+A computer belongs to one group of devices, and two groups cannot be merged. So if both of your
+computers were set up as the first one, or if one of them belongs to other devices, one of
+them has to move. Do this on the one that should:
+
+1. On the computer you want to connect to, open "Devices" and choose "Add a device". It shows a
+   code with six digits.
+2. On this one, open "Devices" and choose "Connect this computer to my other devices".
+3. Read what will change, enter the code, and choose "Leave and connect". Until then, nothing
+   has changed.
+
+![The page in Chinese and English: what changes, the devices that stay behind, a field for the code, and the buttons Cancel and Leave and connect](images/connect-other-devices.jpg)
+
+- Only this computer moves. The devices it had do not come along, and no longer share anything
+  with it. They still list it: remove the old entry on one of them.
+- It gets a new ID, and its recent copies are cleared. Its name and the settings stay.
+- If the other computer is the one without other devices, it is easier the other way round:
+  choose "Add a device" here, and enter the code there.
+- A computer that was removed from your devices can come back in this way as well.
+
+This can take up to a minute. **If connecting fails, the computer has already left the devices
+it had.** The page says so, and why it failed. Get a new code and try again, or choose
+"Start with this computer" to use it as the first one of a new group. If you quit in
+between, the first setup appears the next time, and you can go on there.
 
 ## The background service
 
