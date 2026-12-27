@@ -37,7 +37,16 @@ Var RclincText
 !macroend
 
 ; Ends the interface, which could start the service again, and then the service.
+;
+; The check of Tauri comes second, for an interface that does not answer. Alone it would not be
+; enough: on Windows on ARM, the system itself keeps a program for x64 open while it runs, and
+; then that check says that there is no permission to close it.
 !macro RCLINC_STOP
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    nsExec::Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --quit'
+    Pop $RclincText
+    Sleep 1000
+  ${EndIf}
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   !insertmacro RCLINC_LOOK
   ${If} $RclincWhose != "other"

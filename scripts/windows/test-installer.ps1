@@ -14,10 +14,17 @@ function Wait-For([string]$What, [scriptblock]$Condition) {
         Start-Sleep -Milliseconds 200
     }
 }
+# `Start-Process -Wait` would also wait for the background service that the installer starts.
+function Run([string]$Program, [string]$Arguments) {
+    $process = Start-Process $Program -ArgumentList $Arguments -PassThru
+    # Without this, there is no exit code later.
+    $null = $process.Handle
+    if (-not $process.WaitForExit(120000)) { throw "$Program takes too long" }
+    if ($process.ExitCode -ne 0) { throw "$Program ends with $($process.ExitCode)" }
+}
 function Install {
     # The last option is the directory, without quotation marks even if it has spaces.
-    $process = Start-Process $Setup -ArgumentList "/S /D=$folder" -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "the installer ends with $($process.ExitCode)" }
+    Run $Setup "/S /D=$folder"
     foreach ($name in 'rclinc.exe', 'rclinc-background.exe', 'rclinc-gui.exe') {
         if (-not (Test-Path (Join-Path $folder $name))) { throw "$name is missing" }
     }
@@ -30,8 +37,7 @@ $says = & $rclinc --version | Select-Object -First 1
 if ($says -ne "rclinc $Version") { throw "unexpected version: $says" }
 
 $gui = Join-Path $folder 'rclinc-gui.exe'
-$test = Start-Process $gui -ArgumentList "--self-test --data-dir `"$data`"" -Wait -PassThru
-if ($test.ExitCode -ne 0) { throw "the self-test ends with $($test.ExitCode)" }
+Run $gui "--self-test --data-dir `"$data`""
 'the self-test is fine'
 
 # From here on with the default data directory, which only exists on this machine for this.
@@ -43,18 +49,26 @@ function Assert-Running([string]$When) {
     if (-not ($state.installed -and $state.running)) { throw "the service does not run $When" }
 }
 function Uninstall([string]$Arguments) {
-    $program = Join-Path $folder 'uninstall.exe'
-    $process = Start-Process $program -ArgumentList $Arguments -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "the uninstaller ends with $($process.ExitCode)" }
+    Run (Join-Path $folder 'uninstall.exe') $Arguments
     # It may copy itself elsewhere and go on there.
     Wait-For 'removing the programs' { -not (Test-Path $rclinc) }
 }
+
+# Nothing here may use the public servers.
+$settings = New-Item -ItemType Directory -Force (Join-Path $env:LOCALAPPDATA 'rclinc\data')
+$local = "[discovery]`ndns = false`n[relay]`nmode = `"disabled`"`n"
+[IO.File]::WriteAllText((Join-Path $settings 'config.toml'), $local)
 
 & $rclinc service install
 if ($LASTEXITCODE -ne 0) { throw 'the service cannot be set up' }
 Set-ItemProperty $run $interface "`"$gui`" --background"
 $entry = Get-Entry rclinc
+$open = Start-Process $gui -ArgumentList '--background' -PassThru
+$lock = Join-Path $settings 'gui\lock'
+Wait-For 'starting the interface' { $open.HasExited -or (Test-Path $lock) }
+if ($open.HasExited) { throw "the interface ends with $($open.ExitCode)" }
 Install
+if (-not $open.HasExited) { throw 'the interface was not closed for the update' }
 if ((Get-Entry rclinc) -ne $entry) { throw 'installing again has changed the service' }
 Assert-Running 'after installing again'
 'installing again keeps the service'

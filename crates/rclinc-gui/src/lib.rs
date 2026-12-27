@@ -25,7 +25,7 @@ use rclinc_ui_model::{Action, Fields, Input};
 use tauri::{App, AppHandle, RunEvent, Runtime, WindowEvent};
 
 pub use driver::{Driver, Inbox, Inputs, Stage, channel, knows_closing};
-pub use instance::{Instance, claim};
+pub use instance::{Instance, Wish, claim, quit};
 pub use keeper::{Keeper, OpenAtLogin};
 pub use screen::{Report, Screen};
 use self_test::SelfTest;
@@ -48,6 +48,10 @@ struct Arguments {
     #[arg(long)]
     background: bool,
 
+    /// End the one that is open, if there is one, and wait until it has. For installers.
+    #[arg(long, conflicts_with_all = ["background", "self_test"])]
+    quit: bool,
+
     /// Show every screen with made-up content, check what can be read on it, and end. Needs
     /// `--data-dir`, starts no service and shows no icon.
     #[arg(long, requires = "data_dir", conflicts_with = "background")]
@@ -64,6 +68,9 @@ pub fn main() -> anyhow::Result<()> {
     let data_dir = data_dir.context("cannot determine the data directory; use --data-dir")?;
     let directory = data_dir.join(DIRECTORY);
 
+    if arguments.quit {
+        return tauri::async_runtime::block_on(quit(&directory));
+    }
     let instance = tauri::async_runtime::block_on(claim(&directory))?;
     let Instance::First(instance) = instance else {
         return Ok(());
@@ -110,8 +117,11 @@ pub fn main() -> anyhow::Result<()> {
     ));
     let visits = inputs.clone();
     tauri::async_runtime::spawn(async move {
-        while instance.next_visit().await.is_ok() {
-            visits.send(Input::Visited);
+        while let Ok(wish) = instance.next_visit().await {
+            visits.send(match wish {
+                Wish::Open => Input::Visited,
+                Wish::Quit => Input::Act(Action::Quit, Fields::new()),
+            });
         }
     });
     let code = app.run_return(move |_, event| match event {
