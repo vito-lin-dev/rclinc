@@ -25,6 +25,7 @@ use rclinc_core::{
     display::harmless, parse_address,
 };
 use rclinc_net::{NetConfig, PublicDns};
+use rclinc_update::{Checker, Version};
 use tracing_subscriber::{
     fmt::writer::BoxMakeWriter, layer::SubscriberExt, util::SubscriberInitExt,
 };
@@ -44,7 +45,7 @@ use crate::{
     repetition::Repetitions,
     reset::{CONFIRMATION, Reset},
     rotation::LogFile,
-    service,
+    service, update,
 };
 
 /// Share the text clipboard between your own computers.
@@ -179,6 +180,17 @@ enum Subcommands {
         /// Only show a notification, to see whether they reach you.
         #[arg(long, conflicts_with_all = ["json", "redact"])]
         notify: bool,
+    },
+    /// Ask GitHub whether there is a newer version. Nothing is downloaded or installed.
+    ///
+    /// Only the version of this program is sent. The daemon never does this by itself.
+    CheckUpdate {
+        /// Print one JSON object instead, as described in docs/JSON.md.
+        #[arg(long)]
+        json: bool,
+        /// Only for tests: compare as if this program had another version.
+        #[arg(long, value_name = "VERSION")]
+        as_version: Option<Version>,
     },
     /// Show recent events.
     Events {
@@ -351,6 +363,10 @@ pub fn main() -> anyhow::Result<()> {
             Subcommands::Pick => choose(&data_dir).await,
             Subcommands::Doctor { notify: true, .. } => show_test_notice().await,
             Subcommands::Doctor { json, redact, .. } => diagnose(&data_dir, json, redact).await,
+            Subcommands::CheckUpdate { json, as_version } => {
+                let own = as_version.unwrap_or_else(Version::own);
+                write_out(&update::check(&Checker::default(), own, json).await?)
+            }
             Subcommands::Service { command } => {
                 write_out(&serve(&data_dir, is_default, command).await?)
             }
@@ -536,7 +552,7 @@ async fn serve(
 }
 
 /// Translates everything that is a single request, which `daemon`, `pick`, `service`,
-/// `reset` and `pair start` are not.
+/// `check-update`, `reset` and `pair start` are not.
 fn into_request(command: Subcommands) -> anyhow::Result<Request> {
     Ok(match command {
         Subcommands::Init { name } => Request::Command(Command::Init {
@@ -546,6 +562,7 @@ fn into_request(command: Subcommands) -> anyhow::Result<Request> {
         Subcommands::Daemon
         | Subcommands::Pick
         | Subcommands::Doctor { .. }
+        | Subcommands::CheckUpdate { .. }
         | Subcommands::Reset { .. }
         | Subcommands::Service { .. }
         | Subcommands::Id { addr: false } => Request::Id,

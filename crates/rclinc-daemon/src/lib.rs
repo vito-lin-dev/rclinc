@@ -24,6 +24,7 @@ mod reset;
 mod rotation;
 mod service;
 mod subscribers;
+mod update;
 mod versions;
 
 pub use config::Config;

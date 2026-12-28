@@ -27,6 +27,7 @@ rclinc-client = { workspace = true, features = ["connection"] }
 rclinc-clipboard.workspace = true
 rclinc-core.workspace = true
 rclinc-net.workspace = true
+rclinc-update = { workspace = true, features = ["request"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -40,4 +41,5 @@ zeroize.workspace = true
 [dev-dependencies]
 iroh.workspace = true
 rclinc-ui-model.workspace = true
+rclinc-update = { workspace = true, features = ["fake"] }
 tokio = { workspace = true, features = ["process"] }

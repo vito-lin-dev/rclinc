@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use rclinc_core::{Direction, Pause, VersionGap};
+use rclinc_update::{DOWNLOADS, Version};
 use serde_json::{Value, json};
 
 use crate::control::{
@@ -41,6 +42,17 @@ pub(crate) fn from_findings(findings: &[Finding]) -> Value {
         })
     };
     json!({ "schema": SCHEMA, "checks": list(findings, check) })
+}
+
+/// Answer to `rclinc check-update`.
+pub(crate) fn update(current: Version, latest: Option<Version>) -> Value {
+    json!({
+        "schema": SCHEMA,
+        "current": current.to_string(),
+        "latest": latest.map(|version| version.to_string()),
+        "update_available": latest.is_some_and(|latest| latest > current),
+        "download": DOWNLOADS,
+    })
 }
 
 /// Answer to `rclinc service status`.
@@ -431,6 +443,9 @@ mod tests {
         let service = service(&AtLogin::Other("/bin/rclinc".into()), false);
         assert_eq!(service["starts_this_program"], json!(false));
         names(&service, &mut found);
+        let update = update(Version::own(), None);
+        assert_eq!(update["latest"], Value::Null);
+        names(&update, &mut found);
         let document = include_str!("../../../docs/JSON.md");
         let rows = document.lines().filter_map(|line| line.strip_prefix("| `"));
         let described: BTreeSet<_> = rows

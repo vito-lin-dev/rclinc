@@ -1,7 +1,7 @@
 # JSON output
 
-`rclinc status`, `peers`, `history`, `events`, `doctor` and `service status` accept `--json`. They
-then print one JSON object on a single line instead of the text for people.
+`rclinc status`, `peers`, `history`, `events`, `doctor`, `check-update` and `service status` accept
+`--json`. They then print one JSON object on a single line instead of the text for people.
 
 ```bash
 rclinc status --json
@@ -135,6 +135,17 @@ the command then ends with exit code 1. Each check:
 | `running` | boolean | Whether a daemon answers, no matter how it was started |
 | `starts` | string | The program that the service starts. Missing if there is no service, or if somebody wrote its settings by hand in a way that rclinc cannot read |
 | `starts_this_program` | boolean | Whether that is the program you have just run, and not another copy. Missing together with `starts` |
+
+## `rclinc check-update --json`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `current` | string | The version of this program, or the one given with `--as-version` |
+| `latest` | string or null | The newest release; `null` if it has no version number such as `0.1.1` |
+| `update_available` | boolean | Whether `latest` is newer than `current` |
+| `download` | string | Where to get it. Always the same address |
+
+If GitHub does not answer, the command fails and says why.
 
 ## Redacted reports
 

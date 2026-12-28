@@ -3195,6 +3195,7 @@ dependencies = [
  "rclinc-core",
  "rclinc-net",
  "rclinc-ui-model",
+ "rclinc-update",
  "serde",
  "serde_json",
  "tempfile",
@@ -3228,9 +3229,22 @@ version = "0.1.1"
 dependencies = [
  "rclinc-client",
  "rclinc-core",
+ "rclinc-update",
  "serde",
  "serde_json",
  "toml_edit 0.23.10+spec-1.0.0",
+]
+
+[[package]]
+name = "rclinc-update"
+version = "0.1.1"
+dependencies = [
+ "rclinc-update",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]
