@@ -6,15 +6,15 @@
 
 ## 數量
 
-CI 執行編號 52070632077，「Tests」步驟：
+CI 執行編號 52278719392，「Tests」步驟：
 
 | 平台 | 執行 | 預設忽略 | 合計 |
 | --- | --- | --- | --- |
-| macOS | 436 | 9 | 445 |
-| Linux | 433 | 11 | 444 |
-| Windows | 416 | 12 | 428 |
+| macOS | 454 | 9 | 463 |
+| Linux | 451 | 11 | 462 |
+| Windows | 434 | 12 | 446 |
 
-三個平台合起來有 455 項不同的測試，420 項在每個平台都存在，其餘 35 項如下。
+三個平台合起來有 473 項不同的測試，438 項在每個平台都存在，其餘 35 項如下。
 
 ## 沒有在三個平台都執行的測試
 
@@ -85,21 +85,22 @@ CI 執行編號 52070632077，「Tests」步驟：
 | `the_service_starts_and_stops_the_daemon` | 會改變這台電腦登入時啟動的程式 | 三個平台的 CI，每次推送都執行（「Real service」步驟） |
 | `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 會取代桌面接收通知 | Linux 的 CI，在獨立的 D-Bus 上（「Notifications」步驟） |
 | `a_wrong_address_can_be_corrected`、`a_wrong_address_does_not_keep_a_device_from_being_found` | 各要一分多鐘 | 開發機（macOS） |
+| 圖形介面的 `the_interface_finds_other_devices_right_after_the_start` | 需要 multicast | 開發機（macOS），以 `scripts/check-multicast.sh` 執行。CI 的日誌也顯示 `ok`，但那裡只印出「skipped」就結束，沒有測試任何東西 |
 | `devices_find_each_other_through_mdns`、`a_code_is_enough_to_find_the_right_device`、`three_devices_from_pairing_to_revocation` | 需要 multicast | 第二階段在開發機（macOS）以 `scripts/check-multicast.sh` 執行過。沒有在 Linux 與 Windows 上執行過 |
 
 GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行過。
 
 ### 圖形介面
 
-圖形介面是獨立的工作區，測試不在上面的數字內。`scripts/check-gui.sh` 執行 21 項，三個平台的 CI 在每次推送都執行，結果相同；另有 1 項只在 CI 執行：
+圖形介面是獨立的工作區，測試不在上面的數字內。`scripts/check-gui.sh` 執行 24 項，三個平台的 CI 在每次推送都執行，結果相同；另有 2 項只在 CI 執行，1 項需要 multicast，只在開發機執行（見上表）：
 
 | 測試 | 內容 |
 | --- | --- |
-| `tests/driver.rs`（7 項） | 以 Tauri 的模擬環境執行整個程式，只是沒有網頁。其中 2 項使用真正的 `rclinc`：由圖形介面啟動 daemon，以及圖形介面失敗時不留下 daemon |
+| `tests/driver.rs`（10 項） | 以 Tauri 的模擬環境執行整個程式，只是沒有網頁。其中 5 項使用真正的 `rclinc`：由圖形介面啟動 daemon、圖形介面失敗時不留下 daemon，以及把使用中的電腦連接到其他裝置（正常流程、錯誤的配對碼之後再試、途中結束程式） |
 | `tests/security.rs`（6 項） | S20 到 S22 中不需要視窗就能檢查的部分 |
 | `tests/instance.rs` 與程式內的測試（6 項） | 第二次開啟時叫出原本的視窗、由安裝程式結束開著的視窗、暫存位置的判斷、通知的文字 |
 | `tests/window.rs`（2 項） | 自我測試不使用預設的資料目錄。另一項預設忽略（「needs a screen」）：在真正的視窗中顯示每個畫面的兩種語言，讀回文字比對。Linux 上使用虛擬螢幕 |
-| `the_switch_in_the_settings_changes_what_starts_at_login` | 會改變這台電腦登入時啟動的程式，只在三個平台的 CI 執行（「Real service」步驟） |
+| `the_switch_in_the_settings_changes_what_starts_at_login`、`the_switch_from_another_copy_keeps_this_device` | 會改變這台電腦登入時啟動的程式，只在三個平台的 CI 執行（「Real service」步驟） |
 
 安裝檔由 `scripts/test-package-gui.sh` 測試，只在 CI 執行：
 
