@@ -144,7 +144,8 @@ mod tests {
         }
         uses.sort_unstable();
         assert_eq!(uses, ["cli.rs", "json.rs", "update.rs"]);
-        let commands = include_str!("cli.rs");
+        // Git may have written it with the line endings of Windows.
+        let commands = include_str!("cli.rs").replace('\r', "");
         assert_eq!(commands.matches("update::check(").count(), 1);
         let (_, daemon) = commands.split_once("async fn run_daemon(").unwrap();
         let (daemon, _) = daemon.split_once("\n}\n").unwrap();
