@@ -677,3 +677,21 @@ runs on the CI, still expected the complete log.
 - The self-test of the window sometimes did not end on macOS. The page said that it was hidden:
   macOS had stopped it because other windows covered it. With the page kept awake, 567 runs in a
   row ended well. Before, 5 of about 520 did not.
+
+## H5 Homebrew and the site
+
+- A workflow of its own installs, tests and audits the formula on a Mac, but only if the formula or
+  its scripts have changed, or when it is started by hand. Without a tag `v<version>`, the part with
+  the released version is skipped and says why. A second part tries the formula with the source
+  code of the commit.
+- `site/` has a page in English and one in Traditional Chinese with the same structure, plain HTML
+  and CSS. `scripts/check-site.py` checks the elements, all links and that nothing comes from
+  elsewhere; `scripts/test-scripts.sh` damages a copy in eleven ways, and each is found. The parser
+  `html5ever`, used once, found no mistake either.
+- At 360 and 1280 pixels, both pages are exactly as wide as the window.
+- `pages.yml` publishes `site/` from `main`. It has never run.
+- A test of the interface once hung on Windows, for 43 minutes until the run was stopped. The test
+  ended its stand-in for the background service in the middle of an answer, and Windows closes a
+  pipe only after the other side has read everything. This explanation comes from the log and the
+  source code of the library; it was not repeated on purpose. The stand-in now finishes its
+  answers first.

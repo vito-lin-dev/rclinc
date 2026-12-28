@@ -789,3 +789,13 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   ended.
 - **The test of the doctor contains the program.** Its executable starts itself again as `rclinc`, so
   that both sides are the same build whatever happens in the repository meanwhile.
+- **The formula is also tried with the source code of the commit.** There is no tag for it yet, so
+  otherwise nobody would know whether it works at all. It is a job of its own and does not say
+  that the released version works.
+- **Whether there is a version to install is looked up on Linux.** So a missing tag costs no machine
+  with macOS, and GitHub shows the job with the released version as skipped, not as passed.
+- **`scripts/check-site.py` only knows the elements and attributes that the site uses.** A list of
+  what is allowed cannot overlook a new way to load something. A rule in the pages also tells the
+  browser to load nothing from elsewhere.
+- **The site only links to the project on GitHub**, and has no address of its own anywhere, since
+  nobody has published it yet.
