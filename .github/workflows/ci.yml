@@ -77,6 +77,23 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: scripts/check-extension.sh
 
+  # Whether this version still understands a released one, which others may keep for a long
+  # time. docs/RELEASING.md says when to change the tag.
+  interop:
+    name: together with an older version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OLD_VERSION: v0.1.0-rc.2
+    steps:
+      - uses: actions/checkout@v6
+      - name: Get the older version
+        run: git fetch --depth=1 origin "refs/tags/$OLD_VERSION:refs/tags/$OLD_VERSION"
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Pair, copy, clear and revoke, with either version as the first
+        run: scripts/interop.sh "$OLD_VERSION"
+
   # The graphical interface, in a job of its own: the one above proves that the command line
   # needs none of what is installed here (D56).
   gui:

@@ -624,3 +624,12 @@ runs on the CI, still expected the complete log.
   451 and 11, Windows 434 and 12. In addition 27 passed and 9 ignored for the graphical
   interface on each of them.
 - The version is `0.1.1`.
+
+## H1 Tests between versions
+
+- `scripts/interop.sh <tag> [old|new]` builds a released version next to this one and lets two
+  real daemons pair, exchange texts, clear and revoke. Without the second word, each version
+  founds a group once. A job of the CI runs it on Linux.
+- Against `v0.1.0-rc.2`, both roles passed. After `ItemPush` and `ClearHistory` had changed places
+  in the messages of the new version, the script failed; with the right order it passed again.
+- It leaves no process, no directory and no change of the repository behind.
