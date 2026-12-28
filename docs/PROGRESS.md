@@ -400,7 +400,7 @@ handled:
   Windows. GitHub had no machine for the two builds on macOS and cancelled them. The same
   script built and ran both on the development machine, the one for Intel with Rosetta.
   In run 51773877225, for the first push of R7, all four builds passed.
-- Never run: the formula, and the workflow for releases.
+- Never run by then: the formula, and the workflow for releases.
 - The ninth problem of the review was here: with the line ends of Windows, the script found
   no version. It was corrected before the first push.
 
@@ -600,4 +600,16 @@ runs on the CI, still expected the complete log.
 - The texts about public servers, the firewall of Windows and being found from other networks
   say what is really the case. The words for Windows were compared with its question in the
   virtual machine.
-- Tags like `v0.1.0-rc.1` pass the check and become pre-releases. The workflow has never run.
+- Tags like `v0.1.0-rc.1` pass the check and become pre-releases. The workflow had not run by then.
+
+## Release 0.1.0
+
+- The owner published the candidate `v0.1.0-rc.1` from `b04dcd7` on 2026-12-27, and used it on macOS
+  and Ubuntu. The first run of the workflow did not finish; it did after the failed jobs had run
+  again.
+- "Devices" can connect a computer in use to other devices. It gets a new identity and joins
+  with the code; nothing changes until the code is there. Tests move a device between two
+  groups of real background services and check that texts travel both ways.
+- The guides start from the Releases page, show the warning of macOS and call Windows
+  experimental. The page of a release says which file is for which system.
+- The CI no longer runs for tags. [REPORT-release.md](REPORT-release.md) has the results.
