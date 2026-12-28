@@ -26,6 +26,9 @@ It works together with 0.1.0: the protocols and the `state` file are the same.
   showing its window. If that does not work, the app says what to do.
 - The app says so if it was opened from the disk image, or from where macOS runs a downloaded
   app, because it cannot start at login from there.
+- If two devices connected to each other at the same moment, one of them could report a wrong
+  "unexpected message" and connect again a second later. 0.1.1 no longer causes this. A device
+  with 0.1.0 still can.
 - **Before you go back to 0.1.0,** turn "Look for new versions automatically" on again. See
   `docs/INSTALL.md`.
 

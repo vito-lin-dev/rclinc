@@ -11,10 +11,10 @@ use iroh::{
 };
 use rclinc_core::{ClipText, Command, DeviceId, Event, GroupStatus, PeerAddr, SYNC_ALPN};
 use rclinc_net::{
-    EndpointAddr, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
+    EndpointAddr, Events, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
 };
 use support::{Node, PATIENCE, drive, join, key};
-use tokio::{sync::mpsc, time::timeout};
+use tokio::time::timeout;
 
 /// Two devices of one group, connected and settled.
 async fn pair() -> (Node, Node) {
@@ -209,11 +209,11 @@ async fn dial(lookup: MemoryLookup, address: SocketAddr) -> Running {
     (network, events)
 }
 
-async fn next_event(events: &mut mpsc::Receiver<NetEvent>) -> NetEvent {
+async fn next_event(events: &mut Events) -> NetEvent {
     timeout(PATIENCE, events.recv()).await.unwrap().unwrap()
 }
 
-type Running = (Network, mpsc::Receiver<NetEvent>);
+type Running = (Network, Events);
 
 /// The devices 1 and 3, both waiting for device 2. Only the first is the right one.
 async fn targets() -> (Running, Running) {

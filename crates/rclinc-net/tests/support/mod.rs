@@ -7,8 +7,8 @@ use std::time::Duration;
 use rclinc_core::{
     Action, Command, DeviceKey, DeviceName, Engine, Event, GroupStatus, Input, PersistentState,
 };
-use rclinc_net::{MemoryLookup, NetConfig, NetEvent, Network, Peers};
-use tokio::{sync::mpsc, time::timeout};
+use rclinc_net::{Events, MemoryLookup, NetConfig, NetEvent, Network, Peers};
+use tokio::time::timeout;
 
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -24,7 +24,7 @@ pub fn name(n: u8) -> DeviceName {
 pub struct Node {
     pub engine: Engine,
     pub network: Network,
-    pub events: mpsc::Receiver<NetEvent>,
+    pub events: Events,
     pub log: Vec<Event>,
     pub clipboard: Vec<String>,
 }
@@ -37,7 +37,7 @@ impl Node {
         Self::with_network(n, network, events)
     }
 
-    pub fn with_network(n: u8, network: Network, events: mpsc::Receiver<NetEvent>) -> Self {
+    pub fn with_network(n: u8, network: Network, events: Events) -> Self {
         Self {
             engine: Engine::new(key(n), PersistentState::new(name(n))).unwrap(),
             network,

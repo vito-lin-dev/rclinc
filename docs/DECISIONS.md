@@ -799,3 +799,10 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   browser to load nothing from elsewhere.
 - **The site only links to the project on GitHub**, and has no address of its own anywhere, since
   nobody has published it yet.
+- **What the engine sends is dropped if it has not heard of the current connection yet.** The network
+  counts the connections that the consumer of its events does not know. Numbers in every event and
+  command would do the same with a wider interface.
+- **`scripts/interop.sh` stays strict about "unexpected message",** although 0.1.0 can still cause it
+  when both sides connect at the same moment. An exception could hide the same mistake in the new
+  version. It was seen once in eight runs on CI, caused by the new version before it was corrected, and
+  never in 161 runs of the same program on the development machine.

@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -60,6 +60,7 @@ pub(crate) struct Registry {
     connected: watch::Sender<BTreeSet<DeviceId>>,
     events: mpsc::Sender<NetEvent>,
     next_id: AtomicU64,
+    unheard: Arc<Unheard>,
     /// When iroh will have forgotten a wrong address of a device.
     forgotten: Mutex<BTreeMap<DeviceId, Instant>>,
 }
@@ -72,6 +73,7 @@ impl Registry {
             connected: watch::Sender::default(),
             events,
             next_id: AtomicU64::new(0),
+            unheard: Arc::default(),
             forgotten: Mutex::default(),
         }
     }
@@ -109,6 +111,8 @@ impl Registry {
             // Dropping the old queue tells the old connection to close.
             permits.next()?.send(NetEvent::Disconnected(peer));
         }
+        // Counted first, because the consumer may hear of it at once.
+        self.unheard.announce(peer);
         permits.next()?.send(NetEvent::Connected(peer));
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, queue) = mpsc::channel(QUEUE_LENGTH);
@@ -185,10 +189,20 @@ impl Registry {
         let _ = self.events.send(event).await;
     }
 
+    /// Queues work from the consumer of the events. As long as it has not heard of the current
+    /// connection, it means an earlier one, and the work is dropped: on the new connection, it
+    /// would arrive before the `Hello`, which breaks the protocol.
+    pub(crate) fn answer(&self, peer: DeviceId, work: Outgoing) {
+        // No connection can be registered between the look and the queueing.
+        let mut current = self.lock();
+        if !self.unheard.contains(peer) {
+            Self::queue(&mut current, peer, work);
+        }
+    }
+
     /// Queues work for the connection to `peer`. A connection whose queue is
     /// full is given up.
-    pub(crate) fn queue(&self, peer: DeviceId, work: Outgoing) {
-        let mut current = self.lock();
+    fn queue(current: &mut BTreeMap<DeviceId, Current>, peer: DeviceId, work: Outgoing) {
         let Some(connection) = current.get_mut(&peer) else {
             return;
         };
@@ -207,9 +221,10 @@ impl Registry {
 
     /// Asks all connections to say goodbye.
     pub(crate) fn close_all(&self, reason: ByeReason) {
-        let peers: Vec<_> = self.lock().keys().copied().collect();
+        let mut current = self.lock();
+        let peers: Vec<_> = current.keys().copied().collect();
         for peer in peers {
-            self.queue(peer, Outgoing::Close(reason));
+            Self::queue(&mut current, peer, Outgoing::Close(reason));
         }
     }
 
@@ -223,6 +238,72 @@ impl Registry {
     pub(crate) async fn all_disconnected(&self) {
         let mut connected = self.connected.subscribe();
         let _ = connected.wait_for(BTreeSet::is_empty).await;
+    }
+}
+
+/// How many connections of each device were announced to a consumer that has not heard of them
+/// yet.
+#[derive(Debug, Default)]
+struct Unheard(Mutex<BTreeMap<DeviceId, usize>>);
+
+impl Unheard {
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<DeviceId, usize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn announce(&self, peer: DeviceId) {
+        *self.lock().entry(peer).or_default() += 1;
+    }
+
+    fn contains(&self, peer: DeviceId) -> bool {
+        self.lock().contains_key(&peer)
+    }
+
+    /// Notes that the consumer has received `event`.
+    fn hear(&self, event: &NetEvent) {
+        let NetEvent::Connected(peer) = event else {
+            return;
+        };
+        let mut counts = self.lock();
+        if let Some(count) = counts.get_mut(peer) {
+            *count -= 1;
+            if *count == 0 {
+                counts.remove(peer);
+            }
+        }
+    }
+}
+
+/// The events of a [`Network`](crate::Network), in order.
+#[derive(Debug)]
+pub struct Events {
+    receiver: mpsc::Receiver<NetEvent>,
+    // Not the registry: it holds a sender, and the events would never end.
+    unheard: Arc<Unheard>,
+}
+
+impl Events {
+    pub(crate) fn new(receiver: mpsc::Receiver<NetEvent>, registry: &Registry) -> Self {
+        let unheard = registry.unheard.clone();
+        Self { receiver, unheard }
+    }
+
+    /// Waits for the next event; `None` after the network was shut down. Nothing is lost if the
+    /// future is dropped.
+    ///
+    /// What is sent to a device is meant for the connection that was reported last. If there is
+    /// a newer one by then, it is dropped.
+    pub async fn recv(&mut self) -> Option<NetEvent> {
+        let event = self.receiver.recv().await?;
+        self.unheard.hear(&event);
+        Some(event)
+    }
+
+    /// The next event, if it is there already.
+    pub fn try_recv(&mut self) -> Result<NetEvent, mpsc::error::TryRecvError> {
+        let event = self.receiver.try_recv()?;
+        self.unheard.hear(&event);
+        Ok(event)
     }
 }
 
@@ -267,6 +348,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answer_does_not_go_to_a_later_connection() {
+        let (sender, receiver) = mpsc::channel(16);
+        let registry = Registry::new(SMALL, sender);
+        let mut events = Events::new(receiver, &registry);
+        let answer = || Outgoing::Message(Message::HistoryItems(Vec::new()));
+
+        let mut first = registry.register(LARGE, LARGE, None).await.unwrap();
+        assert_eq!(events.recv().await, Some(NetEvent::Connected(LARGE)));
+        registry.answer(LARGE, answer());
+        assert!(first.queue.try_recv().is_ok());
+
+        // Two more connections, one of which has ended, before the consumer looks again.
+        let second = registry.register(LARGE, SMALL, None).await.unwrap();
+        registry.unregister(second).await;
+        let mut third = registry.register(LARGE, SMALL, None).await.unwrap();
+        for event in [
+            NetEvent::Disconnected(LARGE),
+            NetEvent::Connected(LARGE),
+            NetEvent::Disconnected(LARGE),
+            NetEvent::Connected(LARGE),
+        ] {
+            registry.answer(LARGE, answer());
+            registry.answer(LARGE, Outgoing::Close(ByeReason::ProtocolError));
+            assert!(third.queue.try_recv().is_err(), "before {event:?}");
+            assert_eq!(events.recv().await, Some(event));
+        }
+        registry.answer(LARGE, answer());
+        assert!(third.queue.try_recv().is_ok());
+    }
+
+    #[tokio::test]
+    async fn everyone_is_told_of_the_end_even_before_the_consumer_knows_them() {
+        let (sender, _events) = mpsc::channel(16);
+        let registry = Registry::new(SMALL, sender);
+        let mut connection = registry.register(LARGE, SMALL, None).await.unwrap();
+        registry.close_all(ByeReason::Shutdown);
+        let work = connection.queue.try_recv();
+        assert!(matches!(work, Ok(Outgoing::Close(ByeReason::Shutdown))));
+    }
+
+    #[tokio::test]
     async fn the_losing_duplicate_leaves_no_trace() {
         let (sender, mut events) = mpsc::channel(16);
         let registry = Registry::new(SMALL, sender);
@@ -277,11 +399,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_connection_that_cannot_keep_up_is_closed() {
-        let (sender, _events) = mpsc::channel(16);
+        let (sender, receiver) = mpsc::channel(16);
         let registry = Registry::new(SMALL, sender);
+        let mut events = Events::new(receiver, &registry);
         let mut slow = registry.register(LARGE, SMALL, None).await.unwrap();
+        assert_eq!(events.recv().await, Some(NetEvent::Connected(LARGE)));
         for _ in 0..=QUEUE_LENGTH {
-            registry.queue(LARGE, Outgoing::Message(Message::HistoryItems(Vec::new())));
+            registry.answer(LARGE, Outgoing::Message(Message::HistoryItems(Vec::new())));
         }
         let mut delivered = 0;
         while slow.queue.recv().await.is_some() {

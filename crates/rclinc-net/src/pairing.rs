@@ -450,9 +450,7 @@ mod tests {
     use rclinc_core::DeviceKey;
 
     use super::*;
-    use crate::{MemoryLookup, NetConfig, Network, generate_key};
-
-    type Events = mpsc::Receiver<NetEvent>;
+    use crate::{Events, MemoryLookup, NetConfig, Network, generate_key};
 
     async fn sponsor(lookup: &MemoryLookup) -> (DeviceId, Network, Events) {
         let key = generate_key();

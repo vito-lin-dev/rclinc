@@ -4,15 +4,15 @@
 use std::time::Duration;
 
 use rclinc_core::{DeviceId, DeviceName, PairingCode, PairingError, PeerAddr};
-use rclinc_net::{JoinError, MemoryLookup, NetConfig, NetEvent, Network, generate_key};
-use tokio::{sync::mpsc, time::timeout};
+use rclinc_net::{Events, JoinError, MemoryLookup, NetConfig, NetEvent, Network, generate_key};
+use tokio::time::timeout;
 
 const PATIENCE: Duration = Duration::from_secs(30);
 
 struct Node {
     id: DeviceId,
     network: Network,
-    events: mpsc::Receiver<NetEvent>,
+    events: Events,
 }
 
 impl Node {

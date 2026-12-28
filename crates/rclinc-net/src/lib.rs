@@ -27,3 +27,4 @@ pub use network::{NetEvent, Network, Peers, generate_key};
 pub use pairing::JoinError;
 pub use path::{PathKind, PeerPath};
 pub use publishing::PublicDns;
+pub use registry::Events;

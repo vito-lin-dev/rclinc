@@ -32,7 +32,7 @@ use crate::{
     gate::{Gate, GateHook},
     pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
     path::PeerPath,
-    registry::{Outgoing, Registry},
+    registry::{Events, Outgoing, Registry},
 };
 
 /// Events that may wait for the consumer before the network slows down.
@@ -129,10 +129,7 @@ pub struct Network {
 impl Network {
     /// Starts the endpoint. It talks to nobody until [`Network::set_peers`] is
     /// called. Does not wait for a relay, so it also starts offline.
-    pub async fn start(
-        key: &DeviceKey,
-        config: &NetConfig,
-    ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
+    pub async fn start(key: &DeviceKey, config: &NetConfig) -> Result<(Self, Events), NetError> {
         Self::start_endpoint(key, config, config.endpoint(key)?).await
     }
 
@@ -141,8 +138,8 @@ impl Network {
         key: &DeviceKey,
         config: &NetConfig,
         endpoint: Builder,
-    ) -> Result<(Self, mpsc::Receiver<NetEvent>), NetError> {
-        let (sender, events) = mpsc::channel(EVENT_QUEUE_LENGTH);
+    ) -> Result<(Self, Events), NetError> {
+        let (sender, receiver) = mpsc::channel(EVENT_QUEUE_LENGTH);
         let gate = Gate::default();
         let sponsor = Sponsor::default();
         let hook = GateHook {
@@ -181,6 +178,7 @@ impl Network {
             .accept(SYNC_ALPN, handler)
             .accept(PAIR_ALPN, pairing_handler)
             .spawn();
+        let events = Events::new(receiver, &registry);
         let network = Self {
             router,
             registry,
@@ -266,14 +264,15 @@ impl Network {
         self.registry.path(peer)
     }
 
-    /// Queues a message for a connected device; otherwise it is dropped.
+    /// Queues a message for a connected device. It is dropped if the connection reported last by
+    /// [`Events::recv`] is gone.
     pub fn send(&self, to: DeviceId, message: Message) {
-        self.registry.queue(to, Outgoing::Message(message));
+        self.registry.answer(to, Outgoing::Message(message));
     }
 
     /// Delivers everything queued so far, says goodbye and disconnects.
     pub fn disconnect(&self, peer: DeviceId, reason: ByeReason) {
-        self.registry.queue(peer, Outgoing::Close(reason));
+        self.registry.answer(peer, Outgoing::Close(reason));
     }
 
     /// Lets one new device pair with the returned code during the next minutes.

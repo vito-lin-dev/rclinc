@@ -229,6 +229,10 @@ decide with the same function, without talking about it:
 The losing connection is closed with code 2, without a `Bye`. The dialer of a connection
 closed this way tries again after one second if there is no connection by then.
 
+Nothing that was meant for the losing connection may go to the other one, where it could arrive
+before the `Hello`. Until 0.1.0, this could happen. The other side then closes the connection
+because of an unexpected message, and both connect again after a second.
+
 ### Closing and dialing again
 
 | Code | Meaning |

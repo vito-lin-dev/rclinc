@@ -17,7 +17,9 @@ use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
     Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity, VersionGap,
 };
-use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers, RelayChoice};
+use rclinc_net::{
+    EndpointAddr, Events, JoinError, NetConfig, NetEvent, Network, Peers, RelayChoice,
+};
 use tokio::{
     sync::{mpsc, oneshot},
     task::{JoinError as JoinTaskError, JoinHandle, JoinSet},
@@ -260,7 +262,7 @@ impl Sponsoring {
 impl Running {
     async fn run(
         mut self,
-        mut net_events: mpsc::Receiver<NetEvent>,
+        mut net_events: Events,
         mut changes: mpsc::UnboundedReceiver<FromClipboard>,
         mut requests: mpsc::Receiver<PendingRequest>,
         mut stopped: oneshot::Receiver<()>,
