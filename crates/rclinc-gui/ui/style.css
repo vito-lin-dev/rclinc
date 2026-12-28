@@ -162,11 +162,16 @@ textarea {
   accent-color: var(--main);
 }
 
+.switch input:disabled + span {
+  color: var(--quiet);
+}
+
 .switch .hint {
   margin-left: 26px;
 }
 
 .state,
+.notice,
 .problem {
   display: flex;
   flex-direction: column;
@@ -176,6 +181,10 @@ textarea {
   border-left: 4px solid var(--quiet);
   border-radius: 8px;
   background: var(--card);
+}
+
+.notice {
+  border-left-color: var(--main);
 }
 
 .problem {

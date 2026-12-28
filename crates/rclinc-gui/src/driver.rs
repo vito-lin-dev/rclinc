@@ -12,8 +12,9 @@ use std::{
 use rclinc_client::{CONTROL_VERSION, Client, ClientError, ConnectionError, Request, Response};
 use rclinc_clipboard::platform;
 use rclinc_ui_model::{
-    Change, Effect, Input, Loss, Model, Purpose, Settings, Surroundings, Tray, View,
+    Change, Effect, Input, Loss, Model, Purpose, Settings, Surroundings, Tray, Updates, View,
 };
+use rclinc_update::Checker;
 use tokio::{
     sync::mpsc,
     task::JoinHandle,
@@ -27,6 +28,9 @@ const PAUSE: Duration = Duration::from_secs(1);
 
 /// Exists once the user knows that closing the window does not end the program.
 const KNOWS_CLOSING: &str = "knows-closing";
+
+/// What is known about new versions. Times and version numbers, nothing else (S21).
+const UPDATES: &str = "updates.json";
 
 const CONFIG_FILE: &str = "config.toml";
 
@@ -82,11 +86,23 @@ pub fn knows_closing(directory: &Path) -> bool {
     directory.join(KNOWS_CLOSING).exists()
 }
 
+/// What was known about new versions the last time. `directory` is that of the interface.
+pub fn updates(directory: &Path) -> Updates {
+    // Without it, or if somebody has damaged it, the next answer brings it back.
+    let text = fs::read_to_string(directory.join(UPDATES)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn remember_updates(directory: &Path, updates: &Updates) -> io::Result<()> {
+    write(&directory.join(UPDATES), &serde_json::to_string(updates)?)
+}
+
 /// Keeps the model, the background service and the window together.
 pub struct Driver {
     client: Client,
     keeper: Arc<Keeper>,
     stage: Arc<dyn Stage>,
+    checker: Checker,
     inputs: Inputs,
     /// Requests that are asked one after the other.
     questions: mpsc::UnboundedSender<(Purpose, Request)>,
@@ -102,6 +118,7 @@ impl Driver {
         client: Client,
         keeper: Arc<Keeper>,
         stage: Arc<dyn Stage>,
+        checker: Checker,
         (inputs, mut inbox): (Inputs, Inbox),
     ) {
         let (questions, asked) = mpsc::unbounded_channel();
@@ -112,6 +129,7 @@ impl Driver {
             client,
             keeper,
             stage,
+            checker,
             inputs,
             questions,
             connection: None,
@@ -198,6 +216,14 @@ impl Driver {
                 let client = self.client.clone();
                 // Without a connection, the background service does it anyway.
                 tokio::spawn(async move { client.take_over_notices(event).await });
+            }
+            Effect::FindUpdate => {
+                let checker = self.checker.clone();
+                self.start(async move { Input::Newest(checker.newest().await) });
+            }
+            Effect::RememberUpdates(updates) => {
+                // If that fails, GitHub is asked again after the next start.
+                let _ = remember_updates(&data_dir.join(crate::DIRECTORY), &updates);
             }
             Effect::OpenDownloads => {
                 let (stage, inputs) = (Arc::clone(&self.stage), self.inputs.clone());

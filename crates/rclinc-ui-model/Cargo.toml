@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 rclinc-client.workspace = true
 rclinc-core.workspace = true
+rclinc-update.workspace = true
 serde.workspace = true
 toml_edit.workspace = true
 

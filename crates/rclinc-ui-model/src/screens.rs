@@ -13,6 +13,7 @@ use crate::{
     model::{CODE, ID, Link, Model, NAME, Offer, Problem, SEARCH, Stage, milliseconds},
     notes,
     text::{Language, Text, Trouble},
+    updates::Search,
     view::{Block, Button, Details, Icon, Item, Line, Mood, Style, Tray, TrayItem, View},
 };
 
@@ -337,6 +338,11 @@ impl Model {
             }
             Trouble::CodeExpired | Trouble::AddFailed => vec![(Text::AddNewCode, Action::Add)],
             Trouble::CheckFailed => vec![(Text::TryAgain, Action::Check)],
+            Trouble::UpdateOffline
+            | Trouble::UpdateSlow
+            | Trouble::UpdateLimit
+            | Trouble::UpdateNone
+            | Trouble::UpdateStrange => vec![(Text::Download, Action::Download)],
             Trouble::StartOverFailed if is_moving => vec![(Text::TryAgain, Action::JoinAgain)],
             Trouble::StartOverFailed => vec![(Text::TryAgain, Action::AskStartOver)],
             Trouble::RequestFailed if self.page == Page::Adding => {
@@ -381,7 +387,25 @@ impl Model {
         self.busy.is_some()
     }
 
+    /// That there is a new version, and where. Nothing of this comes from the answer but the
+    /// number (S24).
+    fn new_version_block(&self) -> Option<Block> {
+        let version = self.new_version()?.to_string();
+        let title = [("version", version.as_str())];
+        Some(Block::Notice {
+            title: line(self.language().fill(Text::UpdateNew, &title)),
+            lines: vec![line(self.say_text(Text::UpdateHow))],
+            buttons: vec![
+                button(self.say_text(Text::UpdateSkip), Action::SkipUpdate),
+                main_button(self.say_text(Text::Download), Action::Download),
+            ],
+        })
+    }
+
     fn tab(&self, tab: Tab, now: Duration, blocks: &mut Vec<Block>) {
+        if tab == Tab::Recent {
+            blocks.extend(self.new_version_block());
+        }
         if let Some(reason) = &self.unreadable {
             blocks.push(self.problem_block(&Problem {
                 trouble: Trouble::SettingsUnreadable,
@@ -402,7 +426,7 @@ impl Model {
             Tab::Recent => {}
             Tab::Devices => self.devices(status, is_busy, blocks),
             Tab::Check => self.check(now, is_busy, blocks),
-            Tab::Settings => self.settings(is_busy, blocks),
+            Tab::Settings => self.settings(now, is_busy, blocks),
         }
     }
 
@@ -1006,7 +1030,47 @@ impl Model {
         if is_good { good } else { bad }
     }
 
-    fn settings(&self, is_busy: bool, blocks: &mut Vec<Block>) {
+    /// The version, and whether there is a newer one.
+    fn version(&self, now: Duration, blocks: &mut Vec<Block>) {
+        let version = [("version", self.around.version.as_str())];
+        blocks.push(text(self.language().fill(Text::SettingsVersion, &version)));
+        let asked = self.around.updates.asked;
+        let known = match (self.newer_version(), self.around.updates.newest, asked) {
+            (Some(newer), ..) => {
+                let version = [("version", &*newer.to_string())];
+                self.language().fill(Text::UpdateNew, &version)
+            }
+            (None, Some(_), Some(asked)) => {
+                let time = [("time", &*self.ago(asked, now))];
+                self.language().fill(Text::UpdateNone, &time)
+            }
+            _ => self.say_text(Text::UpdateUnknown).to_owned(),
+        };
+        blocks.push(hint(known));
+        match self.searching {
+            Some(Search::Running { .. }) => {
+                blocks.push(Block::Working {
+                    text: line(self.say_text(Text::UpdateSearching)),
+                });
+                return;
+            }
+            Some(Search::TooSoon) => blocks.push(Block::Message {
+                text: line(self.say_text(Text::UpdateTooSoon)),
+            }),
+            Some(Search::Failed(trouble)) => blocks.push(self.problem_block(&trouble.into())),
+            None => {}
+        }
+        let mut buttons = vec![button(
+            self.say_text(Text::UpdateCheck),
+            Action::CheckUpdate,
+        )];
+        if self.newer_version().is_some() {
+            buttons.push(button(self.say_text(Text::Download), Action::Download));
+        }
+        blocks.push(Block::Buttons { buttons });
+    }
+
+    fn settings(&self, now: Duration, is_busy: bool, blocks: &mut Vec<Block>) {
         blocks.push(title(self.say_text(Text::TabSettings)));
         if is_busy {
             return;
@@ -1016,6 +1080,7 @@ impl Model {
             label: line(self.say_text(label)),
             hint: Some(line(self.say_text(hint))),
             on,
+            fixed: false,
             action,
         };
         let languages = [
@@ -1049,6 +1114,17 @@ impl Model {
             settings.hide_previews,
             Action::SetHide(!settings.hide_previews),
         ));
+        // Whoever only wants the local network does not want this either.
+        blocks.push(Block::Switch {
+            label: line(self.say_text(Text::SettingsUpdates)),
+            hint: Some(line(self.say_text(match settings.local_only {
+                true => Text::SettingsUpdatesLocal,
+                false => Text::SettingsUpdatesHint,
+            }))),
+            on: settings.check_updates && !settings.local_only,
+            fixed: settings.local_only,
+            action: Action::SetCheckUpdates(!settings.check_updates),
+        });
         blocks.push(switch(
             Text::SettingsNotify,
             Text::SettingsNotifyHint,
@@ -1080,8 +1156,8 @@ impl Model {
         blocks.push(Block::Buttons {
             buttons: vec![danger(self.say_text(Text::StartOver), Action::AskStartOver)],
         });
-        let version = [("version", self.around.version.as_str())];
-        blocks.push(hint(self.language().fill(Text::SettingsVersion, &version)));
+        blocks.push(heading(self.say_text(Text::SettingsAbout)));
+        self.version(now, blocks);
         // Not every desktop shows the icon with its menu.
         blocks.push(Block::Buttons {
             buttons: vec![button(self.say_text(Text::TrayQuit), Action::AskQuit)],
@@ -1178,6 +1254,7 @@ impl Model {
             Step::Welcome => {
                 blocks.push(text(self.say_text(Text::WelcomeWhat)));
                 blocks.push(text(self.say_text(Text::WelcomePrivacy)));
+                blocks.push(text(self.say_text(Text::WelcomeUpdates)));
                 blocks.push(heading(self.say_text(Text::WelcomeQuestions)));
                 blocks.push(text(self.say_text(self.questions())));
                 vec![main(Text::WelcomeBegin, Action::Setup(Step::Name))]
@@ -1220,6 +1297,7 @@ impl Model {
                     label: line(self.say_text(Text::LoginSwitch)),
                     hint: None,
                     on: self.plan_login,
+                    fixed: false,
                     action: Action::PlanLogin(!self.plan_login),
                 });
                 vec![main(Text::Next, Action::TakeLogin)]
@@ -1261,6 +1339,7 @@ impl Model {
             label: line(self.say_text(Text::JoinOther)),
             hint: None,
             on: self.in_other_network,
+            fixed: false,
             action: Action::OtherNetwork(!self.in_other_network),
         });
         if self.in_other_network {

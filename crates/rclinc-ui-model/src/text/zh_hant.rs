@@ -31,6 +31,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::WelcomePrivacy => {
             "複製的內容只會送到你自己的裝置，傳送時全程加密，也不需要註冊帳號。預設會使用公用伺服器，協助不同網路的裝置找到彼此。這些伺服器看得到裝置 ID 與 IP 位址，但看不到內容。"
         }
+        Text::WelcomeUpdates => {
+            "rclinc 每天會到 github.com 查看一次有沒有新版本。你可以在設定中關閉。"
+        }
         Text::WelcomeQuestions => "系統可能會詢問",
         Text::QuestionsMac => {
             "macOS 可能會詢問是否允許 rclinc 尋找區域網路上的裝置，以及是否接受傳入的網路連線。兩者都請選「允許」，否則你的裝置可能找不到彼此。"
@@ -205,6 +208,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::NoticeThisRemovedBody => "另一台裝置移除了這台電腦，之後不會再分享任何內容。",
         Text::NoticePairingFailed => "無法加入裝置",
         Text::NoticeOtherVersion => "有裝置使用不同版本的 rclinc",
+        Text::NoticeUpdate => "rclinc 有新版本",
+        Text::NoticeUpdateBody => "版本 {version} 已經推出。請開啟 rclinc 前往下載。",
         Text::NoticeMore => "還有其他事件",
         Text::NoticeMoreOne => "另外有 1 個事件，可以在 rclinc 的「檢查」中查看。",
         Text::NoticeMoreMany => "另外有 {count} 個事件，可以在 rclinc 的「檢查」中查看。",
@@ -310,7 +315,24 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::StartOverOld => "其他裝置仍然會列出這台電腦（{device}），請在那裡移除它。",
         Text::StartOverFinal => "重新開始之後無法復原。",
-        Text::SettingsVersion => "版本 {version}",
+        Text::SettingsUpdates => "自動檢查新版本",
+        Text::SettingsUpdatesHint => {
+            "每天最多連到 github.com 一次。GitHub 會看到這台電腦的 IP 位址，但不會送出任何關於你或裝置的資料。"
+        }
+        Text::SettingsUpdatesLocal => {
+            "因為「只在區域網路使用」已經開啟，所以不會自動檢查。你仍然可以按下方的「立即檢查」。"
+        }
+        Text::SettingsAbout => "版本",
+        Text::SettingsVersion => "目前的版本是 {version}。",
+        // New versions
+        Text::UpdateNew => "rclinc 有新版本 {version}",
+        Text::UpdateHow => "安裝之前請先結束 rclinc。你的裝置與設定都會保留。",
+        Text::UpdateSkip => "這一版不再提醒",
+        Text::UpdateCheck => "立即檢查",
+        Text::UpdateSearching => "正在檢查新版本…",
+        Text::UpdateNone => "目前已經是最新版本。上次檢查：{time}。",
+        Text::UpdateUnknown => "還不知道有沒有新版本。",
+        Text::UpdateTooSoon => "不到一分鐘前才檢查過，請稍等一下。",
         // Icon and menu
         Text::TrayOpen => "開啟 rclinc",
         Text::TrayPauseFive => "暫停 5 分鐘",
@@ -527,6 +549,31 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "瀏覽器沒有開啟",
             "系統無法顯示下載頁。",
             "請自行在瀏覽器中開啟 github.com/vito-lin-dev/rclinc/releases/latest。",
+        ],
+        Trouble::UpdateOffline => [
+            "無法連到 GitHub",
+            "可能沒有網路連線，或是連線受到阻擋。",
+            "請稍後再試，或直接開啟下載頁。",
+        ],
+        Trouble::UpdateSlow => [
+            "GitHub 沒有回應",
+            "連線速度可能很慢，或是 GitHub 發生問題。",
+            "請稍後再試，或直接開啟下載頁。",
+        ],
+        Trouble::UpdateLimit => [
+            "GitHub 暫時不回應",
+            "你的網路在過去一小時內送出太多請求。",
+            "請一小時後再試，或直接開啟下載頁。",
+        ],
+        Trouble::UpdateNone => [
+            "沒有可以比較的版本",
+            "GitHub 上還沒有 rclinc 的正式版本。",
+            "請稍後再試，或直接開啟下載頁。",
+        ],
+        Trouble::UpdateStrange => [
+            "無法確定有沒有新版本",
+            "GitHub 的回應與預期不同。",
+            "請稍後再試，或直接開啟下載頁。",
         ],
     }
 }

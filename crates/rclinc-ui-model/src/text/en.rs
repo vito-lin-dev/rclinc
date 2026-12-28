@@ -31,6 +31,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::WelcomePrivacy => {
             "What you copy only goes to your own devices, and it is encrypted on the way. No account is needed. By default, public servers help devices in different networks find each other. They can see the ID and IP address of your devices, but not what you copy."
         }
+        Text::WelcomeUpdates => {
+            "Once a day, rclinc looks on github.com whether there is a new version. You can turn this off in the settings."
+        }
         Text::WelcomeQuestions => "Your system may ask something",
         Text::QuestionsMac => {
             "macOS may ask whether rclinc may find devices on your local network, and whether it may accept incoming network connections. Choose \"Allow\" both times. Otherwise your devices may not find each other."
@@ -243,6 +246,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::NoticeThisRemovedBody => "Another device removed it. Nothing is shared any more.",
         Text::NoticePairingFailed => "A device could not be added",
         Text::NoticeOtherVersion => "A device uses a different version of rclinc",
+        Text::NoticeUpdate => "There is a new version of rclinc",
+        Text::NoticeUpdateBody => "Version {version} is available. Open rclinc to download it.",
         Text::NoticeMore => "More has happened",
         Text::NoticeMoreOne => "1 more event. You find it in rclinc under \"Check\".",
         Text::NoticeMoreMany => "{count} more events. You find them in rclinc under \"Check\".",
@@ -378,7 +383,26 @@ pub(super) fn text(text: Text) -> &'static str {
             "Your other devices will still list this computer as {device}. Remove it there."
         }
         Text::StartOverFinal => "This cannot be undone.",
-        Text::SettingsVersion => "Version {version}",
+        Text::SettingsUpdates => "Look for new versions automatically",
+        Text::SettingsUpdatesHint => {
+            "Contacts github.com at most once a day. GitHub sees the IP address of this computer. Nothing about you or your devices is sent."
+        }
+        Text::SettingsUpdatesLocal => {
+            "Off, because \"Only use the local network\" is on. You can still look for a new version yourself with the button below."
+        }
+        Text::SettingsAbout => "Version",
+        Text::SettingsVersion => "This is version {version}.",
+        // New versions
+        Text::UpdateNew => "Version {version} of rclinc is available",
+        Text::UpdateHow => {
+            "Quit rclinc before you install it. Your devices and settings stay as they are."
+        }
+        Text::UpdateSkip => "Not this version",
+        Text::UpdateCheck => "Look for a new version now",
+        Text::UpdateSearching => "Looking for a new version…",
+        Text::UpdateNone => "This is the newest version. Last checked: {time}.",
+        Text::UpdateUnknown => "It is not known yet whether there is a newer version.",
+        Text::UpdateTooSoon => "rclinc looked less than a minute ago. Wait a moment.",
         // Icon and menu
         Text::TrayOpen => "Open rclinc",
         Text::TrayPauseFive => "Pause for 5 minutes",
@@ -599,6 +623,31 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "The browser did not open",
             "The system could not show the download page.",
             "Open github.com/vito-lin-dev/rclinc/releases/latest in your browser yourself.",
+        ],
+        Trouble::UpdateOffline => [
+            "GitHub cannot be reached",
+            "There seems to be no connection to the internet, or something blocks it.",
+            "Try again later, or open the download page.",
+        ],
+        Trouble::UpdateSlow => [
+            "GitHub does not answer",
+            "The connection is very slow, or GitHub has a problem.",
+            "Try again later, or open the download page.",
+        ],
+        Trouble::UpdateLimit => [
+            "GitHub does not answer at the moment",
+            "There were too many requests from your network in the last hour.",
+            "Try again in an hour, or open the download page.",
+        ],
+        Trouble::UpdateNone => [
+            "There is no version to compare with",
+            "GitHub knows of no released version of rclinc.",
+            "Try again later, or open the download page.",
+        ],
+        Trouble::UpdateStrange => [
+            "It is not clear whether there is a new version",
+            "The answer of GitHub was not as expected.",
+            "Try again later, or open the download page.",
         ],
     }
 }

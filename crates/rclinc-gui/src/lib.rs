@@ -22,9 +22,10 @@ use anyhow::Context;
 use clap::Parser;
 use rclinc_client::Client;
 use rclinc_ui_model::{Action, Fields, Input};
+use rclinc_update::Checker;
 use tauri::{App, AppHandle, RunEvent, Runtime, WindowEvent};
 
-pub use driver::{Driver, Inbox, Inputs, Stage, channel, knows_closing};
+pub use driver::{Driver, Inbox, Inputs, Stage, channel, knows_closing, updates};
 pub use instance::{Instance, Wish, claim, quit};
 pub use keeper::{Keeper, OpenAtLogin};
 pub use screen::{Report, Screen};
@@ -78,12 +79,14 @@ pub fn main() -> anyhow::Result<()> {
     let screen = Arc::new(Screen::default());
     let (inputs, inbox) = channel();
     if arguments.self_test {
-        thread::spawn(|| {
+        let self_test = SelfTest::start(&screen)?;
+        let watched = self_test.clone();
+        thread::spawn(move || {
             thread::sleep(self_test::PATIENCE);
-            eprintln!("self-test: the window did not show everything in time");
+            let present = watched.present();
+            eprintln!("self-test: the window did not show everything in time ({present})");
             std::process::exit(1);
         });
-        let self_test = SelfTest::start(&screen)?;
         let app = build(tauri::Builder::default(), screen, inputs, Some(self_test))?;
         let window = window::create(&app, &directory)?;
         #[cfg(target_os = "macos")]
@@ -104,7 +107,7 @@ pub fn main() -> anyhow::Result<()> {
         window.show()?;
     }
     let program = system::program()?;
-    let surroundings = system::surroundings(&data_dir, &program, knows_closing(&directory));
+    let surroundings = system::surroundings(&data_dir, &program, &directory);
     let keeper = Keeper::new(&data_dir, is_special, program, open_at_login);
     let keeper = Arc::new(keeper);
     let stage = Arc::new(window::Real::new(app.handle(), screen));
@@ -113,6 +116,7 @@ pub fn main() -> anyhow::Result<()> {
         Client::new(&data_dir),
         Arc::clone(&keeper),
         stage,
+        Checker::default(),
         (inputs.clone(), inbox),
     ));
     let visits = inputs.clone();

@@ -87,7 +87,9 @@ fn buttons(view: &View) -> Vec<Button> {
     let mut found = Vec::new();
     for block in &view.blocks {
         match block {
-            Block::Problem { buttons, .. } | Block::Buttons { buttons } => {
+            Block::Problem { buttons, .. }
+            | Block::Notice { buttons, .. }
+            | Block::Buttons { buttons } => {
                 found.extend(buttons.clone());
             }
             Block::Choice { options, .. } => found.extend(options.clone()),
@@ -129,7 +131,13 @@ fn every_state_says_what_it_should() {
         ("hidden", vec![EntryHidden, EntryShow]),
         (
             "setup Welcome",
-            vec![WelcomeTitle, WelcomeWhat, WelcomePrivacy, QuestionsMac],
+            vec![
+                WelcomeTitle,
+                WelcomeWhat,
+                WelcomePrivacy,
+                WelcomeUpdates,
+                QuestionsMac,
+            ],
         ),
         ("setup Name", vec![NameTitle, NameLabel, NameHint]),
         (
@@ -286,13 +294,35 @@ fn every_state_says_what_it_should() {
                 SettingsLanguage,
                 LoginSwitch,
                 SettingsHide,
+                SettingsUpdates,
+                SettingsUpdatesHint,
                 SettingsNotify,
                 SettingsDirection,
                 SettingsLocal,
                 SettingsRestart,
                 StartOver,
                 SettingsVersion,
+                UpdateUnknown,
+                UpdateCheck,
             ],
+        ),
+        ("looking for an update", vec![UpdateSearching]),
+        (
+            "settings with the newest version",
+            vec![SettingsVersion, UpdateNone, AgoNow, UpdateCheck],
+        ),
+        (
+            "settings with the newer version",
+            vec![SettingsVersion, UpdateNew, UpdateCheck, Download],
+        ),
+        (
+            "recent with the newer version",
+            vec![UpdateNew, UpdateHow, UpdateSkip, Download, RecentTitle],
+        ),
+        ("looking again too soon", vec![UpdateTooSoon, UpdateCheck]),
+        (
+            "settings for the local network",
+            vec![SettingsUpdates, SettingsUpdatesLocal, UpdateCheck],
         ),
         (
             "starting over",
@@ -369,6 +399,11 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
         ("clipboard", Clipboard),
         ("copy gone", EntryGone),
         ("no browser", NoBrowser),
+        ("update Offline", UpdateOffline),
+        ("update TooSlow", UpdateSlow),
+        ("update TooMany", UpdateLimit),
+        ("update NoRelease", UpdateNone),
+        ("update Strange", UpdateStrange),
         ("not removed", RequestFailed),
         ("check failed", CheckFailed),
         ("not started over", StartOverFailed),
@@ -412,6 +447,49 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_new_version_is_only_announced_as_long_as_it_matters() {
+    for name in [
+        "one online",
+        "recent with the newest version",
+        "recent without the newest version",
+        "recent without the newer version",
+    ] {
+        for (language, view) in both(name) {
+            for text in [Text::UpdateNew, Text::UpdateSkip, Text::Download] {
+                assert!(!has(&view, language, text), "{name}: {text:?}");
+            }
+        }
+    }
+    for (_, view) in both("recent with the newer version") {
+        // Above everything else.
+        assert!(matches!(view.blocks[0], Block::Notice { .. }));
+    }
+}
+
+#[test]
+fn the_switch_for_updates_is_fixed_in_the_local_network() {
+    let switch = |view: &View| {
+        let action = Action::SetCheckUpdates(false);
+        let mut blocks = view.blocks.iter();
+        blocks.find_map(|block| match block {
+            Block::Switch {
+                on,
+                fixed,
+                action: given,
+                ..
+            } if *given == action => Some((*on, *fixed)),
+            _ => None,
+        })
+    };
+    for (_, view) in both("Settings") {
+        assert_eq!(switch(&view), Some((true, false)));
+    }
+    for (_, view) in both("settings for the local network") {
+        assert_eq!(switch(&view), Some((false, true)));
     }
 }
 

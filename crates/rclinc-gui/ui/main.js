@@ -98,9 +98,10 @@ function field({ id, label, value, digits, submit, change }) {
   return make("label", { kind: "field" }, [make("span", { text: label }), input]);
 }
 
-function toggle({ label, hint, on, action }) {
+function toggle({ label, hint, on, fixed, action }) {
   const input = make("input", { type: "checkbox", role: "switch" });
   input.checked = on;
+  input.disabled = fixed;
   actions.set(input, [action]);
   input.addEventListener("click", (event) => {
     // It changes when the program says so.
@@ -137,6 +138,12 @@ const kinds = {
     make("div", { kind: "state", "data-mood": mood, role: "status" }, [
       make("p", { text }),
       paragraph(hint, "hint"),
+    ]),
+  notice: ({ title, lines, buttons: list }) =>
+    make("section", { kind: "notice" }, [
+      make("h2", { text: title }),
+      ...lines.map((text) => make("p", { text })),
+      buttons(list),
     ]),
   problem: ({ what, why, fix, buttons: list, details: more }) =>
     make("section", { kind: "problem", role: "alert" }, [
@@ -286,6 +293,9 @@ function report(revision) {
     }
     if (element.type === "checkbox") {
       texts.push(element.checked ? "(on)" : "(off)");
+      if (element.disabled) {
+        texts.push("(fixed)");
+      }
     } else if (element.value !== undefined && element.localName !== "li") {
       texts.push(element.value);
     }

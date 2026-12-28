@@ -21,6 +21,8 @@ pub struct Settings {
     pub direction: Direction,
     /// Whether no public servers are used.
     pub local_only: bool,
+    /// Whether to look for new versions once a day.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             notify: true,
             direction: Direction::Both,
             local_only: false,
+            check_updates: true,
         }
     }
 }
@@ -48,13 +51,15 @@ pub enum Change {
     Direction(Direction),
     /// See [`Settings::local_only`].
     LocalOnly(bool),
+    /// See [`Settings::check_updates`].
+    CheckUpdates(bool),
 }
 
 impl Change {
     /// Whether the background service only notices it when it starts.
     pub fn needs_restart(self) -> bool {
         match self {
-            Self::Language(_) | Self::HidePreviews(_) => false,
+            Self::Language(_) | Self::HidePreviews(_) | Self::CheckUpdates(_) => false,
             Self::Notify(_) | Self::Direction(_) | Self::LocalOnly(_) => true,
         }
     }
@@ -117,6 +122,7 @@ impl Settings {
             },
             local_only: !switch("discovery", "dns", true)?
                 && word("relay", "mode") == Some("disabled"),
+            check_updates: switch("gui", "check_updates", true)?,
         })
     }
 
@@ -133,6 +139,14 @@ impl Settings {
             }
             Change::HidePreviews(on) => {
                 section(&mut document, "gui")?.insert("hide_previews", value(on));
+            }
+            // The background service of 0.1.0 does not start if it finds this name, so it is
+            // only there for those who have changed it.
+            Change::CheckUpdates(false) => {
+                section(&mut document, "gui")?.insert("check_updates", value(false));
+            }
+            Change::CheckUpdates(true) => {
+                section(&mut document, "gui")?.remove("check_updates");
             }
             Change::Notify(on) => {
                 section(&mut document, "notify")?.insert("enabled", value(on));
@@ -189,6 +203,7 @@ mod tests {
             Change::Notify(false),
             Change::Direction(Direction::SendOnly),
             Change::LocalOnly(true),
+            Change::CheckUpdates(false),
         ] {
             text = Settings::change(&text, change).unwrap();
         }
@@ -198,6 +213,7 @@ mod tests {
             notify: false,
             direction: Direction::SendOnly,
             local_only: true,
+            check_updates: false,
         };
         assert_eq!(Settings::read(&text).unwrap(), expected);
         assert!(text.starts_with("# mine\n[discovery]\nmdns = false # keep\n"));
@@ -207,11 +223,30 @@ mod tests {
             Change::Notify(true),
             Change::Direction(Direction::Both),
             Change::LocalOnly(false),
+            Change::CheckUpdates(true),
         ] {
             text = Settings::change(&text, change).unwrap();
         }
         assert_eq!(Settings::read(&text).unwrap(), Settings::default());
         assert!(text.contains("mdns = false # keep"));
+    }
+
+    /// 0.1.0 refuses a file with a name that it does not know.
+    #[test]
+    fn looking_for_updates_leaves_no_trace_if_it_is_as_usual() {
+        let text = "[gui]\nlanguage = \"en\" # mine\n";
+        let off = Settings::change(text, Change::CheckUpdates(false)).unwrap();
+        assert_eq!(off, text.to_owned() + "check_updates = false\n");
+        assert_eq!(
+            Settings::change(&off, Change::CheckUpdates(true)).unwrap(),
+            text
+        );
+        assert_eq!(
+            Settings::change(text, Change::CheckUpdates(true)).unwrap(),
+            text
+        );
+        let written = Settings::read("[gui]\ncheck_updates = true").unwrap();
+        assert!(written.check_updates);
     }
 
     #[test]

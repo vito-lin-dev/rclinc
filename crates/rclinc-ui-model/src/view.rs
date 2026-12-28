@@ -93,6 +93,15 @@ pub enum Block {
         /// More about it.
         hint: Option<Line>,
     },
+    /// Something the user should know, although nothing is wrong.
+    Notice {
+        /// What it is about.
+        title: Line,
+        /// More about it.
+        lines: Vec<Line>,
+        /// What can be done.
+        buttons: Vec<Button>,
+    },
     /// Something is wrong.
     Problem {
         /// What happened.
@@ -134,6 +143,8 @@ pub enum Block {
         hint: Option<Line>,
         /// Whether it is on.
         on: bool,
+        /// Whether it cannot be changed at the moment. The hint says why.
+        fixed: bool,
         /// Changes it.
         action: Action,
     },

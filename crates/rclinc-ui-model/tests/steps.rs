@@ -12,9 +12,10 @@ use rclinc_core::{
 };
 use rclinc_ui_model::{
     Action, Block, Change, Effect, Failure, Fields, Input, Language, Loss, Model, Owner, Page,
-    Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Text, Trouble,
+    Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Text, Trouble, Updates,
     samples::{NOW, Samples, device},
 };
+use rclinc_update::{Problem as NoAnswer, Version};
 
 const OWN: Seen = Seen {
     installed: Some(false),
@@ -1323,11 +1324,11 @@ fn the_same_events_as_those_of_the_background_service_are_told() {
     ];
     assert_eq!(notes(&effects), expected);
     // The others within a minute have to wait.
-    assert_eq!(app.handle(Input::Tick), []);
+    assert_eq!(notes(&app.handle(Input::Tick)), [""; 0]);
     app.now += Duration::from_secs(61);
     let effects = app.handle(Input::Tick);
     assert_eq!(notes(&effects), ["More has happened"]);
-    assert_eq!(app.handle(Input::Tick), []);
+    assert_eq!(notes(&app.handle(Input::Tick)), [""; 0]);
 }
 
 /// The background service tries to connect every minute.
@@ -1425,4 +1426,260 @@ fn an_expired_code_is_not_offered_any_more() {
             .unwrap()
             .contains("012 345")
     );
+}
+
+// ---- new versions
+
+fn version(text: &str) -> Option<Version> {
+    Some(text.parse().unwrap())
+}
+
+/// Whether GitHub is asked.
+fn asks(effects: &[Effect]) -> bool {
+    effects.contains(&Effect::FindUpdate)
+}
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// The version in these tests is 1.2.3.
+fn told_about(number: &str) -> App {
+    let mut app = App::running(service());
+    assert!(asks(&app.handle(Input::Tick)));
+    app.handle(Input::Newest(Ok(version(number))));
+    app
+}
+
+#[test]
+fn a_new_version_is_looked_for_once_a_day() {
+    let mut app = App::running(service());
+    let effects = app.handle(Input::Tick);
+    let [Effect::RememberUpdates(updates), Effect::FindUpdate] = effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(updates.asked, Some(NOW.as_secs()));
+    // Neither while waiting for the answer, nor after a failure.
+    assert_eq!(app.handle(Input::Tick), []);
+    assert_eq!(app.handle(Input::Newest(Err(NoAnswer::Offline))), []);
+    assert_eq!(app.handle(Input::Tick), []);
+    app.now += 24 * HOUR - Duration::from_secs(1);
+    assert_eq!(app.handle(Input::Tick), []);
+    app.now += Duration::from_secs(1);
+    assert!(asks(&app.handle(Input::Tick)));
+}
+
+#[test]
+fn a_restart_does_not_ask_again() {
+    let samples = samples();
+    let start = |asked: Duration| {
+        let around = Surroundings {
+            updates: Updates {
+                asked: Some(asked.as_secs()),
+                ..Updates::default()
+            },
+            ..samples.surroundings()
+        };
+        let mut app = App::new(Model::start(around, Ok(Settings::default())).0);
+        app.handle(Input::Connected {
+            events: 0,
+            seen: service(),
+        });
+        let status = Response::Status(Box::new(samples.status()));
+        app.answer(Purpose::Refresh, status);
+        app
+    };
+    assert_eq!(start(NOW - HOUR).handle(Input::Tick), []);
+    assert!(asks(&start(NOW - 24 * HOUR).handle(Input::Tick)));
+    // The clock was wrong.
+    assert!(asks(&start(NOW + HOUR).handle(Input::Tick)));
+    let mut app = start(NOW - Duration::from_secs(59));
+    assert_eq!(app.act(Action::CheckUpdate), []);
+}
+
+#[test]
+fn nothing_is_asked_before_the_setup_is_over() {
+    assert_eq!(App::fresh().handle(Input::Tick), []);
+    // Set up, but the user is still being shown around.
+    let mut waiting = App::fresh();
+    waiting.act(Action::Setup(Step::Done));
+    waiting.answer(
+        Purpose::Refresh,
+        Response::Status(Box::new(samples().status())),
+    );
+    assert_eq!(waiting.handle(Input::Tick), []);
+    waiting.act(Action::Finish);
+    assert!(asks(&waiting.handle(Input::Tick)));
+    // Without the background service, it is no time for that.
+    let mut lost = App::running(service());
+    lost.lose(Loss::NotRunning, service());
+    assert!(!asks(&lost.handle(Input::Tick)));
+}
+
+#[test]
+fn only_the_button_asks_if_the_user_wants_no_automatic_search() {
+    for settings in [
+        Settings {
+            check_updates: false,
+            ..Settings::default()
+        },
+        Settings {
+            local_only: true,
+            ..Settings::default()
+        },
+    ] {
+        let mut app = App::running(service());
+        app.handle(Input::Saved(Change::CheckUpdates(false), Ok(settings)));
+        app.now += 48 * HOUR;
+        assert_eq!(app.handle(Input::Tick), []);
+        assert!(asks(&app.act(Action::CheckUpdate)));
+    }
+    // Nobody knows what somebody has written there.
+    let around = samples().surroundings();
+    let mut app = App::new(Model::start(around, Err("no".to_owned())).0);
+    app.handle(Input::Connected {
+        events: 0,
+        seen: service(),
+    });
+    app.answer(
+        Purpose::Refresh,
+        Response::Status(Box::new(samples().status())),
+    );
+    assert_eq!(app.handle(Input::Tick), []);
+}
+
+#[test]
+fn the_button_asks_at_most_once_a_minute() {
+    let mut app = App::running(service());
+    app.handle(Input::Tick);
+    app.handle(Input::Newest(Ok(version("1.2.3"))));
+    app.now += HOUR;
+    assert!(asks(&app.act(Action::CheckUpdate)));
+    // While it is waiting, and after that.
+    assert_eq!(app.act(Action::CheckUpdate), []);
+    app.handle(Input::Newest(Err(NoAnswer::Offline)));
+    app.now += Duration::from_secs(59);
+    assert_eq!(app.act(Action::CheckUpdate), []);
+    app.now += Duration::from_secs(1);
+    assert!(asks(&app.act(Action::CheckUpdate)));
+}
+
+/// Somebody who has not asked does not have to know.
+#[test]
+fn only_whoever_presses_the_button_sees_why_it_has_failed() {
+    let mut app = App::running(service());
+    app.act(Action::Go(Tab::Settings));
+    app.handle(Input::Tick);
+    app.handle(Input::Newest(Err(NoAnswer::Offline)));
+    assert_eq!(app.troubles(), []);
+    app.now += HOUR;
+    app.act(Action::CheckUpdate);
+    app.handle(Input::Newest(Err(NoAnswer::TooMany)));
+    assert_eq!(app.troubles(), [Trouble::UpdateLimit]);
+    app.act(Action::Go(Tab::Recent));
+    app.act(Action::Go(Tab::Settings));
+    assert_eq!(app.troubles(), []);
+    // The button also counts for a request that is already on its way.
+    app.now += 24 * HOUR;
+    assert!(asks(&app.handle(Input::Tick)));
+    app.act(Action::CheckUpdate);
+    app.handle(Input::Newest(Err(NoAnswer::Offline)));
+    assert_eq!(app.troubles(), [Trouble::UpdateOffline]);
+}
+
+#[test]
+fn invariant_s18_each_new_version_is_told_once_and_only_by_its_number() {
+    let mut app = App::running(service());
+    let mut find = |number: &str| {
+        app.now += 24 * HOUR;
+        assert!(asks(&app.handle(Input::Tick)));
+        app.handle(Input::Newest(Ok(version(number))))
+    };
+    for old in ["1.2.2", "1.2.3"] {
+        assert_eq!(notes(&find(old)), [""; 0]);
+    }
+    let effects = find("1.2.4");
+    let [
+        Effect::RememberUpdates(updates),
+        Effect::Notify { title, body, .. },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(updates.told, version("1.2.4"));
+    assert_eq!(title, "There is a new version of rclinc");
+    let expected = "Version 1.2.4 is available. Open rclinc to download it.";
+    assert_eq!(body, expected);
+    assert_eq!(notes(&find("1.2.4")), [""; 0]);
+    assert_eq!(notes(&find("1.3.0")).len(), 1);
+    // Whoever has pressed the button is looking at it.
+    app.now += HOUR;
+    app.act(Action::CheckUpdate);
+    let effects = app.handle(Input::Newest(Ok(version("1.4.0"))));
+    assert_eq!(notes(&effects), [""; 0]);
+}
+
+#[test]
+fn a_new_version_respects_the_setting_for_notifications() {
+    let mut app = App::running(service());
+    let settings = Settings {
+        notify: false,
+        ..Settings::default()
+    };
+    app.handle(Input::Saved(Change::Notify(false), Ok(settings)));
+    app.handle(Input::Connected {
+        events: 0,
+        seen: service(),
+    });
+    assert!(asks(&app.handle(Input::Tick)));
+    let effects = app.handle(Input::Newest(Ok(version("1.2.4"))));
+    assert!(matches!(effects[..], [Effect::RememberUpdates(_)]));
+}
+
+#[test]
+fn a_skipped_version_does_not_come_back_but_the_next_one_does() {
+    let is_shown = |app: &App| {
+        let blocks = app.model.view(app.now).blocks;
+        matches!(blocks.first(), Some(Block::Notice { .. }))
+    };
+    let mut app = told_about("1.2.4");
+    assert!(is_shown(&app));
+    let effects = app.act(Action::SkipUpdate);
+    assert!(matches!(
+        effects[..],
+        [Effect::RememberUpdates(Updates { skipped, .. })] if skipped == version("1.2.4")
+    ));
+    assert!(!is_shown(&app));
+    for (number, expected) in [("1.2.4", false), ("1.2.5", true)] {
+        app.now += 24 * HOUR;
+        assert!(asks(&app.handle(Input::Tick)));
+        let effects = app.handle(Input::Newest(Ok(version(number))));
+        assert_eq!(notes(&effects).len(), usize::from(expected));
+        assert_eq!(is_shown(&app), expected, "{number}");
+    }
+}
+
+/// What is not a usual version number is no new version.
+#[test]
+fn an_answer_without_a_version_changes_nothing_on_the_pages() {
+    let mut app = App::running(service());
+    app.handle(Input::Tick);
+    let before = app.model.view(app.now);
+    let effects = app.handle(Input::Newest(Ok(None)));
+    assert!(matches!(effects[..], [Effect::RememberUpdates(_)]));
+    assert_eq!(app.model.view(app.now), before);
+}
+
+#[test]
+fn invariant_s21_only_times_and_versions_are_remembered() {
+    let mut app = told_about("1.2.4");
+    let effects = app.act(Action::SkipUpdate);
+    let [Effect::RememberUpdates(updates)] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    let expected = serde_json::json!({
+        "asked": NOW.as_secs(),
+        "newest": "1.2.4",
+        "skipped": "1.2.4",
+        "told": "1.2.4",
+    });
+    assert_eq!(serde_json::to_value(updates).unwrap(), expected);
 }

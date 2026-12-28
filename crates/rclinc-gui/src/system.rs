@@ -11,15 +11,15 @@ use anyhow::Context;
 use notify_rust::Notification;
 use rclinc_clipboard::service::is_build_output;
 use rclinc_ui_model::{Language, Platform, Surroundings};
+use rclinc_update::DOWNLOADS;
+
+use crate::driver::{knows_closing, updates};
 
 /// The option that starts the interface without its window.
 pub(crate) const IN_BACKGROUND: &str = "--background";
 
 /// The name of this app where others can see it. The same as in `tauri.conf.json`.
 const IDENTIFIER: &str = "io.github.vito-lin-dev.rclinc";
-
-/// Where every version can be downloaded. The browser is only ever sent there (S24).
-const DOWNLOADS: &str = "https://github.com/vito-lin-dev/rclinc/releases/latest";
 
 const PLATFORM: Platform = if cfg!(target_os = "macos") {
     Platform::Mac
@@ -51,8 +51,8 @@ fn computer() -> String {
     name.unwrap_or_default()
 }
 
-/// What the model has to know about this computer.
-pub(crate) fn surroundings(data_dir: &Path, program: &Path, knows_closing: bool) -> Surroundings {
+/// What the model has to know about this computer. `directory` is that of the interface.
+pub(crate) fn surroundings(data_dir: &Path, program: &Path, directory: &Path) -> Surroundings {
     let locale = sys_locale::get_locale().unwrap_or_default();
     let is_in_image = env::var_os("APPIMAGE").is_some();
     Surroundings {
@@ -62,7 +62,8 @@ pub(crate) fn surroundings(data_dir: &Path, program: &Path, knows_closing: bool)
         version: rclinc_client::VERSION.to_owned(),
         program: Some(program.display().to_string()),
         lasting: !is_in_image && is_lasting(program),
-        knows_closing,
+        knows_closing: knows_closing(directory),
+        updates: updates(directory),
         // Either would be there after the first start of the background service.
         is_new: !["identity.key", "state"]
             .map(|file| data_dir.join(file).exists())
@@ -102,7 +103,8 @@ pub fn open_at_login(on: bool) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
-/// What shows the download page in the default browser. Without the plugin for Tauri, which
+/// What shows the download page in the default browser, which is only ever sent there (S24).
+/// Without the plugin for Tauri, which
 /// would also let the page open addresses (S22).
 fn browser() -> Command {
     #[cfg(target_os = "macos")]
@@ -209,7 +211,10 @@ mod tests {
     #[test]
     fn the_computer_is_known() {
         let directory = tempfile::tempdir().unwrap();
-        let read = || surroundings(directory.path(), Path::new("/usr/bin/rclinc"), true);
+        let own = directory.path();
+        let read = || surroundings(own, Path::new("/usr/bin/rclinc"), own);
+        assert!(!read().knows_closing);
+        std::fs::write(own.join("knows-closing"), "").unwrap();
         assert!(!read().computer.is_empty());
         assert!(read().knows_closing && read().is_new);
         std::fs::write(directory.path().join("state"), "").unwrap();

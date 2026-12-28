@@ -21,11 +21,15 @@ use rclinc_clipboard::platform::{ControlListener, ControlStream};
 use rclinc_core::{ClipText, Command, DeviceName, Direction, Pause};
 use rclinc_gui::{
     Driver, Inputs, Keeper, OpenAtLogin, Screen, Stage, build, channel, choose, knows_closing,
-    name, open_at_login,
+    name, open_at_login, updates,
 };
 use rclinc_ui_model::{
     Action, Fields, Input, Language, Platform, Step, Surroundings, Tab, Tray, TrayItem, View,
-    samples::{self, Samples},
+    samples::{self, Samples, device},
+};
+use rclinc_update::{
+    Checker,
+    fake::{FakeServer, release},
 };
 use tauri::{App, test::MockRuntime, test::mock_builder};
 use tempfile::TempDir;
@@ -106,6 +110,17 @@ struct Interface {
 
 impl Interface {
     fn start(data_dir: &Path, program: PathBuf, open_at_login: OpenAtLogin) -> Self {
+        // Nobody listens there. No test may ask the real one.
+        let checker = Checker::at("http://127.0.0.1:1/", PATIENCE);
+        Self::with_checker(data_dir, program, open_at_login, checker)
+    }
+
+    fn with_checker(
+        data_dir: &Path,
+        program: PathBuf,
+        open_at_login: OpenAtLogin,
+        checker: Checker,
+    ) -> Self {
         let (inputs, inbox) = channel();
         let app = build(
             mock_builder(),
@@ -123,6 +138,7 @@ impl Interface {
             lasting: true,
             knows_closing: false,
             is_new: false,
+            updates: updates(&data_dir.join("gui")),
         };
         let keeper = Keeper::new(data_dir, true, program, open_at_login);
         let driver = Driver::run(
@@ -130,6 +146,7 @@ impl Interface {
             Client::new(data_dir),
             Arc::new(keeper),
             stage.clone(),
+            checker,
             (inputs.clone(), inbox),
         );
         Self {
@@ -448,6 +465,99 @@ async fn closing_the_window_only_hides_it_and_is_explained_once() {
     interface.inputs.send(Input::Closed);
     interface.inputs.send(Input::Visited);
     eventually(async || interface.others() == ["hide", "hide", "open"]).await;
+    interface.quit().await;
+    service.abort();
+}
+
+/// Everything about new versions, from the request to what is left on the disk.
+#[tokio::test(flavor = "multi_thread")]
+async fn invariant_s24_a_new_version_is_found_once_and_nothing_else_is_used() {
+    let directory = data_dir();
+    let gui = directory.path().join("gui");
+    // Without a word about the network, everything is as usual.
+    fs::write(directory.path().join("config.toml"), "").unwrap();
+    let server = FakeServer::start(release("v1.2.4")).await.unwrap();
+    let checker = Checker::at(&server.url(), PATIENCE);
+    let pretender = Pretender::new();
+    let service = pretender.start(directory.path()).await;
+    let start = || {
+        let program = "no program".into();
+        Interface::with_checker(directory.path(), program, never, checker.clone())
+    };
+
+    let interface = start();
+    interface
+        .shows("Version 1.2.4 of rclinc is available")
+        .await;
+    let notes = interface.notified(1).await;
+    assert!(
+        notes[0].contains("Version 1.2.4 is available."),
+        "{notes:?}"
+    );
+    let shown = format!("{:?}", interface.stage.view.borrow());
+    for text in [&shown, &notes[0]] {
+        assert!(!text.to_lowercase().contains("evil"), "{text}");
+    }
+    interface.quit().await;
+
+    // S21: only times and versions.
+    let kept = fs::read_to_string(gui.join("updates.json")).unwrap();
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    let asked = kept["asked"].as_u64().unwrap();
+    let expected = serde_json::json!({
+        "asked": asked, "newest": "1.2.4", "skipped": null, "told": "1.2.4",
+    });
+    assert_eq!(kept, expected);
+
+    // It is known without asking again, and not told again.
+    let interface = start();
+    interface
+        .shows("Version 1.2.4 of rclinc is available")
+        .await;
+    interface.inputs.send(Input::Tick);
+    interface.act(Action::SkipUpdate, &[]);
+    eventually(async || updates(&gui).skipped.is_some()).await;
+    let stage = Arc::clone(&interface.stage);
+    interface.quit().await;
+    assert_eq!(*stage.notified.borrow(), [""; 0]);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+
+    // S25: nothing that names the user, the computer or the directory.
+    let request = requests[0].to_lowercase();
+    let directory = directory.path().display().to_string().to_lowercase();
+    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
+    let user = user.unwrap_or_default().to_lowercase();
+    for secret in ["computer", &directory, &user] {
+        assert!(secret.is_empty() || !request.contains(secret), "{request}");
+    }
+    let id = device(1).to_string();
+    assert!(!request.contains(&id) && !request.contains(&id[..10]));
+    service.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_asked_by_itself_in_the_local_network() {
+    let directory = data_dir();
+    let gui = directory.path().join("gui");
+    let server = FakeServer::start(release("v1.2.4")).await.unwrap();
+    let checker = Checker::at(&server.url(), PATIENCE);
+    let pretender = Pretender::new();
+    let service = pretender.start(directory.path()).await;
+    let program = "no program".into();
+    let interface = Interface::with_checker(directory.path(), program, never, checker);
+    interface.page("Recent").await;
+    interface.inputs.send(Input::Tick);
+    interface.act(Action::Go(Tab::Settings), &[]);
+    interface.page("Settings").await;
+    // It is written before every request.
+    assert!(!gui.join("updates.json").exists());
+    assert_eq!(server.requests(), [""; 0]);
+    interface.act(Action::CheckUpdate, &[]);
+    interface
+        .shows("Version 1.2.4 of rclinc is available")
+        .await;
+    assert_eq!(server.requests().len(), 1);
     interface.quit().await;
     service.abort();
 }

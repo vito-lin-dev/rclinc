@@ -11,10 +11,11 @@ use rclinc_core::{
     ClipText, ContentHash, DeviceId, DeviceName, Direction, LamportTs, PairingCode, Pause,
     VersionGap,
 };
+use rclinc_update::Problem as NoAnswer;
 
 use crate::{
     Action, Check, CheckReport, Failure, Fields, Input, Language, Loss, Model, Platform, Purpose,
-    Seen, Settings, Step, Surroundings, Tab, Trouble,
+    Seen, Settings, Step, Surroundings, Tab, Trouble, Updates,
 };
 
 /// The time in all samples.
@@ -79,6 +80,7 @@ impl Samples {
             lasting: true,
             knows_closing: false,
             is_new: false,
+            updates: Updates::default(),
         }
     }
 
@@ -602,6 +604,7 @@ impl Samples {
         let saved = Input::Saved(change, Ok(Settings::default()));
         let foreign = Self::after(foreign, [saved]);
         all.push(("service foreign".into(), foreign));
+        self.updates(&settings, all);
         let asked = Self::acting(settings, [Action::AskStartOver]);
         all.push(("starting over".into(), asked.clone()));
         let working = Self::acting(asked, [Action::StartOver]);
@@ -613,6 +616,51 @@ impl Samples {
         all.push(("quitting".into(), Self::acting(model, [Action::AskQuit])));
         let own = self.connected(self.status(), BY_INTERFACE);
         all.push(("quitting own".into(), Self::acting(own, [Action::AskQuit])));
+    }
+
+    /// Everything about new versions of rclinc.
+    fn updates(&self, settings: &Model, all: &mut Vec<(String, Model)>) {
+        let looking = Self::acting(settings.clone(), [Action::CheckUpdate]);
+        all.push(("looking for an update".into(), looking.clone()));
+        let answer = |number: &str| Input::Newest(Ok(number.parse().ok()));
+        for (name, number) in [("newest version", "1.2.3"), ("newer version", "1.2.4")] {
+            let known = Self::after(looking.clone(), [answer(number)]);
+            all.push((format!("settings with the {name}"), known.clone()));
+            let recent = Self::acting(known, [Action::Go(Tab::Recent)]);
+            all.push((format!("recent with the {name}"), recent.clone()));
+            let skipped = Self::acting(recent, [Action::SkipUpdate]);
+            all.push((format!("recent without the {name}"), skipped));
+        }
+        for reason in [
+            NoAnswer::Offline,
+            NoAnswer::TooSlow,
+            NoAnswer::TooMany,
+            NoAnswer::NoRelease,
+            NoAnswer::Strange,
+        ] {
+            let failed = Self::after(looking.clone(), [Input::Newest(Err(reason))]);
+            all.push((format!("update {reason:?}"), failed.clone()));
+            if reason == NoAnswer::Offline {
+                let again = Self::acting(failed, [Action::CheckUpdate]);
+                all.push(("looking again too soon".into(), again));
+            }
+        }
+        let local = Settings {
+            local_only: true,
+            ..Settings::default()
+        };
+        let local = Input::Saved(crate::Change::LocalOnly(true), Ok(local));
+        let status = Response::Status(Box::new(self.status()));
+        let back = [
+            local,
+            Input::Connected {
+                events: 100,
+                seen: by_system(OWN_PROGRAM),
+            },
+            Input::Answered(Purpose::Refresh, Ok(status)),
+        ];
+        let local = Self::after(settings.clone(), back);
+        all.push(("settings for the local network".into(), local));
     }
 
     /// Connecting a computer that is set up already to other devices.

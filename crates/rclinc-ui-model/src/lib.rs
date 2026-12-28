@@ -15,6 +15,7 @@ mod screens;
 mod service;
 mod settings;
 mod text;
+mod updates;
 mod view;
 
 pub use effect::{
@@ -25,6 +26,7 @@ pub use model::Model;
 pub use service::{Loss, Origin, Plan, Situation, decide};
 pub use settings::{Change, Settings, SettingsError};
 pub use text::{Language, Text, Trouble};
+pub use updates::Updates;
 pub use view::{
     Block, Button, Details, Icon, Item, Line, Mood, Style, Tray, TrayItem, View, WINDOW_TITLE,
 };

@@ -22,6 +22,7 @@ use crate::{
     service::{Loss, Origin, Plan, Situation, decide},
     settings::{Change, Settings},
     text::{Language, Text, Trouble},
+    updates::Search,
 };
 
 pub(crate) use moving::{Moving, Stage};
@@ -103,7 +104,7 @@ pub struct Model {
     /// The pages to return to from questions, the last one first. One can come during another.
     behind: Vec<Page>,
     /// Whether the first setup is not over yet.
-    in_setup: bool,
+    pub(crate) in_setup: bool,
     /// What the user waits for.
     pub(crate) busy: Option<Text>,
     pub(crate) problem: Option<Problem>,
@@ -121,9 +122,11 @@ pub struct Model {
     /// Hidden texts the user wanted to see, by the beginning of their hash.
     pub(crate) revealed: BTreeMap<String, ClipText>,
     pub(crate) report: Option<CheckReport>,
+    /// The last search for a new version, as far as it matters to the user.
+    pub(crate) searching: Option<Search>,
 
     /// The number of the next event that may need a notification.
-    next_event: u64,
+    pub(crate) next_event: u64,
     limiter: Limiter<Duration>,
     /// Whether notifications of the interface reach nobody.
     is_mute: bool,
@@ -172,6 +175,7 @@ impl Model {
             search: String::new(),
             revealed: BTreeMap::new(),
             report: None,
+            searching: None,
             next_event: 0,
             limiter: Limiter::default(),
             is_mute: false,
@@ -338,6 +342,7 @@ impl Model {
                 }
                 vec![Effect::Connect { later: false }]
             }
+            Input::Newest(newest) => self.take_newest(newest),
             Input::NoBrowser(reason) => {
                 self.fail(Trouble::NoBrowser, reason);
                 Vec::new()
@@ -348,6 +353,7 @@ impl Model {
             }
             Input::Tick => {
                 let mut effects = self.go_on_moving(now);
+                effects.extend(self.look_for_update(now));
                 let Some(count) = self.limiter.summary(now) else {
                     return effects;
                 };
@@ -632,7 +638,7 @@ impl Model {
         effects
     }
 
-    fn notify(&self, title: String, body: String, event: u64) -> Vec<Effect> {
+    pub(crate) fn notify(&self, title: String, body: String, event: u64) -> Vec<Effect> {
         if self.is_mute {
             return Vec::new();
         }
@@ -733,6 +739,9 @@ impl Model {
                 self.revealed.clear();
                 self.behind.clear();
                 self.page = Page::Tab(tab);
+                if !matches!(self.searching, Some(Search::Running { .. })) {
+                    self.searching = None;
+                }
             }
             Action::Open => return vec![Effect::ShowWindow],
             Action::Dismiss => return self.dismiss(),
@@ -871,6 +880,9 @@ impl Model {
             }
             Action::StartOver => {}
 
+            Action::SetCheckUpdates(on) => return vec![Effect::Save(Change::CheckUpdates(on))],
+            Action::CheckUpdate => return self.look_at_once(now),
+            Action::SkipUpdate => return self.skip_update(),
             Action::Download => return vec![Effect::OpenDownloads],
 
             // Nothing goes on running.

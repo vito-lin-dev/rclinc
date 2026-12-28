@@ -93,7 +93,7 @@ impl Default for DiscoveryConfig {
 }
 
 /// Settings of the graphical interface. The daemon only checks them.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GuiConfig {
     /// The language, if it should not be that of the system.
@@ -102,6 +102,19 @@ pub struct GuiConfig {
     pub hide_previews: bool,
     /// What `relay.urls` was before the interface turned relays off.
     pub own_relays: Vec<String>,
+    /// Look for new versions once a day.
+    pub check_updates: bool,
+}
+
+impl Default for GuiConfig {
+    fn default() -> Self {
+        Self {
+            language: None,
+            hide_previews: false,
+            own_relays: Vec::new(),
+            check_updates: true,
+        }
+    }
 }
 
 /// A language of the graphical interface.
@@ -278,6 +291,10 @@ mod tests {
         let gui = gui.unwrap().gui;
         assert_eq!(gui.language, Some(GuiLanguage::TraditionalChinese));
         assert!(gui.hide_previews && !Config::default().gui.hide_previews);
+        assert!(gui.check_updates);
+        let gui = Config::parse("[gui]\ncheck_updates = false").unwrap().gui;
+        assert!(!gui.check_updates);
+        assert!(Config::parse("[gui]\ncheck_updates = 1").is_err());
     }
 
     #[test]

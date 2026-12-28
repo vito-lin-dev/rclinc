@@ -4,12 +4,14 @@ use std::collections::BTreeMap;
 
 use rclinc_client::{Request, Response, Topic};
 use rclinc_core::{DeviceId, Direction};
+use rclinc_update::{Problem as NoAnswer, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     service::Loss,
     settings::{Change, Settings},
     text::{Language, Trouble},
+    updates::Updates,
 };
 
 /// What the user can do. The page gets these together with the buttons and sends them back
@@ -90,6 +92,12 @@ pub enum Action {
     SetDirection(Direction),
     /// Use no public servers.
     SetLocalOnly(bool),
+    /// Look for new versions once a day.
+    SetCheckUpdates(bool),
+    /// Look for a new version now.
+    CheckUpdate,
+    /// Say nothing more about the new version there is.
+    SkipUpdate,
     /// Ask whether to start over.
     AskStartOver,
     /// Start over on this computer.
@@ -194,6 +202,8 @@ pub enum Input {
     Checked(Result<CheckReport, String>),
     /// Whether starting over has worked.
     StartedOver(Result<(), String>),
+    /// The newest version, if GitHub names one that makes sense.
+    Newest(Result<Option<Version>, NoAnswer>),
     /// The browser could not be opened, and why.
     NoBrowser(String),
     /// A notification could not be shown.
@@ -290,6 +300,10 @@ pub enum Effect {
     ShowWindow,
     /// Hide the window.
     HideWindow,
+    /// Ask GitHub for the newest version.
+    FindUpdate,
+    /// Keep what is known about new versions.
+    RememberUpdates(Updates),
     /// Show the page with the newest version in the browser. The address is not part of this,
     /// so nobody can choose another one.
     OpenDownloads,
@@ -371,4 +385,6 @@ pub struct Surroundings {
     /// Whether rclinc has never run on this computer. The system may ask something when the
     /// background service starts for the first time, and the first page explains that before.
     pub is_new: bool,
+    /// What was known about new versions when the interface ended the last time.
+    pub updates: Updates,
 }

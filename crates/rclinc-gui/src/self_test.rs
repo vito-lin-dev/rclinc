@@ -1,7 +1,7 @@
 //! Shows made-up screens in the real window and checks what the page says is on them.
 
 use std::{
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -34,7 +34,8 @@ const ELEMENTS: [&str; 17] = [
 ];
 
 /// The screens that are still to be shown.
-pub struct SelfTest(Mutex<Progress>);
+#[derive(Clone)]
+pub struct SelfTest(Arc<Mutex<Progress>>);
 
 struct Progress {
     left: std::vec::IntoIter<(String, View)>,
@@ -49,12 +50,18 @@ impl SelfTest {
         let mut left = views()?.into_iter();
         let (name, current) = left.next().unwrap_or_default();
         screen.show(current.clone(), true);
-        Ok(Self(Mutex::new(Progress {
+        Ok(Self(Arc::new(Mutex::new(Progress {
             left,
             name,
             current,
             count: 1,
-        })))
+        }))))
+    }
+
+    /// Which screen the page has not answered for yet.
+    pub(crate) fn present(&self) -> String {
+        let progress = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        format!("{}, number {}", progress.name, progress.count)
     }
 
     /// Compares the present screen with what the page says and shows the next one. Returns
@@ -172,6 +179,15 @@ impl Expected {
                 self.text(text);
                 hint.iter().for_each(|hint| self.text(hint));
             }
+            Block::Notice {
+                title,
+                lines,
+                buttons,
+            } => {
+                self.text(title);
+                lines.iter().for_each(|line| self.text(line));
+                self.buttons(buttons);
+            }
             Block::Problem {
                 what,
                 why,
@@ -200,9 +216,13 @@ impl Expected {
                 label,
                 hint,
                 on,
+                fixed,
                 action,
             } => {
                 self.state(if *on { "on" } else { "off" });
+                if *fixed {
+                    self.state("fixed");
+                }
                 self.action(action);
                 self.text(label);
                 hint.iter().for_each(|hint| self.text(hint));
