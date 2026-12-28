@@ -71,7 +71,8 @@ brew test "$tap/rclinc"
 brew audit --strict --formula "$tap/rclinc"
 said=$("$(brew --prefix "$tap/rclinc")/bin/rclinc" --version)
 echo "$said"
-case $said in
+# The lines after the first one name the protocols and the commit.
+case ${said%%$'\n'*} in
     "rclinc $version" | "rclinc $version "*) echo "formula: ok" ;;
     *)
         echo "This is not version $version" >&2
