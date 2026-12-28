@@ -148,7 +148,10 @@ An older version refuses to start with a newer `state` and leaves it as it is. T
 2. In the data directory, move `state` away and rename `state.format-<number>.backup` to
    `state`. If there are several, take the one with the highest number at the end of its
    name; without a number at the end it is the oldest.
-3. Install the older version and start it. Versions before 0.1.0 do not know
+3. To go back to 0.1.0, delete the line with `check_updates` in `config.toml`, if there is one,
+   or turn "Look for new versions automatically" on again before the first step. 0.1.0 does not
+   know this setting and would not start.
+4. Install the older version and start it. Versions before 0.1.0 do not know
    `rclinc service`. Start those with `rclinc daemon`, or in the way you did before.
 
 **Let the device connect to the others before you copy anything.** The old `state` also

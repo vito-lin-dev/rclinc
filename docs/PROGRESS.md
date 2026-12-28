@@ -646,3 +646,18 @@ runs on the CI, still expected the complete log.
 - Two tests expected the old behaviour and were changed, because the specification changes it:
   `protocol_violations_end_the_connection` used version 2 as an example of a violation, and
   `another_program_at_the_address_is_noticed` expected `WrongDevice`.
+
+## H3 New versions
+
+- The interface asks GitHub once a day for the newest release, after the setup and while the
+  background service is connected. It shows a new version above the recent copies and in the
+  settings, and tells it once by a notification. There is a switch, a button for asking at once,
+  and "Not this version".
+- `rclinc check-update` does the same once, also with `--json`.
+- The tests use a server of their own: newer, same, older, a pre-release, 403, 429, 404, 500, no
+  connection, no answer, wrong formats, a huge answer, and redirections. They compare the whole
+  request that was sent.
+- One request went to the real GitHub, with `rclinc check-update --as-version 0.0.9`. The answer was
+  404, because there are only candidates so far, and the program said so.
+- A daemon of 0.1.0 (from `v0.1.0-rc.2`) does not start with `check_updates = false`, and does start
+  after the switch was turned back on in the interface.

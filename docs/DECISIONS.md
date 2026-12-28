@@ -754,3 +754,25 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The download page is opened by the program that each system has for it** (`open`, `xdg-open`,
   `start`), with a fixed address. The page of the interface only says "download" and cannot name
   an address.
+- **Asking for the newest version is a crate of its own**, `rclinc-update`. The interface and
+  `rclinc check-update` use it, the daemon does not (D73), and a test looks at the sources for that.
+  Without its feature `request` it only knows how to compare versions, which is all that the
+  model of the interface needs.
+- **`reqwest` with `rustls` and `ring`**, because iroh brings the same. The certificates are checked
+  by the system. `rustls` calls the way to `ring` deprecated since it has no post-quantum
+  algorithms; the question and the answer are public, and the alternative needs a compiler for C
+  and is not in our lock file.
+- **The request has three headers**: `host`, `accept: */*` and `user-agent: rclinc/<version>`. GitHub
+  demands the last one and only recommends those for the format and the version of its API.
+- **A redirection is only followed on the same server**, up to three times. GitHub uses that when a
+  repository gets another name.
+- **Not more than 1 MiB of an answer is read, and not longer than 15 seconds.**
+- **A tag that is no usual version number counts as "nothing new"**, not as a mistake. A 404 counts
+  as "no released version", because GitHub leaves out pre-releases there.
+- **The time of a request is written down before it is sent.** So an interface that is started
+  again and again does not ask again and again, and a failure also waits for the next day.
+- **If the settings cannot be read, nothing is asked automatically**, because the user may have
+  turned it off.
+- **A new version is not told by a notification to somebody who has just pressed the button.**
+- **`gui.check_updates` is only in the file while it is `false`.** 0.1.0 does not start with a name
+  that it does not know, which was tried with a real one.
