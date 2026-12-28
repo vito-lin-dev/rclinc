@@ -214,6 +214,24 @@ impl Interface {
     }
 }
 
+/// Runs a test in which both ends of the control channel are in this process.
+///
+/// On Windows, a thread waits for the other end to read what was sent. If a test ends in between,
+/// nobody reads any more, and `#[tokio::test]` waits for that thread forever, even if the test has
+/// failed. So this does not wait.
+fn run_alone(test: impl Future<Output = ()>) {
+    struct Unattended(Option<Runtime>);
+    impl Drop for Unattended {
+        fn drop(&mut self) {
+            if let Some(runtime) = self.0.take() {
+                runtime.shutdown_background();
+            }
+        }
+    }
+    let runtime = Unattended(Some(Runtime::new().unwrap()));
+    runtime.0.as_ref().unwrap().block_on(test);
+}
+
 /// The command line of the same source, which has to be built before.
 fn program() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -243,24 +261,6 @@ struct Pretender {
     /// What to tell those who are watching.
     news: broadcast::Sender<Topic>,
     asked: watch::Sender<Vec<Request>>,
-    /// How many connections still wait for an answer.
-    waiting: watch::Sender<usize>,
-}
-
-/// Counts one connection until its answer has arrived.
-struct Waiting(Arc<Pretender>);
-
-impl Waiting {
-    fn new(service: &Arc<Pretender>) -> Self {
-        service.waiting.send_modify(|count| *count += 1);
-        Self(Arc::clone(service))
-    }
-}
-
-impl Drop for Waiting {
-    fn drop(&mut self) {
-        self.0.waiting.send_modify(|count| *count -= 1);
-    }
 }
 
 impl Pretender {
@@ -277,7 +277,6 @@ impl Pretender {
             events: Mutex::default(),
             news: broadcast::Sender::new(16),
             asked: watch::Sender::default(),
-            waiting: watch::Sender::default(),
         })
     }
 
@@ -289,25 +288,13 @@ impl Pretender {
             let mut connections = JoinSet::new();
             loop {
                 let stream = listener.accept().await.unwrap();
-                let waiting = Waiting::new(&service);
                 let service = Arc::clone(&service);
-                connections.spawn(async move { service.answer(stream, waiting).await });
+                connections.spawn(async move { service.answer(stream).await });
             }
         })
     }
 
-    /// Ends what [`Self::start`] has returned, but no connection in the middle of an answer.
-    /// Windows closes a pipe only after the other side has read everything. Here both sides are
-    /// in one process, and could wait for each other forever.
-    async fn end(&self, service: JoinHandle<()>) {
-        let mut waiting = self.waiting.subscribe();
-        let nobody = waiting.wait_for(|count| *count == 0);
-        timeout(PATIENCE, nobody).await.unwrap().unwrap();
-        service.abort();
-        let _ = service.await;
-    }
-
-    async fn answer(&self, stream: ControlStream, waiting: Waiting) {
+    async fn answer(&self, stream: ControlStream) {
         let mut connection = Connection::accept(stream).await.unwrap();
         let request: Request = connection.receive(MAX_REQUEST_BYTES).await.unwrap();
         let mut news = self.news.subscribe();
@@ -329,7 +316,6 @@ impl Pretender {
             .send(&response, MAX_RESPONSE_BYTES)
             .await
             .unwrap();
-        drop(waiting);
         while is_watching && let Ok(topic) = news.recv().await {
             connection.send(&topic, 16).await.unwrap();
         }
@@ -370,242 +356,257 @@ fn joined(number: u8) -> EventKind {
 
 /// Every entry of the menu, through the same function that Tauri calls, down to what reaches
 /// the background service.
-#[tokio::test(flavor = "multi_thread")]
-async fn every_entry_of_the_menu_does_what_it_says() {
-    let directory = data_dir();
-    let pretender = Pretender::new();
-    let service = pretender.start(directory.path()).await;
-    let interface = Interface::start(directory.path(), "no program".into(), never);
-    let can_pause = |tray: &Tray| {
-        let mut items = tray.items.iter();
-        items.any(|item| item.action == Some(Action::Pause(None)))
-    };
-    let tray = interface.tray(can_pause).await;
-    assert_eq!(tray.items.len(), 7);
-    let actions: Vec<_> = tray.items.iter().map(|item| item.action.clone()).collect();
-    // The state only tells something, and there is nothing to resume.
-    assert_eq!(actions.iter().filter(|action| action.is_none()).count(), 2);
+#[test]
+fn every_entry_of_the_menu_does_what_it_says() {
+    run_alone(async {
+        let directory = data_dir();
+        let pretender = Pretender::new();
+        let service = pretender.start(directory.path()).await;
+        let interface = Interface::start(directory.path(), "no program".into(), never);
+        let can_pause = |tray: &Tray| {
+            let mut items = tray.items.iter();
+            items.any(|item| item.action == Some(Action::Pause(None)))
+        };
+        let tray = interface.tray(can_pause).await;
+        assert_eq!(tray.items.len(), 7);
+        let actions: Vec<_> = tray.items.iter().map(|item| item.action.clone()).collect();
+        // The state only tells something, and there is nothing to resume.
+        assert_eq!(actions.iter().filter(|action| action.is_none()).count(), 2);
 
-    let handle = interface.app.handle();
-    let start = milliseconds();
-    for item in &tray.items {
-        choose(handle, &name(item.action.as_ref()));
-    }
-    // It is disabled as long as there is no pause.
-    choose(handle, &name(Some(&Action::Resume)));
-    let resume = Request::Command(Command::Resume);
-    let asked = pretender.is_asked(|request| *request == resume).await;
-    let pauses = asked.iter().filter_map(|request| match request {
-        Request::Command(Command::Pause(Pause { until })) => Some(*until),
-        _ => None,
+        let handle = interface.app.handle();
+        let start = milliseconds();
+        for item in &tray.items {
+            choose(handle, &name(item.action.as_ref()));
+        }
+        // It is disabled as long as there is no pause.
+        choose(handle, &name(Some(&Action::Resume)));
+        let resume = Request::Command(Command::Resume);
+        let asked = pretender.is_asked(|request| *request == resume).await;
+        let pauses = asked.iter().filter_map(|request| match request {
+            Request::Command(Command::Pause(Pause { until })) => Some(*until),
+            _ => None,
+        });
+        let minutes = pauses.map(|until| until.map(|until| (until - start) / 60_000));
+        assert_eq!(minutes.collect::<Vec<_>>(), [Some(5), Some(60), None]);
+
+        // Opening the window needs no request, and quitting asks first.
+        interface.page("Quitting").await;
+        assert_eq!(interface.others(), ["open", "open"]);
+        choose(handle, "nothing");
+        choose(handle, "{\"Run\":\"something\"}");
+        interface.quit().await;
+        service.abort();
     });
-    let minutes = pauses.map(|until| until.map(|until| (until - start) / 60_000));
-    assert_eq!(minutes.collect::<Vec<_>>(), [Some(5), Some(60), None]);
-
-    // Opening the window needs no request, and quitting asks first.
-    interface.page("Quitting").await;
-    assert_eq!(interface.others(), ["open", "open"]);
-    choose(handle, "nothing");
-    choose(handle, "{\"Run\":\"something\"}");
-    interface.quit().await;
-    pretender.end(service).await;
 }
 
 /// The interface tells about what happens while it is watching, and leaves the rest to the
 /// background service.
-#[tokio::test(flavor = "multi_thread")]
-async fn invariant_s18_the_interface_notifies_once_and_without_clipboard_text() {
-    let directory = data_dir();
-    // The settings of the others turn them off. Here, nothing reaches the system either.
-    fs::remove_file(directory.path().join("config.toml")).unwrap();
-    let pretender = Pretender::new();
-    // This one was before.
-    let _early = pretender.news.subscribe();
-    pretender.happens(joined(2));
-    let service = pretender.start(directory.path()).await;
-    let interface = Interface::start(directory.path(), "no program".into(), never);
-    // The text is in the window, so it could be in a notification.
-    interface.shows(MARKER).await;
+#[test]
+fn invariant_s18_the_interface_notifies_once_and_without_clipboard_text() {
+    run_alone(async {
+        let directory = data_dir();
+        // The settings of the others turn them off. Here, nothing reaches the system either.
+        fs::remove_file(directory.path().join("config.toml")).unwrap();
+        let pretender = Pretender::new();
+        // This one was before.
+        let _early = pretender.news.subscribe();
+        pretender.happens(joined(2));
+        let service = pretender.start(directory.path()).await;
+        let interface = Interface::start(directory.path(), "no program".into(), never);
+        // The text is in the window, so it could be in a notification.
+        interface.shows(MARKER).await;
 
-    pretender.happens(joined(3));
-    interface.notified(1).await;
-    pretender.happens(joined(4));
-    let notified = interface.notified(2).await;
-    assert!(
-        notified[0].contains("new 3") && notified[1].contains("new 4"),
-        "{notified:?}"
-    );
-    assert!(!format!("{notified:?}").contains(MARKER));
-    let asked = pretender.asked.borrow().clone();
-    let is_taken_over = |request: &Request| matches!(request, Request::TakeOverNotices { .. });
-    assert!(!asked.iter().any(is_taken_over));
+        pretender.happens(joined(3));
+        interface.notified(1).await;
+        pretender.happens(joined(4));
+        let notified = interface.notified(2).await;
+        assert!(
+            notified[0].contains("new 3") && notified[1].contains("new 4"),
+            "{notified:?}"
+        );
+        assert!(!format!("{notified:?}").contains(MARKER));
+        let asked = pretender.asked.borrow().clone();
+        let is_taken_over = |request: &Request| matches!(request, Request::TakeOverNotices { .. });
+        assert!(!asked.iter().any(is_taken_over));
 
-    // If the system does not show it, the background service has to.
-    interface.stage.is_mute.store(true, Ordering::Relaxed);
-    pretender.happens(joined(5));
-    let asked = pretender.is_asked(is_taken_over).await;
-    let taken_over: Vec<_> = asked.iter().filter(|asked| is_taken_over(asked)).collect();
-    assert_eq!(taken_over, [&Request::TakeOverNotices { event: 3 }]);
-    // From now on, all of them.
-    interface.stage.is_mute.store(false, Ordering::Relaxed);
-    pretender.happens(joined(6));
-    interface.act(Action::Go(Tab::Check), &[]);
-    interface.shows("new 6").await;
-    assert_eq!(interface.notified(2).await.len(), 2);
-    interface.quit().await;
-    pretender.end(service).await;
+        // If the system does not show it, the background service has to.
+        interface.stage.is_mute.store(true, Ordering::Relaxed);
+        pretender.happens(joined(5));
+        let asked = pretender.is_asked(is_taken_over).await;
+        let taken_over: Vec<_> = asked.iter().filter(|asked| is_taken_over(asked)).collect();
+        assert_eq!(taken_over, [&Request::TakeOverNotices { event: 3 }]);
+        // From now on, all of them.
+        interface.stage.is_mute.store(false, Ordering::Relaxed);
+        pretender.happens(joined(6));
+        interface.act(Action::Go(Tab::Check), &[]);
+        interface.shows("new 6").await;
+        assert_eq!(interface.notified(2).await.len(), 2);
+        interface.quit().await;
+        service.abort();
+    });
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_lost_connection_is_shown_and_comes_back() {
-    let directory = data_dir();
-    let pretender = Pretender::new();
-    let service = pretender.start(directory.path()).await;
-    let interface = Interface::start(directory.path(), "no program".into(), never);
-    let state = async |interface: &Interface, is_there: bool| {
-        let can_pause = |item: &TrayItem| item.action == Some(Action::Pause(None));
-        interface
-            .tray(|tray| tray.items.iter().any(can_pause) == is_there)
-            .await
-    };
-    let before = state(&interface, true).await;
-    pretender.end(service).await;
-    let lost = state(&interface, false).await;
-    assert_ne!(lost.items[0].label, before.items[0].label);
-    let service = pretender.start(directory.path()).await;
-    assert_eq!(state(&interface, true).await, before);
-    interface.quit().await;
-    pretender.end(service).await;
+#[test]
+fn a_lost_connection_is_shown_and_comes_back() {
+    run_alone(async {
+        let directory = data_dir();
+        let pretender = Pretender::new();
+        let service = pretender.start(directory.path()).await;
+        let interface = Interface::start(directory.path(), "no program".into(), never);
+        let state = async |interface: &Interface, is_there: bool| {
+            let can_pause = |item: &TrayItem| item.action == Some(Action::Pause(None));
+            interface
+                .tray(|tray| tray.items.iter().any(can_pause) == is_there)
+                .await
+        };
+        let before = state(&interface, true).await;
+        service.abort();
+        let _ = service.await;
+        let lost = state(&interface, false).await;
+        assert_ne!(lost.items[0].label, before.items[0].label);
+        let service = pretender.start(directory.path()).await;
+        assert_eq!(state(&interface, true).await, before);
+        interface.quit().await;
+        service.abort();
+    });
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn closing_the_window_only_hides_it_and_is_explained_once() {
-    let directory = data_dir();
-    let pretender = Pretender::new();
-    let service = pretender.start(directory.path()).await;
-    let gui = directory.path().join("gui");
-    let interface = Interface::start(directory.path(), "no program".into(), never);
-    interface.page("Recent").await;
-    assert!(!knows_closing(&gui));
-    interface.inputs.send(Input::Closed);
-    interface.page("Closing").await;
-    assert_eq!(interface.others(), [""; 0]);
-    interface.act(Action::Dismiss, &[]);
-    interface.page("Recent").await;
-    assert_eq!(interface.others(), ["hide"]);
-    assert!(knows_closing(&gui));
-    interface.inputs.send(Input::Closed);
-    interface.inputs.send(Input::Visited);
-    eventually(async || interface.others() == ["hide", "hide", "open"]).await;
-    interface.quit().await;
-    pretender.end(service).await;
+#[test]
+fn closing_the_window_only_hides_it_and_is_explained_once() {
+    run_alone(async {
+        let directory = data_dir();
+        let pretender = Pretender::new();
+        let service = pretender.start(directory.path()).await;
+        let gui = directory.path().join("gui");
+        let interface = Interface::start(directory.path(), "no program".into(), never);
+        interface.page("Recent").await;
+        assert!(!knows_closing(&gui));
+        interface.inputs.send(Input::Closed);
+        interface.page("Closing").await;
+        assert_eq!(interface.others(), [""; 0]);
+        interface.act(Action::Dismiss, &[]);
+        interface.page("Recent").await;
+        assert_eq!(interface.others(), ["hide"]);
+        assert!(knows_closing(&gui));
+        interface.inputs.send(Input::Closed);
+        interface.inputs.send(Input::Visited);
+        eventually(async || interface.others() == ["hide", "hide", "open"]).await;
+        interface.quit().await;
+        service.abort();
+    });
 }
 
 /// Everything about new versions, from the request to what is left on the disk.
-#[tokio::test(flavor = "multi_thread")]
-async fn invariant_s24_a_new_version_is_found_once_and_nothing_else_is_used() {
-    let directory = data_dir();
-    let gui = directory.path().join("gui");
-    // Without a word about the network, everything is as usual.
-    fs::write(directory.path().join("config.toml"), "").unwrap();
-    let server = FakeServer::start(release("v1.2.4")).await.unwrap();
-    let checker = Checker::at(&server.url(), PATIENCE);
-    let pretender = Pretender::new();
-    let service = pretender.start(directory.path()).await;
-    let start = || {
-        let program = "no program".into();
-        Interface::with_checker(directory.path(), program, never, checker.clone())
-    };
+#[test]
+fn invariant_s24_a_new_version_is_found_once_and_nothing_else_is_used() {
+    run_alone(async {
+        let directory = data_dir();
+        let gui = directory.path().join("gui");
+        // Without a word about the network, everything is as usual.
+        fs::write(directory.path().join("config.toml"), "").unwrap();
+        let server = FakeServer::start(release("v1.2.4")).await.unwrap();
+        let checker = Checker::at(&server.url(), PATIENCE);
+        let pretender = Pretender::new();
+        let service = pretender.start(directory.path()).await;
+        let start = || {
+            let program = "no program".into();
+            Interface::with_checker(directory.path(), program, never, checker.clone())
+        };
 
-    let interface = start();
-    interface
-        .shows("Version 1.2.4 of rclinc is available")
-        .await;
-    let notes = interface.notified(1).await;
-    assert!(
-        notes[0].contains("Version 1.2.4 is available."),
-        "{notes:?}"
-    );
-    let shown = format!("{:?}", interface.stage.view.borrow());
-    for text in [&shown, &notes[0]] {
-        assert!(!text.to_lowercase().contains("evil"), "{text}");
-    }
-    interface.quit().await;
+        let interface = start();
+        interface
+            .shows("Version 1.2.4 of rclinc is available")
+            .await;
+        let notes = interface.notified(1).await;
+        assert!(
+            notes[0].contains("Version 1.2.4 is available."),
+            "{notes:?}"
+        );
+        let shown = format!("{:?}", interface.stage.view.borrow());
+        for text in [&shown, &notes[0]] {
+            assert!(!text.to_lowercase().contains("evil"), "{text}");
+        }
+        interface.quit().await;
 
-    // S21: only times and versions.
-    let kept = fs::read_to_string(gui.join("updates.json")).unwrap();
-    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
-    let asked = kept["asked"].as_u64().unwrap();
-    let expected = serde_json::json!({
-        "asked": asked, "newest": "1.2.4", "skipped": null, "told": "1.2.4",
+        // S21: only times and versions.
+        let kept = fs::read_to_string(gui.join("updates.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        let asked = kept["asked"].as_u64().unwrap();
+        let expected = serde_json::json!({
+            "asked": asked, "newest": "1.2.4", "skipped": null, "told": "1.2.4",
+        });
+        assert_eq!(kept, expected);
+
+        // It is known without asking again, and not told again.
+        let interface = start();
+        interface
+            .shows("Version 1.2.4 of rclinc is available")
+            .await;
+        interface.inputs.send(Input::Tick);
+        interface.act(Action::SkipUpdate, &[]);
+        eventually(async || updates(&gui).skipped.is_some()).await;
+        let stage = Arc::clone(&interface.stage);
+        interface.quit().await;
+        assert_eq!(*stage.notified.borrow(), [""; 0]);
+        let requests = server.requests();
+        assert_eq!(requests.len(), 1);
+
+        // S25: nothing that names the user, the computer or the directory.
+        let request = requests[0].to_lowercase();
+        let directory = directory.path().display().to_string().to_lowercase();
+        let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
+        let user = user.unwrap_or_default().to_lowercase();
+        for secret in ["computer", &directory, &user] {
+            assert!(secret.is_empty() || !request.contains(secret), "{request}");
+        }
+        let id = device(1).to_string();
+        assert!(!request.contains(&id) && !request.contains(&id[..10]));
+        service.abort();
     });
-    assert_eq!(kept, expected);
-
-    // It is known without asking again, and not told again.
-    let interface = start();
-    interface
-        .shows("Version 1.2.4 of rclinc is available")
-        .await;
-    interface.inputs.send(Input::Tick);
-    interface.act(Action::SkipUpdate, &[]);
-    eventually(async || updates(&gui).skipped.is_some()).await;
-    let stage = Arc::clone(&interface.stage);
-    interface.quit().await;
-    assert_eq!(*stage.notified.borrow(), [""; 0]);
-    let requests = server.requests();
-    assert_eq!(requests.len(), 1);
-
-    // S25: nothing that names the user, the computer or the directory.
-    let request = requests[0].to_lowercase();
-    let directory = directory.path().display().to_string().to_lowercase();
-    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME"));
-    let user = user.unwrap_or_default().to_lowercase();
-    for secret in ["computer", &directory, &user] {
-        assert!(secret.is_empty() || !request.contains(secret), "{request}");
-    }
-    let id = device(1).to_string();
-    assert!(!request.contains(&id) && !request.contains(&id[..10]));
-    pretender.end(service).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn nothing_is_asked_by_itself_in_the_local_network() {
-    let directory = data_dir();
-    let gui = directory.path().join("gui");
-    let server = FakeServer::start(release("v1.2.4")).await.unwrap();
-    let checker = Checker::at(&server.url(), PATIENCE);
-    let pretender = Pretender::new();
-    let service = pretender.start(directory.path()).await;
-    let program = "no program".into();
-    let interface = Interface::with_checker(directory.path(), program, never, checker);
-    interface.page("Recent").await;
-    interface.inputs.send(Input::Tick);
-    interface.act(Action::Go(Tab::Settings), &[]);
-    interface.page("Settings").await;
-    // It is written before every request.
-    assert!(!gui.join("updates.json").exists());
-    assert_eq!(server.requests(), [""; 0]);
-    interface.act(Action::CheckUpdate, &[]);
-    interface
-        .shows("Version 1.2.4 of rclinc is available")
-        .await;
-    assert_eq!(server.requests().len(), 1);
-    interface.quit().await;
-    pretender.end(service).await;
+#[test]
+fn nothing_is_asked_by_itself_in_the_local_network() {
+    run_alone(async {
+        let directory = data_dir();
+        let gui = directory.path().join("gui");
+        let server = FakeServer::start(release("v1.2.4")).await.unwrap();
+        let checker = Checker::at(&server.url(), PATIENCE);
+        let pretender = Pretender::new();
+        let service = pretender.start(directory.path()).await;
+        let program = "no program".into();
+        let interface = Interface::with_checker(directory.path(), program, never, checker);
+        interface.page("Recent").await;
+        interface.inputs.send(Input::Tick);
+        interface.act(Action::Go(Tab::Settings), &[]);
+        interface.page("Settings").await;
+        // It is written before every request.
+        assert!(!gui.join("updates.json").exists());
+        assert_eq!(server.requests(), [""; 0]);
+        interface.act(Action::CheckUpdate, &[]);
+        interface
+            .shows("Version 1.2.4 of rclinc is available")
+            .await;
+        assert_eq!(server.requests().len(), 1);
+        interface.quit().await;
+        service.abort();
+    });
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_browser_that_does_not_open_is_reported() {
-    let directory = data_dir();
-    let pretender = Pretender::new();
-    let service = pretender.start(directory.path()).await;
-    let interface = Interface::start(directory.path(), "no program".into(), never);
-    interface.page("Recent").await;
-    interface.act(Action::Download, &[]);
-    interface.shows("The browser did not open").await;
-    assert_eq!(interface.others(), ["downloads"]);
-    interface.quit().await;
-    pretender.end(service).await;
+#[test]
+fn a_browser_that_does_not_open_is_reported() {
+    run_alone(async {
+        let directory = data_dir();
+        let pretender = Pretender::new();
+        let service = pretender.start(directory.path()).await;
+        let interface = Interface::start(directory.path(), "no program".into(), never);
+        interface.page("Recent").await;
+        interface.act(Action::Download, &[]);
+        interface.shows("The browser did not open").await;
+        assert_eq!(interface.others(), ["downloads"]);
+        interface.quit().await;
+        service.abort();
+    });
 }
 
 /// Nobody else would end it, and it would keep the next one from starting.
