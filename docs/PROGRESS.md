@@ -690,8 +690,17 @@ runs on the CI, still expected the complete log.
   `html5ever`, used once, found no mistake either.
 - At 360 and 1280 pixels, both pages are exactly as wide as the window.
 - `pages.yml` publishes `site/` from `main`. It has never run.
-- A test of the interface once hung on Windows, for 43 minutes until the run was stopped. The test
-  ended its stand-in for the background service in the middle of an answer, and Windows closes a
-  pipe only after the other side has read everything. This explanation comes from the log and the
-  source code of the library; it was not repeated on purpose. The stand-in now finishes its
-  answers first.
+- One test of the interface hung on Windows in three of four runs until they were stopped. A first
+  correction, `d4a3cdb`, did not help. The test ends right after it has started, while both ends of
+  the control channel are in one process. On Windows, a thread then waits for the other end to
+  read, and `#[tokio::test]` waits for that thread forever. These tests now end without waiting.
+- The formula: Homebrew 7.0 on macOS built rclinc in less than three minutes, `brew test` and
+  `brew audit --strict` passed. The first run still failed, because the script compared all four
+  lines of `rclinc --version` instead of the first one. That is corrected, but no Mac has been
+  available since then to run it again.
+
+## H6 Documents and report
+
+- README, GUI.md, INSTALL.md, PROTOCOL.md, RELEASING.md, VERIFY.md (part 20), TEST-COVERAGE.md and
+  the changelog describe what is new. All links between the documents were checked and exist.
+- `docs/REPORT-phase6.md` has the results, what was not verified, and what the owner has to do.
