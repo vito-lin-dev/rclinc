@@ -69,6 +69,10 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
 - **Devices** shows who is connected. Remove a device there if you sell or lose it.
 - **Check** looks for the reason if something does not work, and says what to do. It also makes
   a report without names and addresses to ask others for help.
+- **New versions:** once a day, the app asks GitHub whether there is one, and tells you. It never
+  downloads or installs anything. Turn it off in the settings;
+  [docs/GUI.md](docs/GUI.md#new-versions) says exactly what is sent.
+- **Clear all,** under "Recent", clears the recent copies on all your devices.
 - **Settings:** language, starting at login, notifications, hiding texts, only sending or only
   receiving, and only using the local network.
 - **To pause,** use the window or the icon, for example before you copy something that should
@@ -95,6 +99,7 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
 | `reset`, `pair join --name` | Test devices on one Mac | Only automated tests | Only automated tests | Only automated tests |
 | Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Telling about new versions, "Clear all", explaining other versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Graphical interface | Real devices | Real devices, one computer | Only automated tests | Virtual machine |
 | Connecting a computer in use to other devices | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Installer from the Releases page | Real device, only Apple silicon | Real device, only the Debian package | Nobody has tried it | Nobody has tried it |
@@ -252,6 +257,7 @@ device who joined and who let it in.
 | `rclinc clear` | Clear the history on all devices |
 | `rclinc revoke <id> [--cascade]` | Remove a member for good, with `--cascade` also everything it introduced |
 | `rclinc events` | Recent joins, revocations and refused connections |
+| `rclinc check-update` | Ask GitHub once whether there is a newer version |
 | `rclinc push` | Send the text on standard input, as if it had been copied here |
 
 `<device>` is an id, or an id with an address: `<id>@<ip>:<port>`. For IPv6, the
@@ -289,7 +295,10 @@ your home directory, so you can put it into a public bug report. Look through it
 do: it cannot recognise everything that is private to you. `status` and `peers` show
 addresses, too, and have no such option.
 
-`status`, `peers`, `history`, `events` and `doctor` print JSON with `--json`, for scripts. The
+If two devices cannot talk to each other because their versions of rclinc do not fit, `peers`,
+`status` and `doctor` say so. 0.1.0 and 0.1.1 fit together.
+
+`status`, `peers`, `history`, `events`, `doctor` and `check-update` print JSON with `--json`, for scripts. The
 fields are described in [docs/JSON.md](docs/JSON.md); they are stable, unlike the text
 for people.
 
@@ -332,6 +341,7 @@ exclude_from_history = false   # keep received texts out of Win+V
 [gui]              # only for the graphical interface
 # language = "zh-TW"      # en or zh-TW; by default that of the system
 hide_previews = false   # show texts of the history only on request
+# check_updates = false   # do not ask GitHub for new versions; 0.1.0 does not know this line
 
 [discovery]
 mdns = true        # find devices on the local network
@@ -639,9 +649,11 @@ Also good to know:
 | `crates/rclinc-clipboard` | Clipboard backends and everything else that depends on the platform |
 | `crates/rclinc-client` | Talks to a running daemon, for every other program |
 | `crates/rclinc-daemon` | The program |
+| `crates/rclinc-update` | Asks GitHub for the newest version, only for the interface and `check-update` |
 | `crates/rclinc-ui-model` | What the graphical interface shows, in two languages, without a window |
 | `crates/rclinc-gui` | The graphical interface, in a workspace of its own |
 | `gnome-extension` | GNOME Shell extension |
+| `site` | The introduction site, published from `main` |
 
 - `scripts/check.sh` checks format and lints and runs all tests. It neither
   touches your clipboard nor contacts anything outside the local network.
@@ -649,6 +661,9 @@ Also good to know:
   moment. [docs/GUI.md](docs/GUI.md#building-it) describes how to build it.
 - `scripts/check-multicast.sh` runs the tests in which devices find each other
   through mDNS.
+- `scripts/interop.sh <tag>` lets this version and a released one talk to each other. It builds the
+  released one first.
+- `scripts/check-site.py` checks the introduction site.
 - `scripts/package.sh` and `scripts/package-gui.sh` build the files of a release, and
   `scripts/update-formula.sh` updates the Homebrew formula. `docs/RELEASING.md` (in
   Chinese) describes how to publish a version.

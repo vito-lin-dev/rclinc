@@ -252,6 +252,22 @@ If something else than the member answers at the address set for it, the next at
 Addresses set by hand and self-hosted relays are used for dialing only and never sent to
 other members.
 
+### Other versions
+
+Neither protocol has changed since 0.1.0. What follows only happens inside a program, from 0.1.1 on;
+0.1.0 treats both cases as errors like any other.
+
+- **The other side does not offer `rclinc/sync/1`.** TLS ends the attempt with the alert
+  `no_application_protocol` (QUIC error 0x178) before the other side has shown its identity. The
+  dialing side notes that this device probably uses another version. It cannot know: at an address
+  that was set by hand, another program could answer the same.
+- **The other side greets with a higher version in `Hello`.** It has proved its identity, so this is
+  certain, and it is the newer one. The connection ends as with any other message that does not fit,
+  with the same bytes.
+
+The note is only kept in memory. It is shown to the user, and goes away as soon as an opening with
+this device succeeds. After either case, the next attempt to connect waits 60 seconds.
+
 ## `rclinc/pair/1`
 
 This is the only protocol open to strangers, and only while a pairing window is open.

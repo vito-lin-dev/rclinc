@@ -16,6 +16,19 @@ to `0.2`, but not with the third.
 
 It works together with 0.1.0: the protocols and the `state` file are the same.
 
+- The app asks GitHub once a day whether there is a new version, and tells you. It does not download
+  or install anything. **This is a new connection to the outside**, which the settings can turn
+  off. `rclinc check-update` asks once.
+- If a device cannot be reached because it uses another version of rclinc, "Devices", "Check",
+  `peers`, `status` and `doctor` say so. A device that is known to use a newer one is told apart.
+- "Clear all" in the app clears the recent copies on all devices.
+- Opening a new version of the app while an older one is running ends the older one, instead of
+  showing its window. If that does not work, the app says what to do.
+- The app says so if it was opened from the disk image, or from where macOS runs a downloaded
+  app, because it cannot start at login from there.
+- **Before you go back to 0.1.0,** turn "Look for new versions automatically" on again. See
+  `docs/INSTALL.md`.
+
 ## 0.1.0 (2026-12-28)
 
 The first version with a number.

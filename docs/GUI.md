@@ -145,6 +145,61 @@ The app tells you when a device is added or removed, and about failed attempts, 
 you copied. Turn this off in the settings. While the app is not running, the background
 service does the same on macOS and Linux, but not on Windows.
 
+## New versions
+
+Once a day, while it is open, the app asks GitHub for the number of the newest released version. If
+it is newer than yours, a note with a button for the download page appears above the recent
+copies and in the settings, and you get one notification. The app never downloads or installs
+anything itself. "Not this version" hides the note until there is an even newer one.
+
+- **What is sent:** one request to `api.github.com` with the name and version of rclinc, nothing about
+  you, your devices or your texts. GitHub sees your IP address, as with every page you open.
+- **To turn it off,** turn off "Look for new versions automatically" in the settings. The first page
+  of the setup says so, too. Then nothing is asked until you choose "Look for a new
+  version now".
+- With "Only use the local network", nothing is asked automatically either.
+- Candidates for testing are not reported.
+- The background service and the command line never ask by themselves.
+
+**Before you go back to 0.1.0,** turn this on again. 0.1.0 does not know the setting and would not
+start, see [INSTALL.md](INSTALL.md#going-back-to-an-older-version).
+
+## Devices with another version
+
+0.1.0 and 0.1.1 work together, so you can update one computer after the other. A later version may
+change how the devices talk to each other. Then "Devices" and "Check" say that a device uses
+another version, and whether it is known to be the newer one. Nothing is lost: the devices stay in
+your group, and texts travel again when both have been updated.
+
+## Clearing the recent copies
+
+"Clear all" under "Recent" asks once more, and then removes the recent copies from **all** your
+devices. A device that is switched off does the same as soon as it is connected again. What is in the
+clipboard at that moment stays there, and what you have pasted somewhere is not touched. It cannot
+be undone.
+
+## Questions
+
+**Pasting in a terminal does not work.** In most terminals on Linux, paste with Ctrl+Shift+V.
+Ctrl+V means something else there. On a Mac it is Command+V as everywhere.
+
+**I have updated the app, but it still looks like before.** The old one is still running. Quit it
+with its icon or in the settings, and open rclinc again. From 0.1.1 on, a new version ends the
+old one by itself; if that does not work, it says so.
+
+**`apt` says that the newest version is already installed.** That happens if the file has the same
+version number, as with candidates:
+
+```bash
+sudo apt install --reinstall ./rclinc-<version>-linux.deb
+```
+
+**The terminal only says `Killed: 9`.** macOS has not been told yet that you allow the app. Do not run
+the `rclinc` inside the app before [you have](#what-macos-says-about-an-app-that-is-not-signed).
+
+**The app says that it runs from the disk image.** Drag rclinc to Applications, eject the disk image
+and open rclinc from Applications. From the other place it works, but cannot start at login.
+
 ## Removing it
 
 1. On another device, remove this computer under "Devices", if you no longer want to use it.

@@ -123,6 +123,18 @@ in the same network. This has two limits. It is not known which of the two had o
 connection, so it does not show that the firewall lets incoming connections through. And it
 says nothing about downloaded programs.
 
+## Finding out about new versions
+
+The app asks GitHub once a day and tells you. [GUI.md](GUI.md#new-versions) says what is sent and
+how to turn that off. On the command line, nothing is asked by itself; do it with:
+
+```bash
+rclinc check-update
+```
+
+Neither of them downloads or installs anything. 0.1.0 cannot do this yet, so update that one by
+hand once.
+
 ## Before an update
 
 Stop the daemon and copy the data directory first:
@@ -139,6 +151,11 @@ delete it when you no longer need it, and never use it on a second computer.
 A new version converts the file `state` if its format has changed, and keeps the old one
 next to it as `state.format-<number>.backup`. [CHANGELOG.md](../CHANGELOG.md) says which
 versions can talk to each other. `rclinc --version` shows the protocols.
+
+You need not update all computers at once if their protocols are the same, as with 0.1.0 and
+0.1.1. If they are not, the devices stay in the group, but no text travels between them until
+the older one is updated. `rclinc peers`, `rclinc doctor` and the page "Devices" then say that the
+version is the reason. 0.1.0 does not say that.
 
 ## Going back to an older version
 

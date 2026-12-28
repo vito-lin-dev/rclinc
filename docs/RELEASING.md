@@ -107,6 +107,17 @@ gh release delete v0.1.0-rc.2 --cleanup-tag
 5. 版本號在 `Cargo.toml` 的 `[workspace.package]`。這次已經是 `0.1.0`；以後更改時，執行一次 `cargo build` 更新 `Cargo.lock`，一起 commit。
 6. 第 4 與第 5 步若有修改，提交並推送，等 CI 通過，再發佈一個候選版。
 
+7. 讓這一版與已經發佈的版本互相同步一次。它會先建置舊版，所以第一次要好幾分鐘；兩個角色各做一次，最後印出 `interop with v0.1.0: ok`。它只使用暫存目錄，不會動到正在使用的 rclinc：
+
+   ```bash
+   scripts/interop.sh v0.1.0
+   ```
+
+   CI 在每次推送也會執行，對象寫在 `.github/workflows/ci.yml` 的 `OLD_VERSION`。目前是 `v0.1.0-rc.2`，因為建立這個工作時還沒有 `v0.1.0`：
+
+   - `v0.1.0` 發佈之後，改成 `v0.1.0`。在那之前**不要刪除標籤 `v0.1.0-rc.2`**，否則這個工作會失敗。
+   - 之後每發佈一個正式版，改成使用者最可能還在用的那一版。協定改變、本來就不能互通的那一次，先決定要怎麼告訴使用者，再改這個值。
+
 確認標籤與版本相符，也在工作目錄乾淨的情況下檢查一次：
 
 ```bash
@@ -247,8 +258,38 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 
 5. 都成功之後，把 INSTALL.md 中 Homebrew 的 (*) 拿掉。
 
+### CI 如何檢查 formula
+
+`.github/workflows/homebrew.yml` 只在 formula 或它的腳本改變時執行，也可以在 Actions 頁面選「Homebrew」→「Run workflow」手動執行（這個檔案合併進 `main` 之後才會出現）。三個工作：
+
+| 工作 | 做什麼 |
+| --- | --- |
+| is there a version to install | 看 formula 有沒有指向一個存在的 `vX.Y.Z` 標籤。沒有時留下警告，說明原因 |
+| formula with the released version | 在執行機器上建立臨時的 tap，執行 `brew install`、`brew test`、`brew audit --strict`，並比對 `rclinc --version`。沒有可安裝的版本時顯示 **skipped，這不算通過** |
+| formula with the source code of this commit | 相同，但改用這個 commit 的原始碼。它能發現 formula 本身的錯誤，不能證明使用者下載得到正式版 |
+
+做完上面第 2 步並推送之後，第二個工作才會真的執行。請看到它成功，再做第 3 步。
+
+## 介紹頁
+
+`site/` 是兩頁沒有建置步驟的 HTML 與 CSS，不載入任何外部的東西。`main` 上的 `site/` 有改變時，`.github/workflows/pages.yml` 會發佈它，而且只發佈這個目錄，`docs/` 不會公開成網站。**它還沒有執行過。**
+
+1. **先啟用 Pages，否則這個工作會失敗：** GitHub 上的 Settings → Pages → Source 選「GitHub Actions」。
+2. 把 `site/` 合併進 `main`。如果合併時還沒有啟用，啟用之後在 Actions 頁面選「Site」→「Run workflow」，分支選 `main`。
+3. 工作完成後，網址顯示在 `deploy` 上。開啟兩種語言各一次，點每一個連結。
+4. 想要的話，把網址填進 repository 首頁的「About」與 README。
+
+修改 `site/` 之後先執行：
+
+```bash
+scripts/check-site.py
+```
+
+預期：印出 `site: ok`。兩頁的內容必須一起改，結構不同時檢查會失敗。頁面不寫版本號，所以發佈新版本時不必修改。圖片是用應用程式自己的 HTML 與 CSS 加上虛構的內容畫出來的，不是視窗的截圖；畫面有明顯改變時才需要重做。
+
 ## 5. 之後的每個版本
 
 1. 更改 `Cargo.toml` 與 `crates/rclinc-gui/Cargo.toml` 的版本，兩者必須相同，`CHANGELOG.md` 加上一節。`0.1` 到 `0.2` 才可以改變協定或 `state` 的格式，見 CHANGELOG 開頭。
 2. `state` 的格式有改變時，先以舊版產生夾具：`scripts/make-state-fixture.sh`。
-3. 重複第 1 到 3 節，再執行 `scripts/update-formula.sh <標籤>`，把 formula 複製到 tap。
+3. 重複第 1 到 3 節，再執行 `scripts/update-formula.sh <標籤>`，等 CI 的「formula with the released version」成功，把 formula 複製到 tap。
+4. **發佈正式版的那一刻，使用者就會開始收到更新提醒**（從 0.1.1 起，每天最多查一次）。提醒的按鈕開啟 Releases 頁面的最新版，所以安裝檔要齊全才能發佈。候選版是 pre-release，不會觸發提醒。0.1.0 沒有這個功能，要在 release 的說明中請那些使用者手動更新一次。
