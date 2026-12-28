@@ -243,6 +243,24 @@ struct Pretender {
     /// What to tell those who are watching.
     news: broadcast::Sender<Topic>,
     asked: watch::Sender<Vec<Request>>,
+    /// How many connections still wait for an answer.
+    waiting: watch::Sender<usize>,
+}
+
+/// Counts one connection until its answer has arrived.
+struct Waiting(Arc<Pretender>);
+
+impl Waiting {
+    fn new(service: &Arc<Pretender>) -> Self {
+        service.waiting.send_modify(|count| *count += 1);
+        Self(Arc::clone(service))
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.0.waiting.send_modify(|count| *count -= 1);
+    }
 }
 
 impl Pretender {
@@ -259,6 +277,7 @@ impl Pretender {
             events: Mutex::default(),
             news: broadcast::Sender::new(16),
             asked: watch::Sender::default(),
+            waiting: watch::Sender::default(),
         })
     }
 
@@ -270,13 +289,25 @@ impl Pretender {
             let mut connections = JoinSet::new();
             loop {
                 let stream = listener.accept().await.unwrap();
+                let waiting = Waiting::new(&service);
                 let service = Arc::clone(&service);
-                connections.spawn(async move { service.answer(stream).await });
+                connections.spawn(async move { service.answer(stream, waiting).await });
             }
         })
     }
 
-    async fn answer(&self, stream: ControlStream) {
+    /// Ends what [`Self::start`] has returned, but no connection in the middle of an answer.
+    /// Windows closes a pipe only after the other side has read everything. Here both sides are
+    /// in one process, and could wait for each other forever.
+    async fn end(&self, service: JoinHandle<()>) {
+        let mut waiting = self.waiting.subscribe();
+        let nobody = waiting.wait_for(|count| *count == 0);
+        timeout(PATIENCE, nobody).await.unwrap().unwrap();
+        service.abort();
+        let _ = service.await;
+    }
+
+    async fn answer(&self, stream: ControlStream, waiting: Waiting) {
         let mut connection = Connection::accept(stream).await.unwrap();
         let request: Request = connection.receive(MAX_REQUEST_BYTES).await.unwrap();
         let mut news = self.news.subscribe();
@@ -298,6 +329,7 @@ impl Pretender {
             .send(&response, MAX_RESPONSE_BYTES)
             .await
             .unwrap();
+        drop(waiting);
         while is_watching && let Ok(topic) = news.recv().await {
             connection.send(&topic, 16).await.unwrap();
         }
@@ -376,7 +408,7 @@ async fn every_entry_of_the_menu_does_what_it_says() {
     choose(handle, "nothing");
     choose(handle, "{\"Run\":\"something\"}");
     interface.quit().await;
-    service.abort();
+    pretender.end(service).await;
 }
 
 /// The interface tells about what happens while it is watching, and leaves the rest to the
@@ -421,7 +453,7 @@ async fn invariant_s18_the_interface_notifies_once_and_without_clipboard_text() 
     interface.shows("new 6").await;
     assert_eq!(interface.notified(2).await.len(), 2);
     interface.quit().await;
-    service.abort();
+    pretender.end(service).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -437,14 +469,13 @@ async fn a_lost_connection_is_shown_and_comes_back() {
             .await
     };
     let before = state(&interface, true).await;
-    service.abort();
-    let _ = service.await;
+    pretender.end(service).await;
     let lost = state(&interface, false).await;
     assert_ne!(lost.items[0].label, before.items[0].label);
     let service = pretender.start(directory.path()).await;
     assert_eq!(state(&interface, true).await, before);
     interface.quit().await;
-    service.abort();
+    pretender.end(service).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -467,7 +498,7 @@ async fn closing_the_window_only_hides_it_and_is_explained_once() {
     interface.inputs.send(Input::Visited);
     eventually(async || interface.others() == ["hide", "hide", "open"]).await;
     interface.quit().await;
-    service.abort();
+    pretender.end(service).await;
 }
 
 /// Everything about new versions, from the request to what is left on the disk.
@@ -534,7 +565,7 @@ async fn invariant_s24_a_new_version_is_found_once_and_nothing_else_is_used() {
     }
     let id = device(1).to_string();
     assert!(!request.contains(&id) && !request.contains(&id[..10]));
-    service.abort();
+    pretender.end(service).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -560,7 +591,7 @@ async fn nothing_is_asked_by_itself_in_the_local_network() {
         .await;
     assert_eq!(server.requests().len(), 1);
     interface.quit().await;
-    service.abort();
+    pretender.end(service).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -574,7 +605,7 @@ async fn a_browser_that_does_not_open_is_reported() {
     interface.shows("The browser did not open").await;
     assert_eq!(interface.others(), ["downloads"]);
     interface.quit().await;
-    service.abort();
+    pretender.end(service).await;
 }
 
 /// Nobody else would end it, and it would keep the next one from starting.
