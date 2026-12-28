@@ -4,7 +4,7 @@
 
 mod support;
 
-use std::process::Stdio;
+use std::{ffi::OsString, process::Stdio};
 
 use rclinc_client::Connection;
 use rclinc_clipboard::platform::ControlListener;
@@ -430,17 +430,49 @@ async fn invariant_s18_notices_and_reports_contain_no_clipboard_text() {
     tokio::join!(a.stop(), b.stop(), stranger.stop());
 }
 
-/// Runs `doctor` without looking at the settings of whoever runs the tests.
+/// Names the data directory for [`the_program_of_this_build`].
+const PROGRAM_DATA: &str = "RCLINC_TEST_PROGRAM_DATA";
+
+/// The arguments for it.
+const PROGRAM_ARGUMENTS: &str = "RCLINC_TEST_PROGRAM_ARGUMENTS";
+
+/// Between what the test framework says and what the program says.
+const PROGRAM_STARTS: &str = "== the program starts ==\n";
+
+/// Not a test, but the program itself, for [`doctor`]. Without the variables it does nothing.
+#[test]
+fn the_program_of_this_build() {
+    let Some(data_dir) = std::env::var_os(PROGRAM_DATA) else {
+        return;
+    };
+    let words = std::env::var(PROGRAM_ARGUMENTS).unwrap();
+    let words = words.split_whitespace().map(OsString::from);
+    let arguments = ["rclinc".into(), "--data-dir".into(), data_dir];
+    print!("{PROGRAM_STARTS}");
+    let result = rclinc_daemon::cli::run_as(arguments.into_iter().chain(words));
+    std::process::exit(i32::from(result.is_err()));
+}
+
+/// Runs `doctor` without looking at the settings of whoever runs the tests. It compares
+/// versions, and somebody may make a commit and build the program again while the tests run.
+/// So this uses the program that is part of the test, like the daemon.
 async fn doctor(device: &Device, arguments: &str) -> (bool, String) {
-    let mut command = rclinc(device, &format!("doctor {arguments}"));
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["the_program_of_this_build", "--exact", "--nocapture"]);
+    command
+        .env(PROGRAM_DATA, device.path())
+        .env(PROGRAM_ARGUMENTS, format!("doctor {arguments}"))
+        .env_remove("RCLINC_LOG")
+        .env_remove("RCLINC_LOG_DEPENDENCIES")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
     command
         .env("HOME", device.path())
         .env_remove("XDG_CONFIG_HOME");
     let output = timeout(PATIENCE, command.output()).await.unwrap().unwrap();
-    (
-        output.status.success(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
+    let text = String::from_utf8(output.stdout).unwrap();
+    let (_, report) = text.split_once(PROGRAM_STARTS).unwrap();
+    (output.status.success(), report.to_owned())
 }
 
 #[tokio::test]

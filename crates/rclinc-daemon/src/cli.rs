@@ -1,6 +1,7 @@
 //! The command line.
 
 use std::{
+    ffi::OsString,
     io::{self, IsTerminal, Read, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -325,7 +326,12 @@ impl std::str::FromStr for DeviceNameArg {
 
 /// Runs the command given on the command line.
 pub fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    run_as(std::env::args_os())
+}
+
+/// Runs the program with these arguments. The first one is its name.
+pub fn run_as(arguments: impl IntoIterator<Item = OsString>) -> anyhow::Result<()> {
+    let cli = Cli::parse_from(arguments);
     let log = LogSettings::from_variables(|name| std::env::var_os(name))?;
     let default = directories::ProjectDirs::from("", "", "rclinc");
     let default = default.map(|directories| directories.data_local_dir().to_owned());
