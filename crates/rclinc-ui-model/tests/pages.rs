@@ -7,7 +7,7 @@ use rclinc_client::{Response, StatusReport};
 use rclinc_core::{DeviceId, DeviceName};
 use rclinc_ui_model::{
     Action, Block, Button, Fields, Icon, Input, Language, Model, Mood, Platform, Purpose, Step,
-    Text, Trouble, View,
+    Text, Trouble, View, blocked,
     samples::{NOW, Samples, device},
 };
 use serde_json::Value;
@@ -185,6 +185,21 @@ fn every_state_says_what_it_should() {
             vec![RemoveTitle, RemoveWhat, RemoveFinal, Cancel],
         ),
         ("removed device", vec![RemoveDone]),
+        (
+            "clearing",
+            vec![
+                ClearTitle, ClearWhat, ClearLater, ClearNot, ClearFinal, Cancel, ClearAll,
+            ],
+        ),
+        ("cleared", vec![ClearDone, RecentEmpty]),
+        (
+            "welcome from an image",
+            vec![ImageTitle, ImageHow, ImageWhy, WelcomeTitle, WelcomeBegin],
+        ),
+        (
+            "recent from an image",
+            vec![ImageTitle, ImageHow, ImageWhy, PauseLabel],
+        ),
         (
             "Check",
             vec![
@@ -405,6 +420,7 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
         ("update NoRelease", UpdateNone),
         ("update Strange", UpdateStrange),
         ("not removed", RequestFailed),
+        ("not cleared", RequestFailed),
         ("check failed", CheckFailed),
         ("not started over", StartOverFailed),
         ("adding refused", RequestFailed),
@@ -467,6 +483,36 @@ fn a_new_version_is_only_announced_as_long_as_it_matters() {
     for (_, view) in both("recent with the newer version") {
         // Above everything else.
         assert!(matches!(view.blocks[0], Block::Notice { .. }));
+    }
+}
+
+/// It is in the way of nothing.
+#[test]
+fn the_note_about_disk_images_is_above_everything_else() {
+    for (with, without) in [
+        ("welcome from an image", "setup Welcome"),
+        ("recent from an image", "one online"),
+    ] {
+        for ((_, with), (language, without)) in both(with).into_iter().zip(both(without)) {
+            assert!(matches!(
+                &with.blocks[0],
+                Block::Notice { buttons, .. } if buttons.is_empty()
+            ));
+            assert!(!has(&without, language, Text::ImageTitle));
+            if without.page == "SetupWelcome" {
+                assert_eq!(with.blocks[1..], without.blocks);
+            }
+        }
+    }
+}
+
+#[test]
+fn whoever_cannot_start_says_why() {
+    for language in BOTH {
+        let view = blocked(language);
+        assert!(has_trouble(&view, language, Trouble::StillOpen));
+        let actions: Vec<_> = buttons(&view).into_iter().map(|it| it.action).collect();
+        assert_eq!(actions, [Action::Quit]);
     }
 }
 
@@ -620,11 +666,9 @@ fn only_another_copy_can_be_replaced_and_only_from_a_lasting_place() {
 /// So that no new page or problem is forgotten in the samples.
 #[test]
 fn every_trouble_is_shown_somewhere() {
-    let views: Vec<_> = samples(Language::English)
-        .all()
-        .into_iter()
-        .map(|(_, model)| model.view(NOW))
-        .collect();
+    let samples = samples(Language::English).all().into_iter();
+    let views = samples.map(|(_, model)| model.view(NOW));
+    let views: Vec<_> = views.chain([blocked(Language::English)]).collect();
     for trouble in Trouble::ALL {
         let mut views = views.iter();
         assert!(

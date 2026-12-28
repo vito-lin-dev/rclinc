@@ -51,17 +51,22 @@ fn computer() -> String {
     name.unwrap_or_default()
 }
 
+/// The language of the system.
+pub(crate) fn language() -> Language {
+    Language::of_system(&sys_locale::get_locale().unwrap_or_default())
+}
+
 /// What the model has to know about this computer. `directory` is that of the interface.
 pub(crate) fn surroundings(data_dir: &Path, program: &Path, directory: &Path) -> Surroundings {
-    let locale = sys_locale::get_locale().unwrap_or_default();
-    let is_in_image = env::var_os("APPIMAGE").is_some();
+    let is_app_image = env::var_os("APPIMAGE").is_some();
     Surroundings {
         platform: PLATFORM,
-        language: Language::of_system(&locale),
+        language: language(),
         computer: computer(),
         version: rclinc_client::VERSION.to_owned(),
         program: Some(program.display().to_string()),
-        lasting: !is_in_image && is_lasting(program),
+        lasting: !is_app_image && is_lasting(program),
+        in_image: PLATFORM == Platform::Mac && is_in_image(program),
         knows_closing: knows_closing(directory),
         updates: updates(directory),
         // Either would be there after the first start of the background service.
@@ -73,13 +78,14 @@ pub(crate) fn surroundings(data_dir: &Path, program: &Path, directory: &Path) ->
 
 /// Whether a program will still be at this place after the next login.
 fn is_lasting(program: &Path) -> bool {
-    // A disk image that was opened, and the place from which macOS runs an app that nobody has
-    // moved since it was downloaded.
-    let is_in_image = program.starts_with("/Volumes")
-        || program
-            .components()
-            .any(|part| part.as_os_str() == "AppTranslocation");
-    !is_in_image && !is_build_output(program)
+    !is_in_image(program) && !is_build_output(program)
+}
+
+/// Whether this is a disk image that was opened, or the place from which macOS runs an app
+/// that nobody has moved since it was downloaded.
+fn is_in_image(program: &Path) -> bool {
+    let mut parts = program.components();
+    program.starts_with("/Volumes") || parts.any(|part| part.as_os_str() == "AppTranslocation")
 }
 
 /// Opens this program at login, without its window, or not any more.
@@ -194,17 +200,32 @@ mod tests {
 
     #[test]
     fn places_that_vanish_are_recognised() {
-        for (program, expected) in [
-            ("/Applications/rclinc.app/Contents/MacOS/rclinc", true),
-            ("/usr/bin/rclinc", true),
-            ("/Volumes/rclinc/rclinc.app/Contents/MacOS/rclinc", false),
+        for (program, lasting, in_image) in [
+            (
+                "/Applications/rclinc.app/Contents/MacOS/rclinc",
+                true,
+                false,
+            ),
+            ("/usr/bin/rclinc", true, false),
+            (
+                "/Volumes/rclinc/rclinc.app/Contents/MacOS/rclinc",
+                false,
+                true,
+            ),
             (
                 "/private/var/folders/a/T/AppTranslocation/B/d/rclinc.app/Contents/MacOS/rclinc",
                 false,
+                true,
             ),
-            ("/home/someone/rclinc/target/release/rclinc", false),
+            ("/home/someone/rclinc/target/release/rclinc", false, false),
         ] {
-            assert_eq!(is_lasting(Path::new(program)), expected, "{program}");
+            let program = Path::new(program);
+            assert_eq!(is_lasting(program), lasting, "{program:?}");
+            assert_eq!(is_in_image(program), in_image, "{program:?}");
+            // Only macOS has these places, and the note only makes sense there.
+            let own = tempfile::tempdir().unwrap();
+            let around = surroundings(own.path(), program, own.path());
+            assert_eq!(around.in_image, in_image && cfg!(target_os = "macos"));
         }
     }
 

@@ -739,6 +739,40 @@ fn a_device_is_only_removed_after_a_second_yes() {
     assert_eq!(*app.page(), Page::Tab(Tab::Devices));
 }
 
+#[test]
+fn recent_copies_are_only_cleared_after_a_second_yes() {
+    let mut app = App::running(service());
+    assert_eq!(app.act(Action::Clear), []);
+    assert_eq!(app.act(Action::AskClear), []);
+    assert_eq!(*app.page(), Page::Clearing);
+    assert_eq!(app.act(Action::Dismiss), []);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+    assert_eq!(app.act(Action::Clear), []);
+
+    // `rclinc clear`
+    app.act(Action::AskClear);
+    let effects = app.act(Action::Clear);
+    assert_eq!(effects, command(Purpose::Clear, Command::ClearHistory));
+    app.answer(Purpose::Clear, Response::Done);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+    assert!(app.says(Text::ClearDone));
+    app.answer(Purpose::Refresh, Response::History(Vec::new()));
+    // Now there is nothing left to clear.
+    assert!(!app.says(Text::ClearAll));
+    assert_eq!(app.act(Action::AskClear), []);
+    assert_eq!(*app.page(), Page::Tab(Tab::Recent));
+}
+
+#[test]
+fn a_failure_to_clear_keeps_the_question() {
+    let mut app = App::running(service());
+    app.act(Action::AskClear);
+    app.act(Action::Clear);
+    app.handle(Input::Answered(Purpose::Clear, Err("no".to_owned())));
+    assert_eq!(*app.page(), Page::Clearing);
+    assert_eq!(app.troubles(), [Trouble::RequestFailed]);
+}
+
 // ---- settings
 
 #[test]

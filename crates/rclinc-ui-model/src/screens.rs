@@ -71,6 +71,34 @@ fn heading(text: impl AsRef<str>) -> Block {
     Block::Heading { text: line(text) }
 }
 
+/// The name of a language on a page.
+fn page_language(language: Language) -> &'static str {
+    match language {
+        Language::English => "en",
+        Language::Chinese => "zh-Hant",
+    }
+}
+
+/// What a window shows whose program cannot start, because an older one does not end.
+pub fn blocked(language: Language) -> View {
+    let [what, why, fix] = language.trouble(Trouble::StillOpen);
+    View {
+        language: page_language(language),
+        page: "Blocked".to_owned(),
+        tabs: Vec::new(),
+        blocks: vec![
+            title("rclinc"),
+            Block::Problem {
+                what: line(what),
+                why: line(why),
+                fix: line(fix),
+                buttons: vec![button(language.text(Text::TrayQuit), Action::Quit)],
+                details: None,
+            },
+        ],
+    }
+}
+
 /// How things are, in one sentence.
 struct Sentence {
     mood: Mood,
@@ -107,6 +135,10 @@ impl Model {
                 self.removing(*device, &mut blocks);
                 "Removing".to_owned()
             }
+            Page::Clearing => {
+                self.clearing(&mut blocks);
+                "Clearing".to_owned()
+            }
             Page::StartingOver => {
                 self.starting_over(&mut blocks);
                 "StartingOver".to_owned()
@@ -129,10 +161,7 @@ impl Model {
             }
         };
         View {
-            language: match self.language() {
-                Language::English => "en",
-                Language::Chinese => "zh-Hant",
-            },
+            language: page_language(self.language()),
             page,
             tabs: self.tabs(),
             blocks,
@@ -402,8 +431,20 @@ impl Model {
         })
     }
 
+    /// That the app should not stay where it is.
+    fn image_block(&self) -> Option<Block> {
+        self.around.in_image.then(|| Block::Notice {
+            title: line(self.say_text(Text::ImageTitle)),
+            lines: [Text::ImageHow, Text::ImageWhy]
+                .map(|text| line(self.say_text(text)))
+                .to_vec(),
+            buttons: Vec::new(),
+        })
+    }
+
     fn tab(&self, tab: Tab, now: Duration, blocks: &mut Vec<Block>) {
         if tab == Tab::Recent {
+            blocks.extend(self.image_block());
             blocks.extend(self.new_version_block());
         }
         if let Some(reason) = &self.unreadable {
@@ -503,6 +544,9 @@ impl Model {
             digits: false,
             submit: None,
             change: Some(Action::Search),
+        });
+        blocks.push(Block::Buttons {
+            buttons: vec![button(self.say_text(Text::ClearAll), Action::AskClear)],
         });
         let wanted = self.search.to_lowercase();
         let matches = |copy: &&HistoryReport| {
@@ -1164,6 +1208,27 @@ impl Model {
         });
     }
 
+    fn clearing(&self, blocks: &mut Vec<Block>) {
+        blocks.push(title(self.say_text(Text::ClearTitle)));
+        for about in [
+            Text::ClearWhat,
+            Text::ClearLater,
+            Text::ClearNot,
+            Text::ClearFinal,
+        ] {
+            blocks.push(text(self.say_text(about)));
+        }
+        if self.aftermath(Duration::MAX, blocks) {
+            return;
+        }
+        blocks.push(Block::Buttons {
+            buttons: vec![
+                button(self.say_text(Text::Cancel), Action::Dismiss),
+                danger(self.say_text(Text::ClearAll), Action::Clear),
+            ],
+        });
+    }
+
     fn starting_over(&self, blocks: &mut Vec<Block>) {
         blocks.push(title(self.say_text(Text::StartOverTitle)));
         blocks.push(text(self.say_text(Text::StartOverWhat)));
@@ -1232,6 +1297,9 @@ impl Model {
     }
 
     fn setup(&self, step: Step, now: Duration, blocks: &mut Vec<Block>) {
+        if step == Step::Welcome {
+            blocks.extend(self.image_block());
+        }
         let head = match step {
             Step::Welcome => Text::WelcomeTitle,
             Step::Name => Text::NameTitle,

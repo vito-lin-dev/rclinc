@@ -10,6 +10,7 @@ use anyhow::Context;
 use rclinc_ui_model::{Tray, View};
 use tauri::{
     App, AppHandle, Manager, Runtime, WebviewWindow, WebviewWindowBuilder, tray::TrayIcon,
+    utils::config::BackgroundThrottlingPolicy,
 };
 
 use crate::{driver::Stage, screen::Screen, system, tray};
@@ -22,17 +23,35 @@ pub(crate) fn create<R: Runtime>(
     app: &App<R>,
     directory: &Path,
 ) -> anyhow::Result<WebviewWindow<R>> {
+    Ok(builder(app, directory)?.build()?)
+}
+
+/// The same for a self-test. macOS stops a page that is covered by other windows until
+/// somebody can see it again, and a test cannot wait for that.
+pub(crate) fn create_restless<R: Runtime>(
+    app: &App<R>,
+    directory: &Path,
+) -> anyhow::Result<WebviewWindow<R>> {
+    let builder = builder(app, directory)?;
+    let builder = builder.background_throttling(BackgroundThrottlingPolicy::Disabled);
+    Ok(builder.build()?)
+}
+
+fn builder<'a, R: Runtime>(
+    app: &'a App<R>,
+    directory: &Path,
+) -> anyhow::Result<WebviewWindowBuilder<'a, R, App<R>>> {
     let windows = &app.config().app.windows;
     let config = windows.iter().find(|config| config.label == WINDOW);
     let config = config.context("the window is not configured")?;
-    let window = WebviewWindowBuilder::from_config(app, config)?
+    let builder = WebviewWindowBuilder::from_config(app, config)?
         // Only Windows needs one, also for a window that keeps nothing.
         .data_directory(directory.join("webview"))
         .on_navigation(|url| {
             // Our own page: "tauri://localhost", on Windows "http://tauri.localhost".
             url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
         });
-    Ok(window.build()?)
+    Ok(builder)
 }
 
 /// The real window and the real icon.

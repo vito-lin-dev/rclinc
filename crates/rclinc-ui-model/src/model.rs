@@ -568,6 +568,13 @@ impl Model {
                 self.say(text, now);
                 self.page = Page::Tab(Tab::Devices);
             }
+            (Purpose::Clear, _) => {
+                self.busy = None;
+                if self.page == Page::Clearing {
+                    self.go_back();
+                }
+                self.say(self.language().text(Text::ClearDone).to_owned(), now);
+            }
             // Whatever has changed is announced as well.
             _ => {}
         }
@@ -589,7 +596,11 @@ impl Model {
                 return vec![Effect::Ask(Purpose::JoinProblem, Request::JoinProblem)];
             }
             Purpose::Copy | Purpose::Reveal(_) => self.fail(Trouble::EntryGone, reason),
-            Purpose::Pause | Purpose::Found | Purpose::Code | Purpose::Remove(_) => {
+            Purpose::Clear
+            | Purpose::Pause
+            | Purpose::Found
+            | Purpose::Code
+            | Purpose::Remove(_) => {
                 self.fail(Trouble::RequestFailed, reason);
             }
         }
@@ -701,7 +712,7 @@ impl Model {
                 self.go_back();
                 vec![Effect::RememberClosing, Effect::HideWindow]
             }
-            Page::Quitting | Page::StartingOver | Page::Replacing => {
+            Page::Quitting | Page::Clearing | Page::StartingOver | Page::Replacing => {
                 self.go_back();
                 Vec::new()
             }
@@ -872,6 +883,13 @@ impl Model {
                 return vec![Effect::Save(Change::Direction(direction))];
             }
             Action::SetLocalOnly(on) => return vec![Effect::Save(Change::LocalOnly(on))],
+            Action::AskClear if !self.copies.is_empty() => self.ask(Page::Clearing),
+            Action::Clear if self.page == Page::Clearing => {
+                self.busy = Some(Text::Working);
+                return command(Purpose::Clear, Command::ClearHistory);
+            }
+            // There is nothing to clear, or nobody was asked.
+            Action::AskClear | Action::Clear => {}
             Action::AskStartOver => self.ask(Page::StartingOver),
             Action::StartOver if self.page == Page::StartingOver => {
                 self.busy = Some(Text::Working);

@@ -78,6 +78,7 @@ impl Samples {
             version: "1.2.3".to_owned(),
             program: Some(OWN_PROGRAM.to_owned()),
             lasting: true,
+            in_image: false,
             knows_closing: false,
             is_new: false,
             updates: Updates::default(),
@@ -529,6 +530,18 @@ impl Samples {
             let model = Self::acting(model.clone(), [Action::Go(tab)]);
             all.push((format!("{tab:?}"), model));
         }
+        let clearing = Self::acting(model.clone(), [Action::AskClear]);
+        all.push(("clearing".into(), clearing.clone()));
+        let working = Self::acting(clearing, [Action::Clear]);
+        all.push(("clearing working".into(), working.clone()));
+        let done = [
+            Input::Answered(Purpose::Clear, Ok(Response::Done)),
+            Input::Answered(Purpose::Refresh, Ok(Response::History(Vec::new()))),
+        ];
+        all.push(("cleared".into(), Self::after(working.clone(), done)));
+        let refused = Input::Answered(Purpose::Clear, Err(self.reason.clone()));
+        all.push(("not cleared".into(), Self::after(working, [refused])));
+
         let removing = Self::acting(model.clone(), [Action::AskRemove(device(2))]);
         all.push(("removing".into(), removing.clone()));
         let working = Self::acting(removing, [Action::Remove(device(2))]);
@@ -750,9 +763,28 @@ impl Samples {
     fn other_copies(&self, all: &mut Vec<(String, Model)>) {
         let from_image = Surroundings {
             lasting: false,
+            in_image: true,
             ..self.surroundings()
         };
         let from_image = Model::start(from_image, Ok(Settings::default())).0;
+        all.push(("welcome from an image".into(), {
+            let new = Surroundings {
+                is_new: true,
+                in_image: true,
+                ..self.surroundings()
+            };
+            Model::start(new, Ok(Settings::default())).0
+        }));
+        let status = Response::Status(Box::new(self.status()));
+        let connected = [
+            Input::Connected {
+                events: 100,
+                seen: Seen::default(),
+            },
+            Input::Answered(Purpose::Refresh, Ok(status)),
+        ];
+        let connected = Self::after(from_image.clone(), connected);
+        all.push(("recent from an image".into(), connected));
         let older = |seen| Input::NoConnection(Loss::Older, seen);
         let other = by_system(OTHER_PROGRAM);
         let copy = Self::after(self.start(), [older(other.clone())]);

@@ -11,8 +11,9 @@ use serde_json::Value;
 
 use crate::screen::{Report, Screen};
 
-/// The window has to show everything within this time.
-pub(crate) const PATIENCE: Duration = Duration::from_secs(25);
+/// The window has to show everything within this time. Usually that is a second or two, but
+/// machines of the CI with Windows have needed 17.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Appears in all made-up clipboard text, so that a test can look for it on the disk.
 pub const MARKER: &str = "RCLINC_TEST_MARKER_";
@@ -47,15 +48,20 @@ struct Progress {
 impl SelfTest {
     /// Shows the first screen.
     pub fn start(screen: &Screen) -> anyhow::Result<Self> {
-        let mut left = views()?.into_iter();
+        Ok(Self::of(views()?, screen))
+    }
+
+    /// The same with other views than all.
+    pub(crate) fn of(views: Vec<(String, View)>, screen: &Screen) -> Self {
+        let mut left = views.into_iter();
         let (name, current) = left.next().unwrap_or_default();
         screen.show(current.clone(), true);
-        Ok(Self(Arc::new(Mutex::new(Progress {
+        Self(Arc::new(Mutex::new(Progress {
             left,
             name,
             current,
             count: 1,
-        }))))
+        })))
     }
 
     /// Which screen the page has not answered for yet.

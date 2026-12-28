@@ -74,6 +74,13 @@ impl Inputs {
 /// The other end of [`Inputs`].
 pub struct Inbox(mpsc::UnboundedReceiver<Message>);
 
+impl Inbox {
+    /// Waits for anything, for a window that needs no [`Driver`].
+    pub(crate) async fn next(&mut self) {
+        self.0.recv().await;
+    }
+}
+
 /// Connects those who know what happens with the driver.
 pub fn channel() -> (Inputs, Inbox) {
     let (sender, receiver) = mpsc::unbounded_channel();

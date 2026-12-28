@@ -136,6 +136,7 @@ impl Interface {
             version: "1.2.3".to_owned(),
             program: Some(program.display().to_string()),
             lasting: true,
+            in_image: false,
             knows_closing: false,
             is_new: false,
             updates: updates(&data_dir.join("gui")),
@@ -669,21 +670,35 @@ impl Other {
         let directory = data_dir();
         look_around(directory.path(), mdns);
         run(&program(), directory.path(), &["init", "--name", name]);
-        let mut command = std::process::Command::new(program());
-        command
-            .arg("--data-dir")
-            .arg(directory.path())
-            .arg("daemon");
-        command.stdout(Stdio::null()).stderr(Stdio::null());
-        let daemon = command.stdin(Stdio::null()).spawn().unwrap();
+        Self::in_directory(directory).await
+    }
+
+    async fn in_directory(directory: TempDir) -> Self {
         let client = Client::new(directory.path());
         let other = Self {
+            daemon: Self::daemon(directory.path()),
             directory,
             client,
-            daemon,
         };
         eventually(async || other.client.id().await.is_ok()).await;
         other
+    }
+
+    fn daemon(data_dir: &Path) -> std::process::Child {
+        let mut command = std::process::Command::new(program());
+        command.arg("--data-dir").arg(data_dir).arg("daemon");
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        command.stdin(Stdio::null()).spawn().unwrap()
+    }
+
+    async fn turn_off(&mut self) {
+        self.client.stop().await.unwrap();
+        self.daemon.wait().unwrap();
+    }
+
+    async fn turn_on(&mut self) {
+        self.daemon = Self::daemon(self.directory.path());
+        eventually(async || self.client.id().await.is_ok()).await;
     }
 
     async fn code(&self) -> String {
@@ -839,6 +854,66 @@ async fn the_interface_finds_other_devices_right_after_the_start() {
         return;
     }
     move_to_other_devices(true).await;
+}
+
+/// Clearing reaches every device: one that is there, and one that comes back later. This
+/// computer is paused, which must not matter.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs `rclinc`, see scripts/check-gui.sh"]
+async fn the_interface_clears_the_recent_copies_of_all_devices() {
+    let there = Other::in_directory(data_dir()).await;
+    let mut away = Other::in_directory(data_dir()).await;
+    let directory = data_dir();
+    set_up(directory.path());
+    let client = Client::new(directory.path());
+    let interface = Interface::start(directory.path(), program(), never);
+    eventually(async || client.id().await.is_ok()).await;
+    for other in [&there, &away] {
+        let code = match client.request(&Request::PairStart).await.unwrap() {
+            Response::PairingCode(code) => code.to_string(),
+            response => panic!("{response:?}"),
+        };
+        let address = match client.request(&Request::Addresses).await.unwrap() {
+            Response::Addresses { device, addresses } => format!("{device}@{}", addresses[0]),
+            response => panic!("{response:?}"),
+        };
+        let data_dir = other.directory.path();
+        run(
+            &program(),
+            data_dir,
+            &["pair", "join", &code, "--peer", &address],
+        );
+    }
+    let push = Request::Command(Command::Push(ClipText::new("old secret")));
+    client.request(&push).await.unwrap();
+    for other in [&there, &away] {
+        eventually(async || copies(&other.client).await == ["old secret"]).await;
+    }
+    away.turn_off().await;
+    interface.shows("old secret").await;
+    interface.act(Action::Pause(None), &[]);
+    interface.shows("Paused until you resume").await;
+
+    // Nothing happens without the second yes.
+    interface.act(Action::AskClear, &[]);
+    interface.page("Clearing").await;
+    interface.act(Action::Dismiss, &[]);
+    interface.page("Recent").await;
+    assert_eq!(copies(&client).await, ["old secret"]);
+    assert_eq!(copies(&there.client).await, ["old secret"]);
+
+    interface.act(Action::AskClear, &[]);
+    interface.act(Action::Clear, &[]);
+    interface.shows("All recent copies are cleared.").await;
+    interface
+        .shows("What you copy from now on appears here.")
+        .await;
+    assert_eq!(copies(&client).await, [""; 0]);
+    interface.act(Action::Resume, &[]);
+    eventually(async || copies(&there.client).await.is_empty()).await;
+    away.turn_on().await;
+    eventually(async || copies(&away.client).await.is_empty()).await;
+    interface.quit().await;
 }
 
 /// A code that is wrong is used up, and the next one works.

@@ -23,6 +23,7 @@ pub use effect::{
     Seen, Step, Surroundings, Tab,
 };
 pub use model::Model;
+pub use screens::blocked;
 pub use service::{Loss, Origin, Plan, Situation, decide};
 pub use settings::{Change, Settings, SettingsError};
 pub use text::{Language, Text, Trouble};

@@ -162,6 +162,17 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::RecentEmpty => "What you copy from now on appears here.",
         Text::RecentNoMatch => "Nothing here matches your search.",
         Text::RecentSearch => "Search",
+        Text::ClearAll => "Clear all",
+        Text::ClearTitle => "Clear all recent copies?",
+        Text::ClearWhat => "They are cleared on all your devices.",
+        Text::ClearLater => {
+            "Devices that are offline now clear them as soon as they are connected again."
+        }
+        Text::ClearNot => {
+            "What is in the clipboard of each computer at the moment stays there. It can still be pasted."
+        }
+        Text::ClearFinal => "This cannot be undone.",
+        Text::ClearDone => "All recent copies are cleared.",
         Text::EntryDetail => "{device}, {size}",
         Text::EntryAgain => "Copy again: {text}",
         Text::EntryHidden => "Hidden text",
@@ -393,6 +404,11 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::SettingsAbout => "Version",
         Text::SettingsVersion => "This is version {version}.",
         // New versions
+        Text::ImageTitle => "Move rclinc to \"Applications\" first",
+        Text::ImageHow => "Quit rclinc, drag it to \"Applications\", and open it from there.",
+        Text::ImageWhy => {
+            "From here it cannot start when you log in, and it may not be found any more after an update."
+        }
         Text::UpdateNew => "Version {version} of rclinc is available",
         Text::UpdateHow => {
             "Quit rclinc before you install it. Your devices and settings stay as they are."
@@ -623,6 +639,11 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "The browser did not open",
             "The system could not show the download page.",
             "Open github.com/vito-lin-dev/rclinc/releases/latest in your browser yourself.",
+        ],
+        Trouble::StillOpen => [
+            "Another version of rclinc is still open",
+            "It was asked to end so that this one can start, but it is still running.",
+            "Quit it with its icon or restart the computer. Then open rclinc again.",
         ],
         Trouble::UpdateOffline => [
             "GitHub cannot be reached",

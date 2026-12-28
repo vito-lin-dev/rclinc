@@ -2,9 +2,10 @@
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, BufRead, BufReader, Lines},
     path::Path,
-    process::{Command, Output},
+    process::{Child, ChildStdout, Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -12,11 +13,11 @@ use std::{
 /// See `self_test.rs`.
 const MARKER: &str = "RCLINC_TEST_MARKER_";
 
-/// Runs the self-test. Everything the system wants to keep for the program goes into `home`.
-fn self_test(home: &Path) -> Output {
+/// The program with a self-test. Everything the system wants to keep for it goes into `home`.
+fn program(home: &Path) -> Command {
     let data_dir = home.join("data");
     let mut command = Command::new(env!("CARGO_BIN_EXE_rclinc-gui"));
-    command.arg("--self-test").arg("--data-dir").arg(data_dir);
+    command.arg("--data-dir").arg(data_dir);
     for variable in [
         "HOME",
         "CFFIXED_USER_HOME",
@@ -34,7 +35,47 @@ fn self_test(home: &Path) -> Output {
     ] {
         command.env(variable, home.join(variable));
     }
-    command.output().unwrap()
+    command
+}
+
+fn self_test(home: &Path) -> Output {
+    program(home).arg("--self-test").output().unwrap()
+}
+
+/// A program that goes on running, and what it says. Ends with the test.
+struct Running(Child, Lines<BufReader<ChildStdout>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Running {
+    /// Starts one that says it is `version`, and waits until it is the one for `home`.
+    fn start(home: &Path, version: &str) -> Self {
+        let mut command = program(home);
+        command.args(["--self-test", "--pretend", version]);
+        let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut running = Self(child, lines);
+        assert_eq!(running.says(), "self-test: waiting");
+        running
+    }
+
+    /// The next line. If the program ends without one, this fails.
+    fn says(&mut self) -> String {
+        self.1.next().unwrap().unwrap()
+    }
+
+    fn has_ended_well(&mut self) {
+        assert!(self.0.wait().unwrap().success());
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
 }
 
 /// Looks for `needles` in all files below `directory`. Returns how many files there are.
@@ -99,4 +140,58 @@ fn a_self_test_never_uses_the_default_data_directory() {
     assert!(!output.status.success());
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(errors.contains("--data-dir"), "{errors}");
+}
+
+#[test]
+#[ignore = "needs a screen"]
+fn a_second_one_of_the_same_version_only_opens_the_window() {
+    let home = tempfile::tempdir().unwrap();
+    let mut first = Running::start(home.path(), "0.1.1 (aaaaaaa)");
+    let mut second = program(home.path());
+    second.args(["--self-test", "--pretend", "0.1.1 (aaaaaaa)"]);
+    let second = second.output().unwrap();
+    assert!(second.status.success());
+    assert_eq!(String::from_utf8_lossy(&second.stdout), "");
+    assert_eq!(first.says(), "self-test: asked to Open");
+    assert!(first.is_running());
+}
+
+/// Also if the first one is from before 0.1.1, which tells no version.
+#[test]
+#[ignore = "needs a screen"]
+fn another_version_ends_the_first_one_and_goes_on() {
+    for older in ["0.1.1 (aaaaaaa)", "none"] {
+        let home = tempfile::tempdir().unwrap();
+        let mut first = Running::start(home.path(), older);
+        let mut second = Running::start(home.path(), "0.1.1 (bbbbbbb)");
+        if older == "none" {
+            assert_eq!(first.says(), "self-test: asked to Open");
+        }
+        assert_eq!(first.says(), "self-test: asked to Quit");
+        first.has_ended_well();
+        assert!(second.is_running());
+
+        // An installer still ends it.
+        let quit = program(home.path()).arg("--quit").status().unwrap();
+        assert!(quit.success());
+        second.has_ended_well();
+    }
+}
+
+#[test]
+#[ignore = "needs a screen"]
+fn a_first_one_that_does_not_answer_is_explained_and_left_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let mut first = Running::start(home.path(), "deaf");
+    let start = Instant::now();
+    let second = self_test(home.path());
+    let said = String::from_utf8_lossy(&second.stdout);
+    let errors = String::from_utf8_lossy(&second.stderr);
+    println!("{said}{errors}");
+    assert!(second.status.success());
+    // The explanation, in both languages.
+    assert_eq!(said, "self-test: 2 screens are fine\n");
+    assert!(errors.contains("does not answer"), "{errors}");
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert!(first.is_running());
 }

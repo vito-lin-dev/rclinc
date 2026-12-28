@@ -16,12 +16,17 @@ mod system;
 mod tray;
 mod window;
 
-use std::{path::PathBuf, sync::Arc, thread, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
 use anyhow::Context;
 use clap::Parser;
 use rclinc_client::Client;
-use rclinc_ui_model::{Action, Fields, Input};
+use rclinc_ui_model::{Action, Fields, Input, Language, blocked};
 use rclinc_update::Checker;
 use tauri::{App, AppHandle, RunEvent, Runtime, WindowEvent};
 
@@ -57,6 +62,12 @@ struct Arguments {
     /// `--data-dir`, starts no service and shows no icon.
     #[arg(long, requires = "data_dir", conflicts_with = "background")]
     self_test: bool,
+
+    /// Only for tests: take part in a self-test as this version, and wait for visitors instead
+    /// of showing every screen. "none" does not tell its version, like those before 0.1.1,
+    /// and "deaf" does not answer at all.
+    #[arg(long, value_name = "VERSION", requires = "self_test", hide = true)]
+    pretend: Option<String>,
 }
 
 /// Runs until the user quits.
@@ -72,28 +83,27 @@ pub fn main() -> anyhow::Result<()> {
     if arguments.quit {
         return tauri::async_runtime::block_on(quit(&directory));
     }
-    let instance = tauri::async_runtime::block_on(claim(&directory))?;
-    let Instance::First(instance) = instance else {
-        return Ok(());
+    let version = arguments.pretend.as_deref();
+    let version = match version.unwrap_or(rclinc_client::VERSION) {
+        "none" => "",
+        version => version,
     };
+    let instance = match tauri::async_runtime::block_on(claim(&directory, version))? {
+        Instance::First(instance) => instance,
+        Instance::Second => return Ok(()),
+        Instance::Blocked(problem) => {
+            eprintln!("another version is still open: {problem:#}");
+            return explain_block(arguments.self_test);
+        }
+    };
+    if let Some(version) = arguments.pretend {
+        return wait_for_visitors(instance, &directory, version == "deaf");
+    }
     let screen = Arc::new(Screen::default());
     let (inputs, inbox) = channel();
     if arguments.self_test {
         let self_test = SelfTest::start(&screen)?;
-        let watched = self_test.clone();
-        thread::spawn(move || {
-            thread::sleep(self_test::PATIENCE);
-            let present = watched.present();
-            eprintln!("self-test: the window did not show everything in time ({present})");
-            std::process::exit(1);
-        });
-        let app = build(tauri::Builder::default(), screen, inputs, Some(self_test))?;
-        let window = window::create(&app, &directory)?;
-        #[cfg(target_os = "macos")]
-        app.handle()
-            .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
-        window.show()?;
-        std::process::exit(app.run_return(|_, _| {}));
+        return run_self_test(self_test, screen, inputs, &directory);
     }
 
     let app = build(
@@ -147,6 +157,88 @@ pub fn main() -> anyhow::Result<()> {
     });
     // Gives up the directory only now.
     std::process::exit(code)
+}
+
+/// Shows what a self-test wants to see, until the page has answered for everything.
+fn run_self_test(
+    self_test: SelfTest,
+    screen: Arc<Screen>,
+    inputs: Inputs,
+    directory: &Path,
+) -> anyhow::Result<()> {
+    let watched = self_test.clone();
+    thread::spawn(move || {
+        thread::sleep(self_test::PATIENCE);
+        let present = watched.present();
+        eprintln!("self-test: the window did not show everything in time ({present})");
+        std::process::exit(1);
+    });
+    let app = build(tauri::Builder::default(), screen, inputs, Some(self_test))?;
+    show_quietly(&app, directory)?;
+    std::process::exit(app.run_return(|_, _| {}));
+}
+
+/// Shows the window of a self-test.
+fn show_quietly(app: &App, directory: &Path) -> anyhow::Result<()> {
+    let window = window::create_restless(app, directory)?;
+    #[cfg(target_os = "macos")]
+    app.handle()
+        .set_activation_policy(tauri::ActivationPolicy::Accessory)?;
+    Ok(window.show()?)
+}
+
+/// Says why this one does not start, and ends when the user has read it.
+fn explain_block(is_self_test: bool) -> anyhow::Result<()> {
+    // The usual one belongs to the one that is still open.
+    let directory = tempfile::tempdir()?;
+    let screen = Arc::new(Screen::default());
+    let (inputs, mut inbox) = channel();
+    if is_self_test {
+        let views = [Language::English, Language::Chinese];
+        let views = views.map(|language| ("blocked".to_owned(), blocked(language)));
+        let self_test = SelfTest::of(views.to_vec(), &screen);
+        return run_self_test(self_test, screen, inputs, directory.path());
+    }
+    screen.show(blocked(system::language()), false);
+    let app = build(tauri::Builder::default(), screen, inputs, None)?;
+    window::create(&app, directory.path())?.show()?;
+    let handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        // There is only one button. Closing the window ends it as well.
+        inbox.next().await;
+        handle.exit(0);
+    });
+    let code = app.run_return(|_, _| {});
+    // Leaving this to the end of the process would not remove it.
+    drop(directory);
+    std::process::exit(code)
+}
+
+/// The part of a self-test that needs two processes. This one does what the interface does
+/// when somebody starts another one, and says so.
+fn wait_for_visitors(
+    instance: instance::First,
+    directory: &Path,
+    is_deaf: bool,
+) -> anyhow::Result<()> {
+    let screen = Arc::new(Screen::default());
+    let (inputs, _inbox) = channel();
+    let app = build(tauri::Builder::default(), screen, inputs, None)?;
+    show_quietly(&app, directory)?;
+    let handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        println!("self-test: waiting");
+        if is_deaf {
+            std::future::pending::<()>().await;
+        }
+        while let Ok(wish) = instance.next_visit().await {
+            println!("self-test: asked to {wish:?}");
+            if wish == Wish::Quit {
+                handle.exit(0);
+            }
+        }
+    });
+    std::process::exit(app.run_return(|_, _| {}));
 }
 
 /// Everything but the window, for any runtime, so that tests can use one without windows.

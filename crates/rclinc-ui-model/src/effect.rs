@@ -63,6 +63,10 @@ pub enum Action {
     Reveal(String),
     /// Only show some recent copies.
     Search,
+    /// Ask whether to clear all recent copies.
+    AskClear,
+    /// Clear them, on all devices.
+    Clear,
 
     /// Share nothing for some minutes, or until further notice.
     Pause(Option<u32>),
@@ -155,6 +159,8 @@ pub enum Page {
     Moving,
     /// Whether to remove a device.
     Removing(DeviceId),
+    /// Whether to clear all recent copies.
+    Clearing,
     /// Whether to start over.
     StartingOver,
     /// Whether to use the background service of this app instead of another copy.
@@ -334,6 +340,8 @@ pub enum Purpose {
     Copy,
     /// To show a recent copy, named by the beginning of its hash.
     Reveal(String),
+    /// To clear all recent copies.
+    Clear,
     /// To pause or go on.
     Pause,
     /// To set up the first device.
@@ -385,6 +393,9 @@ pub struct Surroundings {
     /// Whether rclinc has never run on this computer. The system may ask something when the
     /// background service starts for the first time, and the first page explains that before.
     pub is_new: bool,
+    /// Whether the app was opened from a disk image, or from where macOS runs an app that
+    /// nobody has moved since it was downloaded.
+    pub in_image: bool,
     /// What was known about new versions when the interface ended the last time.
     pub updates: Updates,
 }
