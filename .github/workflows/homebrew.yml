@@ -1,0 +1,51 @@
+# Installs the Homebrew formula on a Mac. Not at every push, because machines with macOS are few.
+name: Homebrew
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - packaging/homebrew/**
+      - scripts/test-formula.sh
+      - scripts/update-formula.sh
+      - .github/workflows/homebrew.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    name: is there a version to install
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      # Without a version, the job `release` is skipped, which GitHub does not show as passed.
+      - id: look
+        run: |
+          if tag=$(scripts/test-formula.sh look 2> reason); then
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=The released version was not tried::$(cat reason)"
+            echo "**The released version was not tried:** $(cat reason)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+  release:
+    name: formula with the released version
+    needs: look
+    if: ${{ needs.look.outputs.tag != '' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/test-formula.sh release
+  # Finds mistakes in the formula before there is a version. It says nothing about the download.
+  commit:
+    name: formula with the source code of this commit
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - run: scripts/test-formula.sh commit
