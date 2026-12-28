@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Tests scripts/version.sh, scripts/update-formula.sh, scripts/publish.sh with
-# scripts/release-notes.sh, and the search for the commit in a copy, without the network.
+# Tests scripts/version.sh, scripts/update-formula.sh, scripts/test-formula.sh (only whether there
+# is a version to install), scripts/publish.sh with scripts/release-notes.sh, the search for the
+# commit, and the site with scripts/check-site.py in a copy, without the network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 mkdir -p "$copy/packaging"
-cp -R scripts docs Cargo.toml CHANGELOG.md "$copy"
+cp -R scripts docs site Cargo.toml CHANGELOG.md "$copy"
 mkdir -p "$copy/crates/rclinc-gui"
 cp crates/rclinc-gui/Cargo.toml "$copy/crates/rclinc-gui"
 cp -R packaging/homebrew "$copy/packaging"
@@ -67,6 +68,28 @@ done
 [ "$(others)" = "$before" ] || fail "another file has changed"
 
 updated=$(cat "$formula")
+# Whether the version of the formula, which is v1.20.3 now, can be installed.
+git init -q source
+(
+    cd source
+    git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
+        commit -q --allow-empty -m test
+    git tag v1.20.3-rc.1
+    git remote add origin .
+    mkdir -p packaging
+    cp -R ../scripts . && cp -R ../packaging/homebrew packaging
+)
+! source/scripts/test-formula.sh look > said 2>&1 || fail "a version without a tag is there"
+grep -q 'installs v1.20.3, but there is no such tag' said || fail "no reason: $(cat said)"
+git -C source tag v1.20.3
+[ "$(source/scripts/test-formula.sh look)" = v1.20.3 ] || fail "the version is not found"
+printf '%s\n' "$original" > source/packaging/homebrew/rclinc.rb
+! source/scripts/test-formula.sh look > said 2>&1 || fail "a formula without a version has one"
+grep -q 'names no version yet' said || fail "no reason: $(cat said)"
+! GITHUB_ACTIONS= source/scripts/test-formula.sh release > /dev/null 2>&1 ||
+    fail "the formula can be installed outside of the CI"
+rm -rf source said
+
 for tag in main v1 'v1.0.0"' v1.0.0-rc1 v1.0.0-rc.1; do
     ! scripts/update-formula.sh "$tag" archive 2> /dev/null || fail "$tag is accepted"
 done
@@ -166,6 +189,29 @@ head=$(git rev-parse HEAD | cut -c 1-7)
 mkdir -p other/crates/rclinc-client
 [ "$(cd other && cp ../commit . && commit)" = '1.2.3|unknown' ] ||
     fail "the commit of another repository"
+
+# The site, and whether mistakes in it are found.
+scripts/check-site.py > /dev/null || fail "the site has mistakes"
+cp -R site right
+# wrong <what is wrong> <file> <old text> <new text>
+wrong() {
+    grep -q -F -e "$3" "right/$2" || fail "$2 has no '$3'"
+    sed "s|$3|$4|" "right/$2" > "site/$2"
+    ! scripts/check-site.py > /dev/null 2>&1 || fail "the site may have $1"
+    cp "right/$2" "site/$2"
+}
+wrong "a picture of others" index.html 'src="images/en-recent.png"' 'src="https://example.org/a.png"'
+wrong "a font of others" style.css ':root {' '@import "https://example.org/a.css"; :root {'
+wrong "a script" zh-hant.html '</main>' '</main><script></script>'
+wrong "links to other sites" index.html 'lin-dev/rclinc/issues' 'lin-dev/rclincs/issues'
+wrong "links to missing documents" index.html 'main/docs/GUI.md"' 'main/docs/GUIDE.md"'
+wrong "links to missing sections" index.html 'GUI.md#installing' 'GUI.md#install'
+wrong "links to missing pages" zh-hant.html 'href="index.html"' 'href="en.html"'
+wrong "elements without an end" index.html '</ol>' ''
+wrong "pictures without a description" index.html 'alt="The app' 'title="The app'
+wrong "languages that differ" zh-hant.html '</h1>' '</h1><p>x</p>'
+wrong "no rule for the browser" index.html "default-src 'none'" "default-src 'self'"
+scripts/check-site.py > /dev/null || fail "the site has not been restored"
 
 if command -v ruby > /dev/null; then
     ruby -c "$formula" > /dev/null || fail "the formula is no valid Ruby"

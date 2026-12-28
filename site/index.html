@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="rclinc shares the text you copy between your own computers, with macOS, Linux and Windows in any mix." />
+    <title>rclinc: one clipboard for all your computers</title>
+    <link rel="icon" href="images/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <img src="images/icon.svg" width="32" height="32" alt="" />
+      <strong>rclinc</strong>
+      <a href="zh-hant.html" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>
+    </header>
+    <main>
+      <section class="start">
+        <div>
+          <h1>Copy on one computer, paste on another</h1>
+          <p class="lead">rclinc shares the text you copy between your own computers, with macOS, Linux and Windows in any mix.</p>
+          <a class="button" href="#download">Download</a>
+        </div>
+        <img class="window" src="images/en-recent.png" width="500" height="640" alt="The app with made-up content, not a photo of a real window: connected to 2 devices, buttons to pause, and three recent copies from different computers." />
+      </section>
+
+      <section>
+        <ul class="three">
+          <li>
+            <h3>Direct and encrypted</h3>
+            <p>What you copy goes straight to your own devices, encrypted end to end. If there is no direct way, a relay passes it on and cannot read it.</p>
+          </li>
+          <li>
+            <h3>No account</h3>
+            <p>Connect two computers once with a code of six digits. There is nothing to sign up for.</p>
+          </li>
+          <li>
+            <h3>Never written to disk</h3>
+            <p>The last 10 texts are kept in memory only. Copy one of them again on any device, or clear them all.</p>
+          </li>
+        </ul>
+      </section>
+
+      <section id="download">
+        <h2>Download</h2>
+        <p>All files are on the <a href="https://github.com/vito-lin-dev/rclinc/releases">Releases page</a>. Choose the newest version there and take the file for your system.</p>
+        <ul class="systems">
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">macOS</a></h3>
+            <p>macOS 12 or later. One file for Apple silicon and one for Intel, ending with <code>.dmg</code>.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">Linux</a></h3>
+            <p>A Debian package for Debian 12, Ubuntu 22.04 or later, and an AppImage for others.</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">Windows</a></h3>
+            <p>Windows 10 or 11, experimental. The file ends with <code>-windows-setup.exe</code>.</p>
+          </li>
+        </ul>
+        <p class="note">macOS and Windows will warn you, because the app is not signed. <a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/GUI.md#installing">How to install it, and what the warnings mean</a>.</p>
+      </section>
+
+      <section class="steps">
+        <div>
+          <h2>First steps</h2>
+          <ol>
+            <li><strong>On your first computer,</strong> open rclinc, give the computer a name, and say that it is the first one. It shows a code.</li>
+            <li><strong>On the second one,</strong> open rclinc, choose “No, connect to my other devices”, and enter the code.</li>
+            <li><strong>Copy a text</strong> on one of them, and paste it on the other.</li>
+          </ol>
+        </div>
+        <img class="window" src="images/en-devices.png" width="500" height="640" alt="The app with made-up content, not a photo of a real window: the page Devices with this computer and two others that are connected directly." />
+      </section>
+
+      <section>
+        <h2>Good to know</h2>
+        <ul class="limits">
+          <li>The app is not signed. macOS and Windows warn before the first start, and a company can forbid such apps.</li>
+          <li>Windows support is experimental. It has only been tried in a virtual machine.</li>
+          <li>Only text is shared, up to 1 MiB at a time. There are no pictures or files.</li>
+          <li>On GNOME with Wayland, a small extension is needed. The Debian package contains it.</li>
+          <li>New versions are not installed by themselves. The app tells you when there is one.</li>
+        </ul>
+      </section>
+    </main>
+    <footer>
+      <p>rclinc is free software. <a href="https://github.com/vito-lin-dev/rclinc">Source code</a>, <a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/GUI.md">guide</a> and <a href="https://github.com/vito-lin-dev/rclinc/issues">problems</a> are on GitHub.</p>
+      <p>The pictures show the pages of the app with made-up names and texts.</p>
+    </footer>
+  </body>
+</html>

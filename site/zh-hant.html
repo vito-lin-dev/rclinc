@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="rclinc 在你自己的電腦之間分享你複製的文字，macOS、Linux 與 Windows 可以任意混用。" />
+    <title>rclinc：所有電腦共用一個剪貼簿</title>
+    <link rel="icon" href="images/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <img src="images/icon.svg" width="32" height="32" alt="" />
+      <strong>rclinc</strong>
+      <a href="index.html" hreflang="en" lang="en">English</a>
+    </header>
+    <main>
+      <section class="start">
+        <div>
+          <h1>在這台複製，在那台貼上</h1>
+          <p class="lead">rclinc 在你自己的電腦之間分享你複製的文字，macOS、Linux 與 Windows 可以任意混用。</p>
+          <a class="button" href="#download">下載</a>
+        </div>
+        <img class="window" src="images/zh-hant-recent.png" width="500" height="640" alt="應用程式的頁面，內容是虛構的，不是真正視窗的截圖：已連接 2 台裝置、暫停的按鈕，以及來自不同電腦的三筆最近複製的內容。" />
+      </section>
+
+      <section>
+        <ul class="three">
+          <li>
+            <h3>直接傳送，全程加密</h3>
+            <p>你複製的內容直接送到你自己的裝置，並以端對端加密保護。無法直接連線時會由中繼伺服器轉送，但它讀不到內容。</p>
+          </li>
+          <li>
+            <h3>不需要帳號</h3>
+            <p>兩台電腦只要用六位數的配對碼連接一次，不必註冊任何服務。</p>
+          </li>
+          <li>
+            <h3>不寫入磁碟</h3>
+            <p>最近 10 筆文字只保存在記憶體中。你可以在任何一台裝置上再次複製，或全部清除。</p>
+          </li>
+        </ul>
+      </section>
+
+      <section id="download">
+        <h2>下載</h2>
+        <p>所有檔案都在 <a href="https://github.com/vito-lin-dev/rclinc/releases">Releases 頁面</a>。請選最新的版本，再下載適合你系統的檔案。</p>
+        <ul class="systems">
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">macOS</a></h3>
+            <p>macOS 12 或更新版本。Apple 晶片與 Intel 各有一個以 <code>.dmg</code> 結尾的檔案。</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">Linux</a></h3>
+            <p>Debian 12、Ubuntu 22.04 或更新版本使用 Debian 套件，其他系統使用 AppImage。</p>
+          </li>
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">Windows</a></h3>
+            <p>Windows 10 或 11，實驗性支援。檔名以 <code>-windows-setup.exe</code> 結尾。</p>
+          </li>
+        </ul>
+        <p class="note">因為應用程式沒有簽章，macOS 與 Windows 會顯示警告。<a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/GUI.md#installing">如何安裝，以及警告的意思（英文）</a>。</p>
+      </section>
+
+      <section class="steps">
+        <div>
+          <h2>第一次使用</h2>
+          <ol>
+            <li><strong>在第一台電腦上</strong>開啟 rclinc，為電腦取名，並選擇這是第一台。畫面會顯示配對碼。</li>
+            <li><strong>在第二台電腦上</strong>開啟 rclinc，選擇連接到其他裝置，再輸入配對碼。</li>
+            <li>在其中一台<strong>複製文字</strong>，到另一台貼上。</li>
+          </ol>
+        </div>
+        <img class="window" src="images/zh-hant-devices.png" width="500" height="640" alt="應用程式的頁面，內容是虛構的，不是真正視窗的截圖：「裝置」頁列出這台電腦與兩台直接連線的電腦。" />
+      </section>
+
+      <section>
+        <h2>使用前請知道</h2>
+        <ul class="limits">
+          <li>應用程式沒有簽章。macOS 與 Windows 會在第一次開啟前顯示警告，公司也可能禁止這類程式。</li>
+          <li>Windows 是實驗性支援，只在虛擬機中試過。</li>
+          <li>只能分享文字，每次最多 1 MiB，不能分享圖片或檔案。</li>
+          <li>在使用 Wayland 的 GNOME 上需要一個小型擴充套件，Debian 套件已經包含它。</li>
+          <li>不會自動安裝新版本，但有新版本時應用程式會告訴你。</li>
+        </ul>
+      </section>
+    </main>
+    <footer>
+      <p>rclinc 是自由軟體。<a href="https://github.com/vito-lin-dev/rclinc">原始碼</a>、<a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/GUI.md">使用說明（英文）</a>與<a href="https://github.com/vito-lin-dev/rclinc/issues">問題回報</a>都在 GitHub 上。</p>
+      <p>圖片是應用程式的頁面，裡面的名稱與文字都是虛構的。</p>
+    </footer>
+  </body>
+</html>
