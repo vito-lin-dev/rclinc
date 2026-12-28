@@ -776,3 +776,16 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **A new version is not told by a notification to somebody who has just pressed the button.**
 - **`gui.check_updates` is only in the file while it is `false`.** 0.1.0 does not start with a name
   that it does not know, which was tried with a real one.
+- **Two interfaces compare their whole version, with the commit.** Whoever opens another build
+  wants that one. The question is a new first byte, which 0.1.0 takes for "show the window" and
+  answers without a version, so that one is asked to end as well.
+- **If the first interface does not end, the second one explains that and ends.** It takes a
+  directory of its own for the web view, since the usual one is in use.
+- **The part of a self-test with two programs has a hidden option, `--pretend`.** It only works
+  together with `--self-test`, which needs `--data-dir`.
+- **"Clear all" is above the list, not below it**, because the list can be long.
+- **A self-test keeps its page awake.** macOS stops a page that is covered by other windows until it
+  can be seen again. That is fine for the interface, but one self-test in about a hundred never
+  ended.
+- **The test of the doctor contains the program.** Its executable starts itself again as `rclinc`, so
+  that both sides are the same build whatever happens in the repository meanwhile.

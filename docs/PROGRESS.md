@@ -661,3 +661,19 @@ runs on the CI, still expected the complete log.
   404, because there are only candidates so far, and the program said so.
 - A daemon of 0.1.0 (from `v0.1.0-rc.2`) does not start with `check_updates = false`, and does start
   after the switch was turned back on in the interface.
+
+## H4 The interface
+
+- Two interfaces tell each other their version. The same one only shows its window. Any other one is
+  asked to end, and the new one goes on. If the old one does not end, the new one says so and
+  leaves it alone. Tested with two real programs, also with a first one that tells no version and
+  one that does not answer.
+- Whoever opens rclinc from the disk image or from where macOS runs a downloaded app sees a note
+  above the welcome and above the recent copies.
+- "Clear all" clears the recent copies of all devices, after a second yes. Tested with three real
+  devices, one of them off, while this one was paused.
+- `the_doctor_looks_at_a_real_daemon` failed when a commit and a build came in between. That was
+  shown in a temporary copy with the old test, and the new one passes there.
+- The self-test of the window sometimes did not end on macOS. The page said that it was hidden:
+  macOS had stopped it because other windows covered it. With the page kept awake, 567 runs in a
+  row ended well. Before, 5 of about 520 did not.
