@@ -191,6 +191,8 @@ fn every_state_says_what_it_should() {
                 EventPairingFailed,
                 EventJoinFailed,
                 EventWrongDevice,
+                EventOtherVersion,
+                EventNewerVersion,
                 EventMisbehaved,
                 EventExhausted,
                 AgoNow,
@@ -198,6 +200,19 @@ fn every_state_says_what_it_should() {
                 AgoHours,
                 AgoDays,
             ],
+        ),
+        (
+            "devices of other versions",
+            vec![
+                DeviceOffline,
+                DeviceOtherVersion,
+                DeviceOtherProgram,
+                Download,
+            ],
+        ),
+        (
+            "checked other versions",
+            vec![CheckOne, CheckDeviceVersion, Download],
         ),
         ("no events", vec![EventsEmpty]),
         ("checking", vec![CheckRunning]),
@@ -353,6 +368,7 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
         ("exhausted", Exhausted),
         ("clipboard", Clipboard),
         ("copy gone", EntryGone),
+        ("no browser", NoBrowser),
         ("not removed", RequestFailed),
         ("check failed", CheckFailed),
         ("not started over", StartOverFailed),
@@ -396,6 +412,27 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
                 }
             }
         }
+    }
+}
+
+/// It is only a guess for an address that somebody has typed.
+#[test]
+fn only_what_is_known_is_said_about_another_version() {
+    for (language, view) in both("devices of other versions") {
+        let said = language.text(Text::DeviceOtherProgram);
+        let lines = texts(&view);
+        assert_eq!(lines.iter().filter(|line| *line == said).count(), 1);
+        let version = language.text(Text::DeviceOtherVersion);
+        assert_eq!(lines.iter().filter(|line| *line == version).count(), 3);
+    }
+    for (language, view) in both("Devices") {
+        for text in [Text::DeviceOtherVersion, Text::Download] {
+            assert!(!has(&view, language, text), "{text:?}");
+        }
+    }
+    for (language, view) in both("checked fail") {
+        assert!(has(&view, language, Text::CheckDeviceBad));
+        assert!(!has(&view, language, Text::Download));
     }
 }
 

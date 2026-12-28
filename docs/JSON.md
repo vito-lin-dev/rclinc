@@ -76,6 +76,7 @@ does not. Each member:
 | `path_address` | string or null | Where that path leads: address and port of the member, or the host name of the relay |
 | `rtt_ms` | number or null | Time to the member and back, rounded down, so it can be 0 |
 | `address` | string or null | The address set by hand, `<ip>:<port>` or `[<ip>]:<port>` |
+| `other_version` | string or null | Set if we cannot be synchronised with it because it uses another version of rclinc: `newer` if it says so itself, `unknown` if it only refuses the protocols of this version. `null` again as soon as it works. New in 0.1.1 |
 
 ## `rclinc history --json`
 

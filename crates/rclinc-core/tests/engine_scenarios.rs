@@ -4,9 +4,9 @@
 mod support;
 
 use rclinc_core::{
-    ClipText, Command, CommandError, ContentHash, DeviceId, Event, GroupStatus, HISTORY_LEN,
-    HashPrefix, Hello, Input, Item, ItemError, LamportTs, MAX_TEXT_BYTES, Message, PeerAddr,
-    Record, Selection, Sensitivity,
+    ByeReason, ClipText, Command, CommandError, ContentHash, DeviceId, Event, GroupStatus,
+    HISTORY_LEN, HashPrefix, Hello, Input, Item, ItemError, LamportTs, MAX_TEXT_BYTES, Message,
+    PeerAddr, Record, Selection, Sensitivity, VersionGap,
 };
 use support::{MARKER, World, key, name};
 
@@ -454,22 +454,25 @@ fn bad_items_are_dropped_one_by_one() {
     );
 }
 
-#[test]
-fn protocol_violations_end_the_connection() {
-    let hello = Message::Hello(Hello {
-        version: 2,
+fn greeting(version: u16) -> Message {
+    Message::Hello(Hello {
+        version,
         name: name(1),
         counter: 1,
         cleared_up_to: None,
         history: Vec::new(),
         membership: [0; 32],
-    });
+    })
+}
+
+#[test]
+fn protocol_violations_end_the_connection() {
     let up_to = LamportTs {
         counter: 1,
         device: key(1).id(),
     };
-    // An unknown version, and anything but a greeting at the very start.
-    for message in [hello, Message::ClearHistory { up_to }] {
+    // A version that never existed, and anything but a greeting at the very start.
+    for message in [greeting(0), Message::ClearHistory { up_to }] {
         let mut world = World::group(2);
         let from = world.id(1);
         world.input(0, Input::PeerConnected(from));
@@ -481,6 +484,30 @@ fn protocol_violations_end_the_connection() {
             Some(Event::ProtocolViolation { .. })
         ));
     }
+}
+
+/// The answer is the same as to any other mistake, because older versions know no other.
+#[test]
+fn a_newer_version_is_named_and_the_connection_ends_as_before() {
+    let mut world = World::group(2);
+    let from = world.id(1);
+    let sent = world.nodes[0].sent.len();
+    world.input(0, Input::PeerConnected(from));
+    let message = greeting(2);
+    world.input(0, Input::MessageReceived { from, message });
+    let newer = Event::OtherVersion {
+        peer: from,
+        gap: VersionGap::Newer,
+        address: None,
+    };
+    assert_eq!(world.nodes[0].events.last(), Some(&newer));
+    world.settle();
+    let reason = ByeReason::ProtocolError;
+    assert!(matches!(
+        world.nodes[0].sent[sent..],
+        [Message::Hello(_), Message::Bye { reason: given }] if given == reason
+    ));
+    assert!(!world.is_connected(0, 1));
 }
 
 fn at(device: DeviceId, address: &str) -> PeerAddr {

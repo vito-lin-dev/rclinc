@@ -25,7 +25,7 @@ pub(crate) fn extension(extension: Extension) -> ExtensionReport {
     }
 }
 
-fn path(path: PeerPath) -> PathReport {
+pub(crate) fn path(path: PeerPath) -> PathReport {
     PathReport {
         relayed: path.kind == PathKind::Relay,
         remote: path.remote,
@@ -33,8 +33,9 @@ fn path(path: PeerPath) -> PathReport {
     }
 }
 
-/// Turns an event into words of this crate.
-pub(crate) fn event(event: &Event, engine: &Engine) -> EventKind {
+/// Turns an event into words of this crate. `is_repeated` tells whether the user has heard about
+/// the same thing lately.
+pub(crate) fn event(event: &Event, engine: &Engine, is_repeated: bool) -> EventKind {
     let label = |id: &DeviceId| DeviceLabel {
         id: *id,
         name: engine.membership().joined(id).map(|it| it.name.clone()),
@@ -70,6 +71,11 @@ pub(crate) fn event(event: &Event, engine: &Engine) -> EventKind {
             device: label(device),
             address: *address,
         },
+        Event::OtherVersion { peer, gap, .. } => EventKind::OtherVersion {
+            device: label(peer),
+            gap: *gap,
+            is_repeated,
+        },
         Event::MembershipRefused { peer, .. }
         | Event::RecordsDropped { peer, .. }
         | Event::ItemDropped { peer, .. }
@@ -97,13 +103,9 @@ pub(crate) fn join_problem(error: &JoinError) -> JoinProblem {
     }
 }
 
-/// Describes the engine. `path_to` knows how data travels to a member.
-pub(crate) fn status(
-    engine: &Engine,
-    clipboard: Option<ClipboardReport>,
-    path_to: impl Fn(DeviceId) -> Option<PeerPath>,
-) -> StatusReport {
-    let mut peers = peers(engine, path_to);
+/// Describes the engine.
+pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> StatusReport {
+    let mut peers = peers(engine);
     let members = peers.len();
     peers.retain(|peer| peer.online.is_some());
     let counters = engine.counters();
@@ -135,11 +137,8 @@ pub(crate) fn status(
     }
 }
 
-/// Lists the members.
-pub(crate) fn peers(
-    engine: &Engine,
-    path_to: impl Fn(DeviceId) -> Option<PeerPath>,
-) -> Vec<PeerReport> {
+/// Lists the members. How they are connected is not known here.
+pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
     let membership = engine.membership();
     membership
         .members()
@@ -149,12 +148,9 @@ pub(crate) fn peers(
             introducer: member.introducer,
             introducer_revoked: membership.is_revoked(&member.introducer),
             online: (*id != engine.id()).then(|| engine.is_synced_with(id)),
-            path: if engine.is_synced_with(id) {
-                path_to(*id).map(path)
-            } else {
-                None
-            },
+            path: None,
             address: engine.address_of(id),
+            version_gap: None,
         })
         .collect()
 }

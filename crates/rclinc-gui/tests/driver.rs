@@ -73,6 +73,10 @@ impl Stage for Seen {
         self.notified.send_modify(|notified| notified.push(text));
         Ok(())
     }
+    fn open_downloads(&self) -> Result<(), String> {
+        self.others.lock().unwrap().push("downloads".to_owned());
+        Err("no browser".to_owned())
+    }
     fn quit(&self) {
         self.others.lock().unwrap().push("quit".to_owned());
     }
@@ -444,6 +448,20 @@ async fn closing_the_window_only_hides_it_and_is_explained_once() {
     interface.inputs.send(Input::Closed);
     interface.inputs.send(Input::Visited);
     eventually(async || interface.others() == ["hide", "hide", "open"]).await;
+    interface.quit().await;
+    service.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_that_does_not_open_is_reported() {
+    let directory = data_dir();
+    let pretender = Pretender::new();
+    let service = pretender.start(directory.path()).await;
+    let interface = Interface::start(directory.path(), "no program".into(), never);
+    interface.page("Recent").await;
+    interface.act(Action::Download, &[]);
+    interface.shows("The browser did not open").await;
+    assert_eq!(interface.others(), ["downloads"]);
     interface.quit().await;
     service.abort();
 }

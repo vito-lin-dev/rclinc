@@ -18,7 +18,7 @@ use tokio::{
 };
 
 use crate::{
-    connection::{Connection, ConnectionError},
+    connection::{Connection, ConnectionError, HELLO_BYTES, MAGIC},
     protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic},
     report::{
         Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport, StatusReport,
@@ -31,6 +31,9 @@ const MAX_TOPIC_BYTES: usize = 16;
 /// `Request::Stop` as a frame, the way every daemon expects it that knows no versions of the
 /// control channel. It was the request with the number 11 in all of them.
 const STOP_WITHOUT_VERSION: [u8; HEADER_BYTES + 1] = [0, 0, 0, 1, 11];
+
+/// The same for version 1, that of rclinc 0.1.0, where it has the number 12.
+const STOP_VERSION_1: [u8; HEADER_BYTES + 1] = [0, 0, 0, 1, 12];
 
 /// Why there is no answer.
 #[derive(Debug, Error)]
@@ -176,12 +179,23 @@ impl Client {
         }
     }
 
-    /// Ends a daemon from before the control channel had versions, which [`Client::stop`]
-    /// cannot. Only for one that gives none, see [`ConnectionError::Version`].
-    pub async fn stop_without_version(&self) -> io::Result<()> {
+    /// Ends an older daemon, which [`Client::stop`] cannot. `other` is the version that
+    /// [`ConnectionError::Version`] names. Does nothing for one that is not older.
+    pub async fn stop_older(&self, other: Option<u16>) -> io::Result<()> {
+        let stop = match other {
+            None => STOP_WITHOUT_VERSION,
+            Some(1) => STOP_VERSION_1,
+            Some(_) => return Ok(()),
+        };
         let exchange = async {
             let mut stream = connect_control(&self.data_dir).await?;
-            stream.write_all(&STOP_WITHOUT_VERSION).await?;
+            if let Some(version) = other {
+                stream.write_all(&MAGIC).await?;
+                stream.write_all(&version.to_be_bytes()).await?;
+                stream.flush().await?;
+                stream.read_exact(&mut [0; HELLO_BYTES]).await?;
+            }
+            stream.write_all(&stop).await?;
             stream.flush().await?;
             // It hangs up once it has answered. What it says does not matter.
             stream.read_to_end(&mut Vec::new()).await.map(drop)

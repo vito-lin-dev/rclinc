@@ -13,6 +13,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::Details => "技術細節",
         Text::Working => "請稍候…",
         Text::ThisComputer => "這台電腦",
+        Text::Download => "前往下載",
         Text::Seconds => "{count} 秒",
         Text::MinuteOne => "1 分鐘",
         Text::Minutes => "{count} 分鐘",
@@ -158,6 +159,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::DeviceRelay => "透過中繼伺服器連線",
         Text::DeviceOnline => "已連線",
         Text::DeviceOffline => "未連線",
+        Text::DeviceOtherVersion => "這台裝置使用不同版本的 rclinc，請把所有裝置更新到最新版。",
+        Text::DeviceOtherProgram => "如果版本相同，表示為這台裝置設定的位址上是另一個程式。",
         Text::DeviceMore => "關於 {name}",
         Text::DeviceId => "裝置 ID：{id}",
         Text::DeviceFirst => "這是第一台裝置。",
@@ -186,6 +189,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EventWrongCode => "{device} 輸入了錯誤的配對碼，配對碼已經失效。",
         Text::EventJoinFailed => "無法經由 {device} 連接你的裝置。",
         Text::EventWrongDevice => "為 {device} 設定的位址，回應的是另一台裝置。",
+        Text::EventOtherVersion => "{device} 使用不同版本的 rclinc，請把所有裝置更新到最新版。",
+        Text::EventNewerVersion => "{device} 使用較新版本的 rclinc，請把所有裝置更新到最新版。",
         Text::EventMisbehaved => "{device} 送來無法理解的資料，已經忽略。",
         Text::EventExhausted => "這台電腦無法再分享任何內容，請在這台電腦上重新開始。",
         Text::AgoNow => "剛剛",
@@ -199,6 +204,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::NoticeThisRemoved => "這台電腦被移除了",
         Text::NoticeThisRemovedBody => "另一台裝置移除了這台電腦，之後不會再分享任何內容。",
         Text::NoticePairingFailed => "無法加入裝置",
+        Text::NoticeOtherVersion => "有裝置使用不同版本的 rclinc",
         Text::NoticeMore => "還有其他事件",
         Text::NoticeMoreOne => "另外有 1 個事件，可以在 rclinc 的「檢查」中查看。",
         Text::NoticeMoreMany => "另外有 {count} 個事件，可以在 rclinc 的「檢查」中查看。",
@@ -260,6 +266,9 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckDeviceGood => "有一台你的裝置已經連線。",
         Text::CheckDeviceBad => "有一台你的裝置沒有連線。請確認它已經開機，而且正在執行 rclinc。",
+        Text::CheckDeviceVersion => {
+            "有一台你的裝置使用不同版本的 rclinc。請把所有裝置更新到最新版。"
+        }
         Text::CheckFirewallGood => "防火牆沒有造成阻礙。",
         Text::CheckFirewallBad => {
             "防火牆可能造成阻礙。如果你的裝置找不到彼此，請在防火牆的設定中允許 rclinc。"
@@ -513,6 +522,11 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "無法重新開始",
             "有些資料沒有刪除成功。",
             "請再試一次。技術細節會說明剩下什麼。",
+        ],
+        Trouble::NoBrowser => [
+            "瀏覽器沒有開啟",
+            "系統無法顯示下載頁。",
+            "請自行在瀏覽器中開啟 github.com/vito-lin-dev/rclinc/releases/latest。",
         ],
     }
 }

@@ -38,5 +38,6 @@ unicode-width.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+iroh.workspace = true
 rclinc-ui-model.workspace = true
 tokio = { workspace = true, features = ["process"] }

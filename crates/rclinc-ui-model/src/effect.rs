@@ -95,6 +95,9 @@ pub enum Action {
     /// Start over on this computer.
     StartOver,
 
+    /// Show the page with the newest version in the browser.
+    Download,
+
     /// Ask whether to quit.
     AskQuit,
     /// End the interface.
@@ -191,6 +194,8 @@ pub enum Input {
     Checked(Result<CheckReport, String>),
     /// Whether starting over has worked.
     StartedOver(Result<(), String>),
+    /// The browser could not be opened, and why.
+    NoBrowser(String),
     /// A notification could not be shown.
     NoteFailed {
         /// The first event it was about.
@@ -285,6 +290,9 @@ pub enum Effect {
     ShowWindow,
     /// Hide the window.
     HideWindow,
+    /// Show the page with the newest version in the browser. The address is not part of this,
+    /// so nobody can choose another one.
+    OpenDownloads,
     /// Do not explain again that closing the window does not end the program.
     RememberClosing,
     /// End the program, and the background service if the interface has started it.

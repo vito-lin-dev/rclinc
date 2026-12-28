@@ -2,7 +2,18 @@
 
 use std::{fmt, net::SocketAddr};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{DeviceId, DeviceName, ItemError, MembershipError, PairingError};
+
+/// Why this device and a member cannot understand each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VersionGap {
+    /// It speaks none of the protocols of this version. It cannot be told which one is newer.
+    Other,
+    /// It says that it speaks a newer version.
+    Newer,
+}
 
 /// How much attention an event deserves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +94,16 @@ pub enum Event {
         /// What was wrong.
         problem: String,
     },
+    /// A member uses a version of rclinc that does not go together with this one.
+    OtherVersion {
+        /// The member.
+        peer: DeviceId,
+        /// What is known about its version.
+        gap: VersionGap,
+        /// The address set for it, if nothing has proven that the member is there: another
+        /// program would give the same answer.
+        address: Option<SocketAddr>,
+    },
     /// Another device answered at the address that was set for a member.
     WrongDevice {
         /// The member.
@@ -151,6 +172,24 @@ impl fmt::Display for Event {
             }
             Self::ProtocolViolation { peer, problem } => {
                 write!(f, "closed the connection to {peer}: {problem}")
+            }
+            Self::OtherVersion { peer, gap, address } => {
+                let version = match gap {
+                    VersionGap::Other => "another version",
+                    VersionGap::Newer => "a newer version",
+                };
+                write!(
+                    f,
+                    "device {peer} uses {version} of rclinc; install the newest one on all devices"
+                )?;
+                if let Some(address) = address {
+                    write!(
+                        f,
+                        ". If it has it already, check {address}, the address set for it: another \
+                         program may be there"
+                    )?;
+                }
+                Ok(())
             }
             Self::WrongDevice { device, address } => {
                 write!(

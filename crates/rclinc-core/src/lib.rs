@@ -31,7 +31,7 @@ pub use direction::{Direction, Pause};
 pub use engine::{
     Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState, Selection,
 };
-pub use event::{Event, Severity};
+pub use event::{Event, Severity, VersionGap};
 pub use history::{HISTORY_LEN, History, merge_items};
 pub use item::{
     ClipText, ContentHash, HashPrefix, Item, ItemError, MAX_TEXT_BYTES, ParseHashPrefixError,

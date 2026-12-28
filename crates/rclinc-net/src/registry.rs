@@ -179,6 +179,12 @@ impl Registry {
         let _ = self.events.send(event).await;
     }
 
+    /// Reports that `device` speaks none of our protocols.
+    pub(crate) async fn report_other_version(&self, device: DeviceId, address: Option<SocketAddr>) {
+        let event = NetEvent::OtherVersion { device, address };
+        let _ = self.events.send(event).await;
+    }
+
     /// Queues work for the connection to `peer`. A connection whose queue is
     /// full is given up.
     pub(crate) fn queue(&self, peer: DeviceId, work: Outgoing) {

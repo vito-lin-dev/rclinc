@@ -16,7 +16,7 @@ use crate::{
     ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Direction, Event,
     HashPrefix, Hello, History, Item, ItemError, LamportClock, LamportTs, Membership,
     MembershipChange, MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, Pause,
-    PeerAddr, Record, Refusal, Sensitivity, check_local_text,
+    PeerAddr, Record, Refusal, Sensitivity, VersionGap, check_local_text,
 };
 
 /// How many of our own clipboard writes may await their change report.
@@ -793,6 +793,16 @@ impl Engine {
 
     /// Checks what applies to every `Hello`. Returns whether to go on.
     fn accept_hello(&mut self, from: DeviceId, hello: &Hello, out: &mut Vec<Action>) -> bool {
+        if hello.version > PROTOCOL_VERSION {
+            out.push(Action::Event(Event::OtherVersion {
+                peer: from,
+                gap: VersionGap::Newer,
+                address: None,
+            }));
+            // Versions before this one expect the same answer as to any other violation.
+            self.disconnect(from, ByeReason::ProtocolError, out);
+            return false;
+        }
         if hello.version != PROTOCOL_VERSION {
             self.violation(from, "unsupported protocol version", out);
             return false;

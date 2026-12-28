@@ -3189,6 +3189,7 @@ dependencies = [
  "clap",
  "crossterm",
  "directories",
+ "iroh",
  "rclinc-client",
  "rclinc-clipboard",
  "rclinc-core",

@@ -42,6 +42,8 @@ pub trait Stage: Send + Sync + 'static {
     fn hide(&self);
     /// Shows a notification. May take a while.
     fn notify(&self, title: &str, body: &str) -> Result<(), String>;
+    /// Shows the download page in the browser. May take a moment.
+    fn open_downloads(&self) -> Result<(), String>;
     /// Ends the program.
     fn quit(&self);
 }
@@ -196,6 +198,14 @@ impl Driver {
                 let client = self.client.clone();
                 // Without a connection, the background service does it anyway.
                 tokio::spawn(async move { client.take_over_notices(event).await });
+            }
+            Effect::OpenDownloads => {
+                let (stage, inputs) = (Arc::clone(&self.stage), self.inputs.clone());
+                tokio::task::spawn_blocking(move || {
+                    if let Err(reason) = stage.open_downloads() {
+                        inputs.send(Input::NoBrowser(reason));
+                    }
+                });
             }
             Effect::ShowWindow => self.stage.open(),
             Effect::HideWindow => self.stage.hide(),

@@ -338,6 +338,10 @@ impl Model {
                 }
                 vec![Effect::Connect { later: false }]
             }
+            Input::NoBrowser(reason) => {
+                self.fail(Trouble::NoBrowser, reason);
+                Vec::new()
+            }
             Input::NoteFailed { event } => {
                 self.is_mute = true;
                 vec![Effect::LetNotify { event }]
@@ -866,6 +870,8 @@ impl Model {
                 return vec![Effect::StartOver];
             }
             Action::StartOver => {}
+
+            Action::Download => return vec![Effect::OpenDownloads],
 
             // Nothing goes on running.
             Action::AskQuit if self.around.is_new => return vec![Effect::Quit],

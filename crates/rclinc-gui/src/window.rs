@@ -92,6 +92,10 @@ impl<R: Runtime> Stage for Real<R> {
         system::notify(title, body)
     }
 
+    fn open_downloads(&self) -> Result<(), String> {
+        system::open_downloads()
+    }
+
     fn quit(&self) {
         self.app.exit(0);
     }

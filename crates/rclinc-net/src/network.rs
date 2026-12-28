@@ -15,8 +15,8 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use rclinc_core::{
-    ByeReason, CONNECT_TIMEOUT, DeviceId, DeviceKey, DeviceName, Message, PAIR_ALPN, PairingCode,
-    PairingError, PeerAddr, SYNC_ALPN, retry_delay,
+    ByeReason, CONNECT_TIMEOUT, DeviceId, DeviceKey, DeviceName, MAX_RETRY_DELAY, Message,
+    PAIR_ALPN, PairingCode, PairingError, PeerAddr, SYNC_ALPN, retry_delay,
 };
 use tokio::{
     sync::mpsc,
@@ -64,7 +64,14 @@ pub enum NetEvent {
     Disconnected(DeviceId),
     /// A message arrived.
     Message(DeviceId, Message),
-    /// Another device answered at the address that was set for a device.
+    /// A member answered that it speaks none of our protocols.
+    OtherVersion {
+        /// The member that was dialed.
+        device: DeviceId,
+        /// The address set by hand for it, where another program may be instead.
+        address: Option<SocketAddr>,
+    },
+    /// Another device answered at the address set by hand for a member.
     WrongDevice {
         /// The device that should have answered.
         device: DeviceId,
@@ -381,7 +388,7 @@ async fn keep_connected(
             sleep_until(time).await;
         }
         registry.disconnected(peer).await;
-        let (mut stable, mut duplicate) = (false, false);
+        let (mut stable, mut duplicate, mut hopeless) = (false, false, false);
         // If somebody else was at the address, every other attempt goes without it, so
         // that the device can be found in other ways.
         let target = if mistaken {
@@ -403,8 +410,13 @@ async fn keep_connected(
             }
             Ok(Err(error)) => {
                 tracing::debug!(peer = %peer.short(), %error, "cannot connect");
-                let other = is_other_device(&error);
-                let suspicious = other || failures >= 2 && is_refusal(&error);
+                hopeless = is_other_version(&error);
+                if hopeless {
+                    registry.report_other_version(peer, address).await;
+                }
+                let other = is_other_device(&error) && !hopeless;
+                // Another program at the address may also give the answer of another version.
+                let suspicious = other || hopeless || failures >= 2 && is_refusal(&error);
                 if let Some(address) = address.filter(|_| suspicious) {
                     mistaken = true;
                     registry.mistaken(peer, Instant::now() + FORGET_AFTER);
@@ -424,7 +436,7 @@ async fn keep_connected(
         if duplicate {
             tracing::debug!(peer = %peer.short(), "the other side still has a connection");
         }
-        sleep(retry_delay(failures.saturating_sub(1))).await;
+        sleep(pause(hopeless, failures)).await;
     }
 }
 
@@ -449,6 +461,28 @@ pub(crate) fn handshake_error(error: &ConnectError) -> Option<&ConnectionError> 
     Some(source)
 }
 
+/// How long to wait after so many failures in a row.
+fn pause(is_other_version: bool, failures: u32) -> Duration {
+    if is_other_version {
+        // Somebody has to install another version first.
+        return MAX_RETRY_DELAY;
+    }
+    retry_delay(failures.saturating_sub(1))
+}
+
+/// Whether the other side has answered that it speaks none of the protocols that were offered.
+/// That is alert 120 of TLS, which RFC 9001 (8.1) demands and which means nothing else. Every
+/// version of rclinc has a list of protocols from its first moment on, so one of the same version
+/// never says this. The answer comes before the proof of who gives it.
+fn is_other_version(error: &ConnectError) -> bool {
+    const NO_APPLICATION_PROTOCOL: u64 = 0x100 + 120;
+    matches!(
+        handshake_error(error),
+        Some(ConnectionError::ConnectionClosed(close))
+            if u64::from(close.error_code) == NO_APPLICATION_PROTOCOL
+    )
+}
+
 /// Whether something else than the expected device answered: another key, or a program
 /// that does not speak our protocol. With the right device, TLS cannot fail.
 pub(crate) fn is_other_device(error: &ConnectError) -> bool {
@@ -467,4 +501,18 @@ fn is_refusal(error: &ConnectError) -> bool {
     use ConnectionError::{ConnectionClosed, Reset, TransportError};
     let error = handshake_error(error);
     matches!(error, Some(TransportError(_) | ConnectionClosed(_) | Reset))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_version_is_not_asked_again_and_again() {
+        for failures in [0, 1, 9] {
+            assert_eq!(pause(true, failures), Duration::from_secs(60));
+        }
+        assert!(pause(false, 1) < Duration::from_secs(10));
+        assert!(pause(false, 2) <= MAX_RETRY_DELAY);
+    }
 }

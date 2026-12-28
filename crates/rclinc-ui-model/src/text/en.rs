@@ -13,6 +13,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::Details => "Technical details",
         Text::Working => "One moment…",
         Text::ThisComputer => "This computer",
+        Text::Download => "Go to the download page",
         Text::Seconds => "{count} s",
         Text::MinuteOne => "1 minute",
         Text::Minutes => "{count} minutes",
@@ -180,6 +181,12 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::DeviceRelay => "Connected through a relay server",
         Text::DeviceOnline => "Connected",
         Text::DeviceOffline => "Not connected",
+        Text::DeviceOtherVersion => {
+            "This device uses a different version of rclinc. Update all your devices to the newest version."
+        }
+        Text::DeviceOtherProgram => {
+            "If the version is the same, another program answers at the address that was set for this device."
+        }
         Text::DeviceMore => "More about {name}",
         Text::DeviceId => "ID: {id}",
         Text::DeviceFirst => "This was the first device.",
@@ -214,6 +221,12 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EventWrongDevice => {
             "Another device answers at the address that was set for {device}."
         }
+        Text::EventOtherVersion => {
+            "{device} uses a different version of rclinc. Update all your devices to the newest version."
+        }
+        Text::EventNewerVersion => {
+            "{device} uses a newer version of rclinc. Update all your devices to the newest version."
+        }
         Text::EventMisbehaved => "{device} sent something that makes no sense. It was ignored.",
         Text::EventExhausted => {
             "This computer cannot share anything any more. Start over on this computer."
@@ -229,6 +242,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::NoticeThisRemoved => "This computer was removed",
         Text::NoticeThisRemovedBody => "Another device removed it. Nothing is shared any more.",
         Text::NoticePairingFailed => "A device could not be added",
+        Text::NoticeOtherVersion => "A device uses a different version of rclinc",
         Text::NoticeMore => "More has happened",
         Text::NoticeMoreOne => "1 more event. You find it in rclinc under \"Check\".",
         Text::NoticeMoreMany => "{count} more events. You find them in rclinc under \"Check\".",
@@ -307,6 +321,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckDeviceGood => "One of your devices is connected.",
         Text::CheckDeviceBad => {
             "One of your devices is not connected. Look whether it is turned on and rclinc is running there."
+        }
+        Text::CheckDeviceVersion => {
+            "One of your devices uses a different version of rclinc. Update all your devices to the newest version."
         }
         Text::CheckFirewallGood => "The firewall is not in the way.",
         Text::CheckFirewallBad => {
@@ -577,6 +594,11 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "Starting over did not work",
             "Not everything could be deleted.",
             "Try again. The technical details tell what is left.",
+        ],
+        Trouble::NoBrowser => [
+            "The browser did not open",
+            "The system could not show the download page.",
+            "Open github.com/vito-lin-dev/rclinc/releases/latest in your browser yourself.",
         ],
     }
 }

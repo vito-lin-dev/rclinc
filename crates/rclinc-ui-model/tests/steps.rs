@@ -7,7 +7,9 @@ use rclinc_client::{
     DeviceLabel, EventKind, GroupReport, JoinProblem, LoggedEvent, PairingReport, Request,
     Response, StatusReport, Topic,
 };
-use rclinc_core::{Command, DeviceName, Direction, PairingCode, Pause, PeerAddr, Selection};
+use rclinc_core::{
+    Command, DeviceName, Direction, PairingCode, Pause, PeerAddr, Selection, VersionGap,
+};
 use rclinc_ui_model::{
     Action, Block, Change, Effect, Failure, Fields, Input, Language, Loss, Model, Owner, Page,
     Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Text, Trouble,
@@ -1320,12 +1322,42 @@ fn the_same_events_as_those_of_the_background_service_are_told() {
         "A device could not be added",
     ];
     assert_eq!(notes(&effects), expected);
-    // The sixth within a minute has to wait.
+    // The others within a minute have to wait.
     assert_eq!(app.handle(Input::Tick), []);
     app.now += Duration::from_secs(61);
     let effects = app.handle(Input::Tick);
     assert_eq!(notes(&effects), ["More has happened"]);
     assert_eq!(app.handle(Input::Tick), []);
+}
+
+/// The background service tries to connect every minute.
+#[test]
+fn another_version_is_told_once_a_day() {
+    for (is_repeated, expected) in [
+        (false, vec!["A device uses a different version of rclinc"]),
+        (true, vec![]),
+    ] {
+        let mut app = App::running(service());
+        let kind = EventKind::OtherVersion {
+            device: DeviceLabel {
+                id: device(2),
+                name: None,
+            },
+            gap: VersionGap::Other,
+            is_repeated,
+        };
+        let events = Response::Events(vec![event(100, kind)]);
+        let effects = app.answer(Purpose::Refresh, events);
+        assert_eq!(notes(&effects), expected);
+    }
+}
+
+#[test]
+fn the_download_page_is_opened_without_saying_which() {
+    let mut app = App::running(service());
+    assert_eq!(app.act(Action::Download), [Effect::OpenDownloads]);
+    assert_eq!(app.handle(Input::NoBrowser("no".to_owned())), []);
+    assert_eq!(app.troubles(), [Trouble::NoBrowser]);
 }
 
 #[test]

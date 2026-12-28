@@ -10,7 +10,7 @@ use std::{
 
 use rclinc_client::ExtensionReport as Extension;
 use rclinc_clipboard::platform::Firewall;
-use rclinc_core::{DeviceId, Direction};
+use rclinc_core::{DeviceId, Direction, VersionGap};
 use rclinc_net::{NetConfig, RelayChoice};
 
 use crate::{
@@ -593,6 +593,25 @@ fn check_member(peer: &PeerReport, words: &mut Words) -> Finding {
         };
         return ok("members", format!("{who} is {way}"));
     }
+    if let Some(gap) = peer.version_gap {
+        let version = match gap {
+            VersionGap::Other => "another version",
+            VersionGap::Newer => "a newer version",
+        };
+        let mut advice = "Install the newest version on all devices.".to_owned();
+        if let (VersionGap::Other, Some(address)) = (gap, peer.address) {
+            advice += &format!(
+                " If they have it already, compare {}, the address set for it, with \
+                 `rclinc id --addr` there: another program may be answering.",
+                words.address(address)
+            );
+        }
+        return fail(
+            "members",
+            format!("{who} uses {version} of rclinc, so nothing can be shared with it"),
+            advice,
+        );
+    }
     match peer.address {
         Some(address) => warn(
             "members",
@@ -706,6 +725,7 @@ mod tests {
                 rtt: Duration::from_millis(1),
             }),
             address: None,
+            version_gap: None,
         }
     }
 
@@ -1074,6 +1094,31 @@ mod tests {
             "is offline; set address 192.0.2.5:1",
         ] {
             assert!(text.contains(part), "{part}: {text}");
+        }
+        for (gap, address, words) in [
+            (VersionGap::Newer, None, "uses a newer version of rclinc"),
+            (VersionGap::Other, None, "uses another version of rclinc"),
+            (
+                VersionGap::Other,
+                Some("192.0.2.5:1".parse().unwrap()),
+                "compare 192.0.2.5:1",
+            ),
+        ] {
+            let facts = running(|daemon| {
+                let version_gap = Some(gap);
+                daemon.status.peers = vec![PeerReport {
+                    version_gap,
+                    address,
+                    ..peer(2, None)
+                }];
+            });
+            expect(&facts, "members", Fail, words);
+            expect(
+                &facts,
+                "members",
+                Fail,
+                "Install the newest version on all devices.",
+            );
         }
         for (group, level) in [
             (GroupReport::Member, Warn),

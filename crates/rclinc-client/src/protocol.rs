@@ -14,10 +14,12 @@ use crate::report::{
 };
 
 /// Goes up whenever a request, an answer or a [`Topic`] changes in any way, because their
-/// encoding does not describe itself. After that, the command line has to learn how to stop
-/// daemons of the versions before, as with [`crate::Client::stop_without_version`]: on Windows,
-/// nothing else can stop the one of a service that is replaced.
-pub const CONTROL_VERSION: u16 = 1;
+/// encoding does not describe itself. After that, [`crate::Client::stop_older`] has to learn how
+/// to stop daemons of the version before: on Windows, nothing else can stop the one of a service
+/// that is replaced.
+///
+/// 1 belongs to rclinc 0.1.0, and 2 to 0.1.1, which tells about other versions of members.
+pub const CONTROL_VERSION: u16 = 2;
 
 /// Large enough for `push` with a text of the maximum size.
 pub const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;

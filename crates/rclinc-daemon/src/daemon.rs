@@ -15,7 +15,7 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
-    Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity,
+    Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity, VersionGap,
 };
 use rclinc_net::{EndpointAddr, JoinError, NetConfig, NetEvent, Network, Peers, RelayChoice};
 use tokio::{
@@ -28,13 +28,14 @@ use crate::{
     DataDir,
     changes::{Devices, Sharing, Snapshot},
     control::{
-        self, ClipboardReport, Diagnosis, PairingReport, PendingRequest, RelayReport, Request,
-        Response, StatusReport,
+        self, ClipboardReport, Diagnosis, PairingReport, PeerReport, PendingRequest, RelayReport,
+        Request, Response, StatusReport,
     },
     events::EventLog,
     notices::{self, Limiter},
     report,
     subscribers::Subscribers,
+    versions::Versions,
 };
 
 /// The system clock can be changed, and sleeping stands still on some systems while
@@ -137,6 +138,7 @@ impl Daemon {
                 .map(|path| path.display().to_string()),
             subscribers,
             announced: None,
+            versions: Versions::default(),
         };
         tracing::info!(id = %running.engine.id(), "daemon started");
         let task = tokio::spawn(async move {
@@ -228,6 +230,7 @@ struct Running {
     subscribers: Subscribers,
     /// What the subscribers know, if there are any.
     announced: Option<Snapshot>,
+    versions: Versions,
 }
 
 /// How an attempt to pair by entering a code has ended.
@@ -362,10 +365,20 @@ impl Running {
 
     /// Remembers what happened and tells the user if it matters and nobody else does.
     fn on_event(&mut self, event: &Event) {
+        let mut is_repeated = false;
+        if let Event::OtherVersion { peer, gap, .. } = event {
+            if !self.versions.differ(*peer, *gap) {
+                return;
+            }
+            is_repeated = !self.versions.tell(*peer, Instant::now().into_std());
+        }
         let number = self.events.count;
         self.events
-            .record(event, report::event(event, &self.engine));
+            .record(event, report::event(event, &self.engine, is_repeated));
         let is_taken = self.subscribers.takes_event(number);
+        if is_repeated {
+            return;
+        }
         let notice = notices::describe(event, self.engine.id(), self.engine.membership());
         let Some(notice) = notice else {
             return;
@@ -419,6 +432,14 @@ impl Running {
                 self.on_event(&event);
                 return Ok(());
             }
+            NetEvent::OtherVersion { device, address } => {
+                self.on_event(&Event::OtherVersion {
+                    peer: device,
+                    gap: VersionGap::Other,
+                    address,
+                });
+                return Ok(());
+            }
             NetEvent::Paired { device, name } => return self.on_paired(device, name),
             NetEvent::PairingFailed(device, error) => {
                 self.on_event(&Event::PairingFailed { device, error });
@@ -426,7 +447,15 @@ impl Running {
                 return Ok(());
             }
         };
+        let peer = match &input {
+            Input::MessageReceived { from, .. } => Some(*from),
+            _ => None,
+        };
         let actions = self.engine.handle(input);
+        // It has sent a greeting that this version understands.
+        if let Some(peer) = peer.filter(|peer| self.engine.is_synced_with(peer)) {
+            self.versions.fit(peer);
+        }
         self.perform(actions)
     }
 
@@ -655,11 +684,19 @@ impl Running {
                 Health::Degraded(reason) => Some(reason),
             },
         };
-        let path_to = |peer| self.network.path(peer);
-        let mut status = report::status(&self.engine, Some(clipboard), path_to);
+        let mut status = report::status(&self.engine, Some(clipboard));
+        status.peers.iter_mut().for_each(|peer| self.complete(peer));
         status.notifications = Some(report::notifications(self.notifier.status()));
         status.public_blocked = self.network.public_dns() == Some(false) || self.lacks_relay();
         status
+    }
+
+    /// Adds what the engine does not know about a member.
+    fn complete(&self, peer: &mut PeerReport) {
+        if peer.online == Some(true) {
+            peer.path = self.network.path(peer.id).map(report::path);
+        }
+        peer.version_gap = self.versions.gap(peer.id);
     }
 
     /// Whether a relay should be connected but is not. It takes a moment after the start.
@@ -697,7 +734,9 @@ impl Running {
             Request::Status => Response::Status(Box::new(self.status())),
             Request::Diagnose => Response::Diagnosis(Box::new(self.diagnosis())),
             Request::Peers => {
-                Response::Peers(report::peers(&self.engine, |peer| self.network.path(peer)))
+                let mut peers = report::peers(&self.engine);
+                peers.iter_mut().for_each(|peer| self.complete(peer));
+                Response::Peers(peers)
             }
             Request::Addresses => Response::Addresses {
                 device: self.engine.id(),
@@ -776,8 +815,8 @@ async fn reached(time: Option<std::time::Instant>) {
 fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
     match request {
         Request::Id => Response::Id(engine.id()),
-        Request::Status => Response::Status(Box::new(report::status(engine, None, |_| None))),
-        Request::Peers => Response::Peers(report::peers(engine, |_| None)),
+        Request::Status => Response::Status(Box::new(report::status(engine, None))),
+        Request::Peers => Response::Peers(report::peers(engine)),
         Request::History { show } => Response::History(report::history(engine, *show)),
         Request::Addresses
         | Request::Events

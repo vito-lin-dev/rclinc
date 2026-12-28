@@ -1,7 +1,7 @@
 //! Events in words, on the page and as notifications.
 
 use rclinc_client::{DeviceLabel, EventKind};
-use rclinc_core::DeviceId;
+use rclinc_core::{DeviceId, VersionGap};
 
 use crate::text::{Language, Text};
 
@@ -44,6 +44,12 @@ pub(crate) fn event(language: Language, kind: &EventKind) -> String {
         EventKind::PairingFailed { device, .. } => about(Text::EventPairingFailed, device),
         EventKind::JoinFailed { device } => about(Text::EventJoinFailed, device),
         EventKind::WrongDevice { device, .. } => about(Text::EventWrongDevice, device),
+        EventKind::OtherVersion {
+            device,
+            gap: VersionGap::Newer,
+            ..
+        } => about(Text::EventNewerVersion, device),
+        EventKind::OtherVersion { device, .. } => about(Text::EventOtherVersion, device),
         EventKind::Misbehaved { device } => about(Text::EventMisbehaved, device),
         EventKind::ClockExhausted => language.text(Text::EventExhausted).to_owned(),
     }
@@ -73,6 +79,10 @@ pub(crate) fn notification(
             return Some((language.text(Text::NoticeThisRemoved).to_owned(), body));
         }
         EventKind::PairingFailed { .. } => Text::NoticePairingFailed,
+        // It happens again with every attempt to connect.
+        EventKind::OtherVersion {
+            is_repeated: false, ..
+        } => Text::NoticeOtherVersion,
         _ => return None,
     };
     Some((language.text(title).to_owned(), event(language, kind)))

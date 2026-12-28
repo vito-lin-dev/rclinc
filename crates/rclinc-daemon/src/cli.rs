@@ -21,8 +21,8 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
-    PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, display::harmless,
-    parse_address,
+    PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, VersionGap,
+    display::harmless, parse_address,
 };
 use rclinc_net::{NetConfig, PublicDns};
 use tracing_subscriber::{
@@ -919,11 +919,17 @@ fn format_peer(peer: &PeerReport) -> String {
     )
 }
 
+const UPDATE_ALL: &str = "install the newest one on all devices";
+
 /// Whether and how a member is connected.
 fn format_connection(peer: &PeerReport) -> String {
     match (peer.online, &peer.path) {
         (None, _) => "this device".to_owned(),
-        (Some(false), _) => "offline".to_owned(),
+        (Some(false), _) => match peer.version_gap {
+            None => "offline".to_owned(),
+            Some(VersionGap::Other) => format!("OTHER VERSION of rclinc, {UPDATE_ALL}"),
+            Some(VersionGap::Newer) => format!("NEWER VERSION of rclinc, {UPDATE_ALL}"),
+        },
         (Some(true), None) => "online".to_owned(),
         (Some(true), Some(path)) => {
             let kind = if path.relayed { "relay" } else { "direct" };
@@ -1063,6 +1069,7 @@ mod tests {
                 rtt: Duration::from_micros(micros),
             }),
             address: (label == "far").then(|| "192.0.2.7:7420".parse().unwrap()),
+            version_gap: None,
         };
         let peers = vec![
             peer("near", true, Some((false, 1_240))),
@@ -1072,6 +1079,29 @@ mod tests {
         ];
         assert!(format_peer(&peers[1]).ends_with("  set address 192.0.2.7:7420\n"));
         assert!(!format_peer(&peers[0]).contains("address"));
+        for (gap, words) in [
+            (
+                VersionGap::Other,
+                "OTHER VERSION of rclinc, install the newest one",
+            ),
+            (
+                VersionGap::Newer,
+                "NEWER VERSION of rclinc, install the newest one",
+            ),
+        ] {
+            let version_gap = Some(gap);
+            let peer = PeerReport {
+                version_gap,
+                ..peers[3].clone()
+            };
+            assert!(format_peer(&peer).contains(words));
+            // Whatever is connected fits.
+            let peer = PeerReport {
+                version_gap,
+                ..peers[0].clone()
+            };
+            assert!(!format_peer(&peer).contains("VERSION"));
+        }
         assert!(format_peer(&peers[1]).contains("  far  online (relay, relay.example, 85.0 ms)  "));
         let mut status = StatusReport {
             id: DeviceId::from_bytes([2; 32]),

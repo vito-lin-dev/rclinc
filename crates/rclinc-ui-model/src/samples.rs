@@ -9,6 +9,7 @@ use rclinc_client::{
 };
 use rclinc_core::{
     ClipText, ContentHash, DeviceId, DeviceName, Direction, LamportTs, PairingCode, Pause,
+    VersionGap,
 };
 
 use crate::{
@@ -120,6 +121,7 @@ impl Samples {
                 rtt: Duration::from_millis(3),
             }),
             address: None,
+            version_gap: None,
         }
     }
 
@@ -133,6 +135,23 @@ impl Samples {
             self.peer(5, Some(true), Some((false, "[2001:db8::1]:7420"))),
             self.peer(6, Some(true), None),
             self.peer(7, Some(false), None),
+        ]
+    }
+
+    /// The same, but some use another version of rclinc.
+    pub fn devices_of_other_versions(&self) -> Vec<PeerReport> {
+        let gap = |number, gap| PeerReport {
+            version_gap: Some(gap),
+            ..self.peer(number, Some(false), None)
+        };
+        vec![
+            self.peer(1, None, None),
+            gap(2, VersionGap::Newer),
+            gap(3, VersionGap::Other),
+            PeerReport {
+                address: Some(([192, 168, 1, 5], 7420).into()),
+                ..gap(4, VersionGap::Other)
+            },
         ]
     }
 
@@ -188,6 +207,16 @@ impl Samples {
             EventKind::WrongDevice {
                 device: label(2),
                 address: ([192, 168, 1, 5], 7420).into(),
+            },
+            EventKind::OtherVersion {
+                device: label(2),
+                gap: VersionGap::Other,
+                is_repeated: false,
+            },
+            EventKind::OtherVersion {
+                device: label(3),
+                gap: VersionGap::Newer,
+                is_repeated: true,
             },
             EventKind::Misbehaved { device: label(2) },
             EventKind::ClockExhausted,
@@ -533,6 +562,20 @@ impl Samples {
             all.push((format!("lookup {name}"), model));
         }
         self.other_copies(all);
+
+        let devices = Response::Peers(self.devices_of_other_versions());
+        let versions = Input::Answered(Purpose::Refresh, Ok(devices));
+        let versions = Self::after(model.clone(), [versions]);
+        let devices = Self::acting(versions.clone(), [Action::Go(Tab::Devices)]);
+        all.push(("devices of other versions".into(), devices));
+        let failed = Input::NoBrowser(self.reason.clone());
+        let failed = Self::after(versions.clone(), [failed]);
+        all.push(("no browser".into(), failed));
+        let mut report = self.report("fail");
+        report.checks.retain(|check| check.check == "members");
+        let checked = Self::acting(versions, [Action::Check]);
+        let checked = Self::after(checked, [Input::Checked(Ok(report))]);
+        all.push(("checked other versions".into(), checked));
 
         let other = Response::Diagnosis(Box::new(self.diagnosis(OTHER_PROGRAM)));
         let other = Input::Answered(Purpose::Program, Ok(other));

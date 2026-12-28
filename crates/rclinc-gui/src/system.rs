@@ -3,6 +3,7 @@
 use std::{
     env, io,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::OnceLock,
 };
 
@@ -16,6 +17,9 @@ pub(crate) const IN_BACKGROUND: &str = "--background";
 
 /// The name of this app where others can see it. The same as in `tauri.conf.json`.
 const IDENTIFIER: &str = "io.github.vito-lin-dev.rclinc";
+
+/// Where every version can be downloaded. The browser is only ever sent there (S24).
+const DOWNLOADS: &str = "https://github.com/vito-lin-dev/rclinc/releases/latest";
 
 const PLATFORM: Platform = if cfg!(target_os = "macos") {
     Platform::Mac
@@ -98,6 +102,38 @@ pub fn open_at_login(on: bool) -> Result<(), String> {
     result.map_err(|error| error.to_string())
 }
 
+/// What shows the download page in the default browser. Without the plugin for Tauri, which
+/// would also let the page open addresses (S22).
+fn browser() -> Command {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("/usr/bin/open");
+    #[cfg(windows)]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        /// Otherwise, a black window appears for a moment.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = Command::new("cmd.exe");
+        // The first argument in quotation marks would be the title of a window.
+        command.creation_flags(CREATE_NO_WINDOW);
+        command.raw_arg("/d /c start \"\"");
+        command
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let mut command = Command::new("xdg-open");
+    command.arg(DOWNLOADS).stdin(Stdio::null());
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command
+}
+
+/// Shows the download page in the default browser, and returns why that was not possible.
+pub(crate) fn open_downloads() -> Result<(), String> {
+    match browser().status() {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(status.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Shows a notification. Returns why it could not, as far as the system says so.
 pub(crate) fn notify(title: &str, body: &str) -> Result<(), String> {
     let mut notification = Notification::new();
@@ -140,6 +176,18 @@ mod tests {
     fn the_name_of_the_app_is_the_same_everywhere() {
         let config = include_str!("../tauri.conf.json");
         assert!(config.contains(&format!("\"identifier\": \"{IDENTIFIER}\"")));
+    }
+
+    /// Looks only at the command, so no browser opens during a test.
+    #[test]
+    fn invariant_s24_the_browser_only_gets_a_fixed_address() {
+        let command = browser();
+        let arguments = command.get_args();
+        let arguments: Vec<_> = arguments.map(|part| part.to_string_lossy()).collect();
+        assert_eq!(arguments.last().unwrap(), DOWNLOADS);
+        // Nothing in it means anything to the shell of Windows.
+        let is_plain = |c: char| c.is_ascii_alphanumeric() || "-./:".contains(c);
+        assert!(DOWNLOADS.chars().all(is_plain));
     }
 
     #[test]

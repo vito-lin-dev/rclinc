@@ -6,7 +6,7 @@ use std::{
 };
 
 use rclinc_client::{GroupReport, HistoryReport, PairingReport, PeerReport, StatusReport};
-use rclinc_core::{DeviceId, Direction};
+use rclinc_core::{DeviceId, Direction, VersionGap};
 
 use crate::{
     effect::{Action, Check, Owner, Page, Platform, Step, Tab},
@@ -601,8 +601,19 @@ impl Model {
             (Some(true), Some(path)) if path.relayed => (Some(Mood::Good), Text::DeviceRelay),
             (Some(true), Some(path)) => (Some(Mood::Good), where_is(&path.remote)),
             (Some(true), None) => (Some(Mood::Good), Text::DeviceOnline),
+            _ if device.version_gap.is_some() => (Some(Mood::Bad), Text::DeviceOffline),
             _ => (Some(Mood::Quiet), Text::DeviceOffline),
         };
+        let mut lines = vec![line(self.say_text(state))];
+        let mut buttons = Vec::new();
+        if let Some(gap) = device.version_gap {
+            lines.push(line(self.say_text(Text::DeviceOtherVersion)));
+            // A newer version has proven who it is, but any program can be at an address.
+            if gap == VersionGap::Other && device.address.is_some() {
+                lines.push(line(self.say_text(Text::DeviceOtherProgram)));
+            }
+            buttons.push(button(self.say_text(Text::Download), Action::Download));
+        }
         let introducer = self.name_of(device.introducer);
         let introducer = notes::device(device.introducer, introducer.as_deref());
         let origin = if device.introducer == device.id {
@@ -625,15 +636,15 @@ impl Model {
                 Action::AskRemove(device.id),
             )
         };
+        if may_change && !is_own {
+            buttons.push(remove);
+        }
         Item {
             mood,
             title: line(&shown),
-            lines: vec![line(self.say_text(state))],
+            lines,
             open: None,
-            buttons: match may_change && !is_own {
-                true => vec![remove],
-                false => Vec::new(),
-            },
+            buttons,
             details: Some(Details {
                 label: about(Text::DeviceMore),
                 lines: vec![line(origin), line(id)],
@@ -881,6 +892,11 @@ impl Model {
         if is_bad("version") && self.link == Link::Up {
             self.other_version(blocks);
         }
+        if is_bad("members") && self.has_other_versions() {
+            blocks.push(Block::Buttons {
+                buttons: vec![button(self.say_text(Text::Download), Action::Download)],
+            });
+        }
         let items = kinds.into_iter().map(|(kind, checks)| {
             let is_good = is_good(&checks);
             let mut lines: Vec<_> = checks
@@ -919,6 +935,12 @@ impl Model {
             // It takes a moment after the start.
             _ => Text::CheckLookupUnknown,
         }
+    }
+
+    /// Whether a device cannot connect because of its version.
+    fn has_other_versions(&self) -> bool {
+        let mut devices = self.devices.iter();
+        devices.any(|device| device.version_gap.is_some())
     }
 
     /// What helps if the background service has another version.
@@ -973,6 +995,9 @@ impl Model {
             "network" => (Text::CheckNetworkGood, Text::CheckNetworkBad),
             "dns" => (self.lookup(), Text::CheckLookupBad),
             "members" if is_alone => (Text::StateAlone, Text::StateAlone),
+            "members" if self.has_other_versions() => {
+                (Text::CheckDeviceGood, Text::CheckDeviceVersion)
+            }
             "members" => (Text::CheckDeviceGood, Text::CheckDeviceBad),
             "firewall" => (Text::CheckFirewallGood, Text::CheckFirewallBad),
             "clock" => (Text::CheckClockGood, Text::CheckClockBad),

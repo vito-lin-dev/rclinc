@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rclinc_core::{Direction, Pause};
+use rclinc_core::{Direction, Pause, VersionGap};
 use serde_json::{Value, json};
 
 use crate::control::{
@@ -121,6 +121,10 @@ fn peer(peer: &PeerReport) -> Value {
         "path_address": path.map(|path| &path.remote),
         "rtt_ms": path.map(|path| milliseconds(path.rtt)),
         "address": peer.address.map(|address| address.to_string()),
+        "other_version": peer.version_gap.map(|gap| match gap {
+            VersionGap::Other => "unknown",
+            VersionGap::Newer => "newer",
+        }),
     })
 }
 
@@ -181,6 +185,7 @@ mod tests {
             online,
             path,
             address: (n == 2).then(|| "192.0.2.7:7420".parse().unwrap()),
+            version_gap: (n == 4).then_some(VersionGap::Newer),
         };
         let path = |relayed, micros| PathReport {
             relayed,
@@ -338,6 +343,7 @@ mod tests {
             "path_address": "192.0.2.9:7420",
             "rtt_ms": 1,
             "address": "192.0.2.7:7420",
+            "other_version": null,
         });
         assert_eq!(peers[1], expected);
         assert_eq!(
@@ -353,6 +359,12 @@ mod tests {
             (&peers[3]["online"], &peers[3]["path"]),
             (&json!(false), &Value::Null)
         );
+        assert_eq!(peers[3]["other_version"], "newer");
+        let other = PeerReport {
+            version_gap: Some(VersionGap::Other),
+            ..self::peers().remove(3)
+        };
+        assert_eq!(peer(&other)["other_version"], "unknown");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use rclinc_core::{ClipText, DeviceId, DeviceName, Direction, LamportTs, Pause};
+use rclinc_core::{ClipText, DeviceId, DeviceName, Direction, LamportTs, Pause, VersionGap};
 use serde::{Deserialize, Serialize};
 
 /// Answer to `rclinc status`.
@@ -161,6 +161,8 @@ pub struct PeerReport {
     pub path: Option<PathReport>,
     /// Where the user says it is.
     pub address: Option<SocketAddr>,
+    /// Set if its version of rclinc is the reason why it is not synchronised.
+    pub version_gap: Option<VersionGap>,
 }
 
 /// How data travels to a member.
@@ -251,6 +253,15 @@ pub enum EventKind {
         device: DeviceLabel,
         /// The address.
         address: SocketAddr,
+    },
+    /// A member uses a version of rclinc that does not go together with this one.
+    OtherVersion {
+        /// The member.
+        device: DeviceLabel,
+        /// What is known about its version.
+        gap: VersionGap,
+        /// Whether the user has been told about this device within the last day.
+        is_repeated: bool,
     },
     /// A member sent something wrong, which was dropped.
     Misbehaved {

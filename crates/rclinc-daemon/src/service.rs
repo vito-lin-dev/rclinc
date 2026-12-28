@@ -339,9 +339,8 @@ impl Running {
 pub(crate) async fn stop_daemon(data_dir: &Path, patience: Duration) -> anyhow::Result<()> {
     let client = Client::new(data_dir);
     // The connection may break before the answer arrives.
-    if let Err(ClientError::Version(ConnectionError::Version { other: None })) = client.stop().await
-    {
-        let _ = client.stop_without_version().await;
+    if let Err(ClientError::Version(ConnectionError::Version { other })) = client.stop().await {
+        let _ = client.stop_older(other).await;
     }
     if !wait_until(patience, async || !is_running(data_dir).await).await {
         bail!("the daemon does not stop");
@@ -506,5 +505,38 @@ mod tests {
         assert!(!is_running(directory.path()).await);
         // Nothing is left to stop.
         stop_daemon(directory.path(), PATIENCE).await.unwrap();
+    }
+
+    /// Like the daemon of 0.1.0: only talks to those with the same version, and knows `Stop`
+    /// by another number.
+    async fn run_first_release(listener: ControlListener) {
+        loop {
+            let mut stream = listener.accept().await.unwrap();
+            let mut hello = [0; 8];
+            stream.read_exact(&mut hello).await.unwrap();
+            stream.write_all(b"rclinc\0\x01").await.unwrap();
+            stream.flush().await.unwrap();
+            if hello != *b"rclinc\0\x01" {
+                continue;
+            }
+            let mut request = [0; 5];
+            // Whoever only looks whether it is there says nothing more.
+            if stream.read_exact(&mut request).await.is_err() {
+                continue;
+            }
+            assert_eq!(request, [0, 0, 0, 1, 12]);
+            return;
+        }
+    }
+
+    #[tokio::test]
+    async fn the_daemon_of_the_first_release_can_be_stopped() {
+        let directory = tempfile::tempdir().unwrap();
+        let listener = ControlListener::bind(directory.path()).await.unwrap();
+        let old = tokio::spawn(run_first_release(listener));
+        assert!(is_running(directory.path()).await);
+        stop_daemon(directory.path(), PATIENCE).await.unwrap();
+        old.await.unwrap();
+        assert!(!is_running(directory.path()).await);
     }
 }

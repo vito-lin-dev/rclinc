@@ -242,8 +242,8 @@ async fn invariant_s3_an_address_does_not_replace_the_key() {
     assert_eq!(events.recv().await, None);
 }
 
-/// The address of a QUIC server that knows nothing about rclinc is as wrong as that of
-/// another member, but the handshake fails in a different way.
+/// A QUIC server that knows nothing about rclinc gives the same answer as another version of
+/// rclinc, so the address is named as well.
 #[tokio::test]
 async fn another_program_at_the_address_is_noticed() {
     let other = Endpoint::builder(presets::Minimal)
@@ -262,7 +262,8 @@ async fn another_program_at_the_address_is_noticed() {
     let device = key(1).id();
     tokio::select! {
         event = next_event(&mut events) => {
-            assert_eq!(event, NetEvent::WrongDevice { device, address });
+            let address = Some(address);
+            assert_eq!(event, NetEvent::OtherVersion { device, address });
         }
         () = accept => unreachable!("the endpoint stays open"),
     }

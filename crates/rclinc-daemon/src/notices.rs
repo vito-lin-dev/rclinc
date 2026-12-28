@@ -65,6 +65,14 @@ pub(crate) fn describe(event: &Event, own: DeviceId, members: &Membership) -> Op
             let body = format!("With {}: {error}. The code is no longer valid.", device(id));
             notice("Pairing failed", body)
         }
+        Event::OtherVersion { peer, .. } => {
+            let body = format!(
+                "{} cannot share texts with this device. Install the newest version of rclinc on \
+                 all your devices.",
+                device(peer)
+            );
+            notice("A device uses another version of rclinc", body)
+        }
         _ => return None,
     })
 }
@@ -100,7 +108,9 @@ impl Limiter {
 mod tests {
     use std::time::Duration;
 
-    use rclinc_core::{Command, DeviceKey, DeviceName, Engine, PairingError, PersistentState};
+    use rclinc_core::{
+        Command, DeviceKey, DeviceName, Engine, PairingError, PersistentState, VersionGap,
+    };
 
     use super::*;
 
@@ -169,6 +179,14 @@ mod tests {
         assert_eq!(notice.title, "Pairing failed");
         assert!(notice.body.contains(&id(3).short()), "{}", notice.body);
         assert!(notice.body.contains("the code was wrong"));
+
+        for gap in [VersionGap::Other, VersionGap::Newer] {
+            let (peer, address) = (laptop, None);
+            let notice = tell(&engine, &Event::OtherVersion { peer, gap, address }).unwrap();
+            assert_eq!(notice.title, "A device uses another version of rclinc");
+            assert!(notice.body.starts_with(&laptop_shown), "{}", notice.body);
+            assert!(!notice.urgent);
+        }
     }
 
     #[test]
