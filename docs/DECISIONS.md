@@ -732,3 +732,25 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   both are built from the same commit.
 - **`ci.yml` runs for branches and pull requests, not for tags.** A tag is on a commit that the
   CI has checked, and both workflows would compete for the machines with macOS.
+
+## Phase 6
+
+- **The control channel has version 2**, because the reports got new fields. The interface and
+  `rclinc` of another version say so instead of misreading them. `service stop` and `restart` know
+  the request that ends a daemon of version 1, so an update does not get stuck.
+- **"Another version" is the answer 0x178 to a connection** (alert 120 of TLS, "no application
+  protocol", RFC 9001 8.1). Nothing else means that nobody speaks our protocol, and an rclinc of
+  the same version offers it from its first moment on. All other failures stay "offline".
+- **That answer comes before the proof of who gives it.** With an address set by hand, it may be
+  another program, so `doctor` and the interface also say so. Before, this case was reported
+  as "another device answers at the address".
+- **A greeting with the version 0 is still a violation.** No version of rclinc ever sent it, so
+  "newer" would be a guess.
+- **One event for each device whose version does not fit**, not one for each attempt to connect.
+  The device keeps the mark while it is switched off, and loses it with the first greeting that
+  this version understands. A restart of the daemon forgets it until the next attempt.
+- **While pairing, another version is still reported as a wrong device.** The protocol for pairing
+  has not changed, so there is nothing to tell apart yet.
+- **The download page is opened by the program that each system has for it** (`open`, `xdg-open`,
+  `start`), with a fixed address. The page of the interface only says "download" and cannot name
+  an address.

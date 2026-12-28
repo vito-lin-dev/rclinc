@@ -633,3 +633,16 @@ runs on the CI, still expected the complete log.
 - Against `v0.1.0-rc.2`, both roles passed. After `ItemPush` and `ClearHistory` had changed places
   in the messages of the new version, the script failed; with the right order it passed again.
 - It leaves no process, no directory and no change of the repository behind.
+
+## H2 Devices with another version
+
+- A device that speaks none of our protocols, or greets with a newer version, is named as such in
+  `peers`, `status`, `doctor`, their JSON, and in the interface under "Devices" and "Check". What
+  is sent and how the connection ends has not changed.
+- Tests let a program with the key of a real device offer another protocol, or greet with version
+  2. The mark appears, there is one event and one notification, and the mark disappears when the
+  real device connects again. Then texts arrive as before.
+- Attempts to connect to such a device are 60 seconds apart.
+- Two tests expected the old behaviour and were changed, because the specification changes it:
+  `protocol_violations_end_the_connection` used version 2 as an example of a violation, and
+  `another_program_at_the_address_is_noticed` expected `WrongDevice`.
