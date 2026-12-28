@@ -696,11 +696,13 @@ runs on the CI, still expected the complete log.
   read, and `#[tokio::test]` waits for that thread forever. These tests now end without waiting.
 - The formula: Homebrew 7.0 on macOS built rclinc in less than three minutes, `brew test` and
   `brew audit --strict` passed. The first run still failed, because the script compared all four
-  lines of `rclinc --version` instead of the first one. That is corrected, but no Mac has been
-  available since then to run it again.
+  lines of `rclinc --version` instead of the first one. After the correction, all of it passed.
 
 ## H6 Documents and report
 
 - README, GUI.md, INSTALL.md, PROTOCOL.md, RELEASING.md, VERIFY.md (part 20), TEST-COVERAGE.md and
   the changelog describe what is new. All links between the documents were checked and exist.
+- The test with the older version failed once on CI. If both sides connected at the same moment, an
+  answer for the first connection could go to the one that replaced it, before the `Hello`. 0.1.0
+  has the same mistake. A unit test that failed before shows that it is corrected here.
 - `docs/REPORT-phase6.md` has the results, what was not verified, and what the owner has to do.
