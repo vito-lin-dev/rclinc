@@ -613,3 +613,14 @@ runs on the CI, still expected the complete log.
 - The guides start from the Releases page, show the warning of macOS and call Windows
   experimental. The page of a release says which file is for which system.
 - The CI no longer runs for tags. [REPORT-release.md](REPORT-release.md) has the results.
+
+# Phase 6: updates and working together
+
+## H0 Branch and baseline
+
+- `phase-6` starts at `2f4fd2eb2a592e94f3a3ef1ef0957b4db7c3d88b`, the newest commit of `main` and
+  the one behind `v0.1.0-rc.2`. The checks before the start passed. There was no tag `v0.1.0`.
+- Baseline of the tests of that commit, run 52306583586: macOS 454 passed and 9 ignored, Linux
+  451 and 11, Windows 434 and 12. In addition 27 passed and 9 ignored for the graphical
+  interface on each of them.
+- The version is `0.1.1`.
