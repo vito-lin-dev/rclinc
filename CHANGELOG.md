@@ -12,9 +12,12 @@ to `0.2`, but not with the third.
   `state.format-<number>.backup` next to it. An older version refuses to start with a
   newer file and leaves it as it is.
 
-## 0.1.1 (not released yet)
+## 0.1.1 (2026-12-30)
 
 It works together with 0.1.0: the protocols and the `state` file are the same.
+
+**0.1.0 does not tell you about this version,** so please install it yourself on each of your
+devices, one after the other. They stay paired and keep their settings.
 
 - The app asks GitHub once a day whether there is a new version, and tells you. It does not download
   or install anything. **This is a new connection to the outside**, which the settings can turn
