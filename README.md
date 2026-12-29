@@ -104,7 +104,7 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
 | Connecting a computer in use to other devices | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
 | Installer from the Releases page | Real device, only Apple silicon | Real device, only the Debian package | Nobody has tried it | Nobody has tried it |
 | Command line from the Releases page | Nobody has tried it | Nobody has tried it | Nobody has tried it | Nobody has tried it |
-| Homebrew formula | Only on CI, with the source code | – | Nobody has tried it | – |
+| Homebrew formula | Only on CI, with Apple silicon | – | Nobody has tried it | – |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
   same local network, in one without internet access, and across two home networks. That was

@@ -8,11 +8,12 @@ back, and removing everything.
 of a release yet; the CI builds them and runs `rclinc --version` in them. Windows support is
 experimental: it has only been tried in a virtual machine.
 
-(*) **Homebrew does not work yet, also not after a release:** the tap it needs does not exist.
+(*) **Homebrew:** the CI has installed 0.1.0 with the commands below on macOS with Apple silicon.
+Nobody has tried it on a computer in use, on Linux or on a Mac with Intel.
 
 | | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| [Homebrew](#homebrew) (*) | not yet | not yet | – |
+| [Homebrew](#homebrew) (*) | yes | not tried | – |
 | [cargo install](#cargo) | recommended | recommended | recommended |
 | [Download](#download) | [second choice](#downloads-on-macos) | yes | yes |
 
@@ -25,15 +26,20 @@ the ways below does that for you.
 
 ## Homebrew
 
-**This does not work yet.** It needs a tap, a repository with the formula, and the owner of
-rclinc has not set one up. Once there is one, this will compile rclinc on your computer:
+This compiles rclinc on your computer, which took three to four minutes on the CI. The first
+command tells Homebrew where the formula is, and is only needed once:
+
+```bash
+brew tap vito-lin-dev/rclinc https://github.com/vito-lin-dev/rclinc
+```
 
 ```bash
 brew install vito-lin-dev/rclinc/rclinc
 ```
 
-This also makes Homebrew trust this one formula
-([Homebrew on taps](https://docs.brew.sh/Taps)).
+The second one also makes Homebrew trust this one formula
+([Homebrew on taps](https://docs.brew.sh/Taps)). If `rclinc` is there already, from the app or from
+cargo, `command -v rclinc` shows which one the terminal uses.
 
 - **Update:** `brew upgrade rclinc`, then `rclinc service install --replace` to restart the
   daemon.
