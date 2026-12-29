@@ -7,15 +7,14 @@ cd "$(dirname "$0")/.."
 
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
-mkdir -p "$copy/packaging"
 cp -R scripts docs site Cargo.toml CHANGELOG.md "$copy"
 mkdir -p "$copy/crates/rclinc-gui"
 cp crates/rclinc-gui/Cargo.toml "$copy/crates/rclinc-gui"
-cp -R packaging/homebrew "$copy/packaging"
+cp -R Formula "$copy"
 mkdir -p "$copy/crates/rclinc-client"
 rustc --edition 2024 crates/rclinc-client/build.rs -o "$copy/commit"
 cd "$copy"
-formula=packaging/homebrew/rclinc.rb
+formula=Formula/rclinc.rb
 
 fail() {
     echo "FAILED: $1" >&2
@@ -76,14 +75,13 @@ git init -q source
         commit -q --allow-empty -m test
     git tag v1.20.3-rc.1
     git remote add origin .
-    mkdir -p packaging
-    cp -R ../scripts . && cp -R ../packaging/homebrew packaging
+    cp -R ../scripts . && cp -R ../Formula .
 )
 ! source/scripts/test-formula.sh look > said 2>&1 || fail "a version without a tag is there"
 grep -q 'installs v1.20.3, but there is no such tag' said || fail "no reason: $(cat said)"
 git -C source tag v1.20.3
 [ "$(source/scripts/test-formula.sh look)" = v1.20.3 ] || fail "the version is not found"
-grep -v -e '^  url "' -e '^  sha256 "' <<< "$original" > source/packaging/homebrew/rclinc.rb
+grep -v -e '^  url "' -e '^  sha256 "' <<< "$original" > source/Formula/rclinc.rb
 ! source/scripts/test-formula.sh look > said 2>&1 || fail "a formula without a version has one"
 grep -q 'names no version yet' said || fail "no reason: $(cat said)"
 ! GITHUB_ACTIONS= source/scripts/test-formula.sh release > /dev/null 2>&1 ||

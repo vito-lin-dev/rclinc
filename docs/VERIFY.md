@@ -15,7 +15,7 @@
 | [7. 只用位址提示的私有網路](#7-只用位址提示的私有網路) | 兩台機器 | 只在區網內 |
 | [8. 暫停與同步方向](#8-暫停與同步方向) | 兩台已配對的機器 | 依您的設定 |
 | [9. 從歷史取回](#9-從歷史取回) | 兩台已配對的機器 | 依您的設定 |
-| [10. 各種安裝方式](#10-各種安裝方式) | 任何一台；Homebrew 要等 tap 建立 | 從 GitHub 與 crates.io 下載 |
+| [10. 各種安裝方式](#10-各種安裝方式) | 任何一台 | 從 GitHub 與 crates.io 下載 |
 | [11. 以 `service install` 自動啟動](#11-以-service-install-自動啟動) | macOS、Linux、Windows | 依您的設定 |
 | [12. 歷史選單](#12-歷史選單) | 一台，最好另有一台已配對 | 依您的設定 |
 | [13. 桌面通知](#13-桌面通知) | macOS 或 Linux 桌面，兩台裝置 | 依您的設定 |
@@ -871,7 +871,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
 ### 前置條件
 
-- 標有「發佈後」的步驟使用 [Releases 頁面](https://github.com/vito-lin-dev/rclinc/releases)的檔案，候選版也可以。標有「tap 建立後」的要等 [RELEASING.md](RELEASING.md) 第 4 節完成。
+- 標有「發佈後」的步驟使用 [Releases 頁面](https://github.com/vito-lin-dev/rclinc/releases)的檔案，候選版也可以。
 - 每種方式裝完只需要確認版本，不必設定群組。同一台電腦試多種方式時，先移除前一種，並以 `command -v rclinc` 確認執行的是哪一個。
 
 ### 步驟
@@ -896,7 +896,11 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
 
    預期：同上。
 
-3. （tap 建立後）macOS，Homebrew：
+3. （發佈後）macOS，Homebrew：
+
+   ```bash
+   brew tap vito-lin-dev/rclinc https://github.com/vito-lin-dev/rclinc
+   ```
 
    ```bash
    brew install vito-lin-dev/rclinc/rclinc
@@ -906,7 +910,7 @@ stat -c '%a %U %n' ~/.local/share/rclinc/identity.key ~/.local/share/rclinc/run 
    brew test rclinc
    ```
 
-   預期：開始編譯，完成後 `rclinc --version` 同上，`brew test` 通過。**這個 formula 從來沒有執行過，失敗時請保留完整輸出。** 接著執行 `rclinc service install --dry-run`，預期 `ProgramArguments` 的路徑是 `…/opt/rclinc/bin/rclinc`，而不是帶有版本號的 `…/Cellar/rclinc/…`。
+   預期：開始編譯，完成後 `rclinc --version` 同上，`brew test` 通過。這台電腦已經有以其他方式安裝的 rclinc 時，先以 `command -v rclinc` 確認執行的是哪一個。失敗時請保留完整輸出。 接著執行 `rclinc service install --dry-run`，預期 `ProgramArguments` 的路徑是 `…/opt/rclinc/bin/rclinc`，而不是帶有版本號的 `…/Cellar/rclinc/…`。
 
 4. （發佈後）macOS，以瀏覽器下載符合您處理器的 `.tar.gz`，解壓縮後在終端機執行裡面的 `rclinc --version`。
 

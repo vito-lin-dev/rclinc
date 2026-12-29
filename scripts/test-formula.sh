@@ -8,8 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-formula=packaging/homebrew/rclinc.rb
-tap=rclinc/test
+formula=Formula/rclinc.rb
 
 look() {
     local tag
@@ -53,18 +52,28 @@ if [ "$1" = commit ]; then
     scripts/update-formula.sh "v$version" "$archive"
     sed "s|^  url .*|  url \"file://$archive\"|" "$formula" > "$directory/rclinc.rb"
     git checkout -- "$formula"
-else
-    cp "$formula" "$directory/rclinc.rb"
+    cat "$directory/rclinc.rb"
 fi
-cat "$directory/rclinc.rb"
 
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 export HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ASK=1
 brew --version
-brew tap-new --no-git "$tap"
-formulae=$(brew --repository "$tap")/Formula
-mkdir -p "$formulae"
-cp "$directory/rclinc.rb" "$formulae/"
+if [ "$1" = commit ]; then
+    tap=rclinc/test
+    brew tap-new --no-git "$tap"
+    formulae=$(brew --repository "$tap")/Formula
+    mkdir -p "$formulae"
+    cp "$directory/rclinc.rb" "$formulae/"
+else
+    # As docs/INSTALL.md says, but with the formula of this commit, wherever the branch is.
+    tap=vito-lin-dev/rclinc
+    brew tap "$tap" "https://github.com/$tap"
+    clone=$(brew --repository "$tap")
+    git -C "$clone" fetch --quiet origin "$GITHUB_SHA"
+    git -C "$clone" checkout --quiet --detach FETCH_HEAD
+    cmp "$formula" "$clone/$formula"
+    cat "$formula"
+fi
 
 brew install "$tap/rclinc"
 brew test "$tap/rclinc"

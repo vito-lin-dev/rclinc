@@ -806,3 +806,6 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   when both sides connect at the same moment. An exception could hide the same mistake in the new
   version. It was seen once in eight runs on CI, caused by the new version before it was corrected, and
   never in 161 runs of the same program on the development machine.
+- **This repository is its own Homebrew tap** (the owner's wish: no second repository). The formula is
+  in `Formula/`, one of the places where Homebrew looks. People name the address once, in `brew tap`.
+  In return, a release has one step less, and there is only one copy of the formula.

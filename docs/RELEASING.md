@@ -6,7 +6,7 @@
 
 - **候選版的流程已經執行過。** 2026-12-27，`v0.1.0-rc.1`（`b04dcd7`）建立了 pre-release 與十個檔案。第一次執行沒有完成，重新執行失敗的工作後成功。
 - **正式版的流程也執行過。** 2026-12-29，`v0.1.0`（`2f4fd2e`，與 `v0.1.0-rc.2` 相同）建立了 release 與十個檔案，九個校驗碼都正確。
-- **formula 已指向 `v0.1.0`，但 tap 還沒有建立，** 所以使用者還不能用 Homebrew 安裝。
+- **formula 指向 `v0.1.0`。** 這個 repository 本身就是 tap，見[第 4 節](#4-更新-homebrew-formula)。
 
 發佈是公開的，而且標籤一旦被別人抓走就收不回來。版本號不要重複使用：發現問題時修正後發佈 `0.1.1`。
 
@@ -213,12 +213,11 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 - 有簽章也不保證 Windows 立刻不再警告，它還看檔案與憑證累積的信譽。
 - 不要把憑證或密碼放進這個 repository、commit 訊息或 issue。
 
-## 4. 建立 Homebrew tap
+## 4. 更新 Homebrew formula
 
-第一次發佈時做一次。tap 是一個公開的 repository，名稱必須是 `homebrew-` 開頭，使用者才能用短的名稱安裝（[Homebrew 的說明](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap)）。
+tap 就是 rclinc 自己的 repository，不必另外建立。Homebrew 會在 `Formula/` 找到 `rclinc.rb`。名稱不是 `homebrew-` 開頭，所以使用者第一次要在 `brew tap` 後面寫出網址（[Homebrew 的說明](https://docs.brew.sh/Taps)），指令在 [INSTALL.md](INSTALL.md#homebrew)。
 
-1. 在 GitHub 建立公開的 repository `vito-lin-dev/homebrew-rclinc`。
-2. 在 rclinc 的專案目錄更新 formula。它會從 GitHub 下載這個標籤的原始碼來計算校驗碼，只修改 `packaging/homebrew/rclinc.rb`：
+1. release 完成後，在 rclinc 的專案目錄更新 formula。它會從 GitHub 下載這個標籤的原始碼來計算校驗碼，只修改 `Formula/rclinc.rb`：
 
    ```bash
    scripts/update-formula.sh v0.1.0
@@ -228,35 +227,10 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
    git diff
    ```
 
-   預期：只多出 `url` 與 `sha256` 兩行。提交到 rclinc 的 `main`。
+   預期：只有 `url` 與 `sha256` 兩行不同。
 
-3. 把這個檔案放進 tap 的 `Formula` 目錄並推送：
-
-   ```bash
-   git clone https://github.com/vito-lin-dev/homebrew-rclinc.git ../homebrew-rclinc
-   ```
-
-   ```bash
-   mkdir -p ../homebrew-rclinc/Formula && cp packaging/homebrew/rclinc.rb ../homebrew-rclinc/Formula/
-   ```
-
-4. 在 tap 裡 commit 並推送，然後確認真的裝得起來：
-
-   ```bash
-   brew install vito-lin-dev/rclinc/rclinc
-   ```
-
-   ```bash
-   brew test rclinc
-   ```
-
-   ```bash
-   brew audit --strict --online vito-lin-dev/rclinc/rclinc
-   ```
-
-   這台電腦若已經有以其他方式安裝的 rclinc，先以 `command -v rclinc` 確認執行的是哪一個。
-
-5. 都成功之後，把 INSTALL.md 中 Homebrew 的 (*) 拿掉。
+2. 提交並推送到 `main`。**推送之後，使用者的 `brew upgrade` 就會看到新版本，** 所以要在 release 完成之後才做。
+3. 等 CI 的「formula with the released version」成功。失敗時先還原 formula 並推送，再找原因。
 
 ### CI 如何檢查 formula
 
@@ -265,14 +239,12 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 | 工作 | 做什麼 |
 | --- | --- |
 | is there a version to install | 看 formula 有沒有指向一個存在的 `vX.Y.Z` 標籤。沒有時留下警告，說明原因 |
-| formula with the released version | 在執行機器上建立臨時的 tap，執行 `brew install`、`brew test`、`brew audit --strict`，並比對 `rclinc --version`。沒有可安裝的版本時顯示 **skipped，這不算通過** |
-| formula with the source code of this commit | 相同，但改用這個 commit 的原始碼。它能發現 formula 本身的錯誤，不能證明使用者下載得到正式版 |
-
-做完上面第 2 步並推送之後，第二個工作才會真的執行。請看到它成功，再做第 3 步。
+| formula with the released version | 照 INSTALL.md 的方式，從 GitHub 加入這個 repository 作為 tap，執行 `brew install`、`brew test`、`brew audit --strict`，並比對 `rclinc --version`。沒有可安裝的版本時顯示 **skipped，這不算通過** |
+| formula with the source code of this commit | 相同，但使用臨時的 tap 與這個 commit 的原始碼。它能發現 formula 本身的錯誤，不能證明使用者下載得到正式版 |
 
 ## 介紹頁
 
-`site/` 是兩頁沒有建置步驟的 HTML 與 CSS，不載入任何外部的東西。`main` 上的 `site/` 有改變時，`.github/workflows/pages.yml` 會發佈它，而且只發佈這個目錄，`docs/` 不會公開成網站。**它還沒有執行過。**
+`site/` 是兩頁沒有建置步驟的 HTML 與 CSS，不載入任何外部的東西。`main` 上的 `site/` 有改變時，`.github/workflows/pages.yml` 會發佈它，而且只發佈這個目錄，`docs/` 不會公開成網站。2026-12-29 第一次發佈在 <https://vito-lin-dev.github.io/rclinc/>。
 
 1. **先啟用 Pages，否則這個工作會失敗：** GitHub 上的 Settings → Pages → Source 選「GitHub Actions」。
 2. 把 `site/` 合併進 `main`。如果合併時還沒有啟用，啟用之後在 Actions 頁面選「Site」→「Run workflow」，分支選 `main`。
@@ -291,5 +263,5 @@ scripts/check-site.py
 
 1. 更改 `Cargo.toml` 與 `crates/rclinc-gui/Cargo.toml` 的版本，兩者必須相同，`CHANGELOG.md` 加上一節。`0.1` 到 `0.2` 才可以改變協定或 `state` 的格式，見 CHANGELOG 開頭。
 2. `state` 的格式有改變時，先以舊版產生夾具：`scripts/make-state-fixture.sh`。
-3. 重複第 1 到 3 節，再執行 `scripts/update-formula.sh <標籤>`，等 CI 的「formula with the released version」成功，把 formula 複製到 tap。
+3. 重複第 1 到 3 節，再執行 `scripts/update-formula.sh <標籤>`，推送，並等 CI 的「formula with the released version」成功。
 4. **發佈正式版的那一刻，使用者就會開始收到更新提醒**（從 0.1.1 起，每天最多查一次）。提醒的按鈕開啟 Releases 頁面的最新版，所以安裝檔要齊全才能發佈。候選版是 pre-release，不會觸發提醒。0.1.0 沒有這個功能，要在 release 的說明中請那些使用者手動更新一次。

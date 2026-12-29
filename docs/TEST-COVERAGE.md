@@ -110,7 +110,7 @@ GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行�
 
 ### Homebrew 與介紹頁
 
-- Homebrew formula 由 `scripts/test-formula.sh` 在 macOS 的 CI 測試，只在 formula 或它的腳本改變時執行。還沒有正式版時，只以該 commit 的原始碼試裝，正式版的部分顯示為 skipped。
+- Homebrew formula 由 `scripts/test-formula.sh` 在 macOS 的 CI 測試，只在 formula 或它的腳本改變時執行。它照使用者的方式從 GitHub 加入 tap 並安裝正式版，另外以該 commit 的原始碼試裝一次。formula 沒有指向正式版時，前者顯示為 skipped。
 - `scripts/check-site.py` 檢查 `site/`，由 `scripts/test-scripts.sh` 在 macOS 與 Linux 的 CI 執行，並確認它找得出 11 種錯誤。
 
 ### 安裝檔

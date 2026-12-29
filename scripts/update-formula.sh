@@ -4,12 +4,12 @@
 # Usage: scripts/update-formula.sh <tag> [archive]
 #
 # Downloads the source code of the tag from GitHub to compute its checksum, or takes the
-# given archive instead. Changes packaging/homebrew/rclinc.rb and nothing else.
+# given archive instead. Changes Formula/rclinc.rb and nothing else.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 tag=${1:?usage: scripts/update-formula.sh <tag> [archive]}
-formula=packaging/homebrew/rclinc.rb
+formula=Formula/rclinc.rb
 if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "$tag is no tag of a version, such as v0.1.0" >&2
     exit 1

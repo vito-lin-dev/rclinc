@@ -5,7 +5,7 @@ on:
   push:
     branches: ['**']
     paths:
-      - packaging/homebrew/**
+      - Formula/**
       - scripts/test-formula.sh
       - scripts/update-formula.sh
       - .github/workflows/homebrew.yml

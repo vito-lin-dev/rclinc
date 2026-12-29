@@ -1,4 +1,5 @@
-# Builds rclinc on your computer. Belongs into the directory Formula of a tap.
+# Builds rclinc on your computer. Homebrew looks for it in this directory, because this
+# repository is its own tap; docs/INSTALL.md has the commands.
 #
 # `scripts/update-formula.sh <tag>` adds the address and checksum of a version below
 # `homepage`. Until then, only `brew install --HEAD` works.
