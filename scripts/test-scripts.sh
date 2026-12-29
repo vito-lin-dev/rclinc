@@ -83,7 +83,7 @@ git init -q source
 grep -q 'installs v1.20.3, but there is no such tag' said || fail "no reason: $(cat said)"
 git -C source tag v1.20.3
 [ "$(source/scripts/test-formula.sh look)" = v1.20.3 ] || fail "the version is not found"
-printf '%s\n' "$original" > source/packaging/homebrew/rclinc.rb
+grep -v -e '^  url "' -e '^  sha256 "' <<< "$original" > source/packaging/homebrew/rclinc.rb
 ! source/scripts/test-formula.sh look > said 2>&1 || fail "a formula without a version has one"
 grep -q 'names no version yet' said || fail "no reason: $(cat said)"
 ! GITHUB_ACTIONS= source/scripts/test-formula.sh release > /dev/null 2>&1 ||
