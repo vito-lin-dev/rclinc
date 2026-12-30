@@ -55,7 +55,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             screen=(xvfb-run --auto-servernum --server-args='-screen 0 1280x1024x24 -noreset')
           fi
-          "${screen[@]}" cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
+          "${screen[@]}" cargo test -p rclinc-clipboard --test real_clipboard --test real_images --locked -- --ignored --nocapture
       # Sets up a service for the user of this machine and removes it again.
       - name: Real service
         if: ${{ !cancelled() }}
@@ -76,6 +76,20 @@ jobs:
       - name: GNOME Shell extension
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: scripts/check-extension.sh
+
+  # The clipboard of macOS once more, on a kind of machine that is there sooner than the one above.
+  clipboard:
+    name: clipboard (macos-15-intel)
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Real clipboard
+        env:
+          RCLINC_REAL_CLIPBOARD: 1
+        run: cargo test -p rclinc-clipboard --test real_clipboard --test real_images --locked -- --ignored --nocapture
 
   # Whether this version still understands a released one, which others may keep for a long
   # time. docs/RELEASING.md says when to change the tag.

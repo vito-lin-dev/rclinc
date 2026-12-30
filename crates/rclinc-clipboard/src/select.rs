@@ -1,7 +1,7 @@
 //! Chooses and opens a backend.
 
 use crate::{BackendStatus, ClipboardBackend, Done, Health, NoClipboard, OnChange, WriteError};
-use rclinc_core::ClipText;
+use rclinc_core::{ClipText, Image};
 
 /// The available kinds of backends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +27,8 @@ pub struct BackendOptions {
     pub kind: Option<BackendKind>,
     /// Keep written texts out of the Windows clipboard history.
     pub exclude_from_windows_history: bool,
+    /// Read and write images as well, where that is possible.
+    pub images: bool,
 }
 
 /// Opens the backend to use on this machine.
@@ -74,6 +76,14 @@ struct Fallback {
 impl ClipboardBackend for Fallback {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
         self.backend.write(text)
+    }
+
+    fn handles_images(&self) -> bool {
+        self.backend.handles_images()
+    }
+
+    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+        self.backend.write_image(image)
     }
 
     fn settle(&self, done: Done) {
@@ -133,11 +143,9 @@ fn open_one(
         #[cfg(target_os = "linux")]
         BackendKind::Gnome => crate::gnome::open(on_change.clone()),
         #[cfg(target_os = "macos")]
-        BackendKind::Macos => crate::macos::open(on_change.clone()),
+        BackendKind::Macos => crate::macos::open(on_change.clone(), options.images),
         #[cfg(windows)]
-        BackendKind::Windows => {
-            crate::windows::open(on_change.clone(), options.exclude_from_windows_history)
-        }
+        BackendKind::Windows => crate::windows::open(on_change.clone(), options),
         kind => Err(format!("the {kind:?} backend is not available here")),
     }
 }
@@ -167,10 +175,10 @@ fn linux_candidates(variable: impl Fn(&str) -> Option<String>) -> Vec<BackendKin
 
 #[cfg(test)]
 mod tests {
-    use rclinc_core::Sensitivity;
+    use rclinc_core::{ImageData, Sensitivity};
 
     use super::*;
-    use crate::ClipboardChange;
+    use crate::{ClipboardChange, CopiedImage};
 
     fn candidates(variables: &[(&str, &str)]) -> Vec<BackendKind> {
         linux_candidates(|name| {
@@ -244,6 +252,14 @@ mod tests {
             BackendKind::Gnome => Err("no extension".to_owned()),
             _ => Ok(clipboard.backend(on_change.clone())),
         });
+        assert!(backend.handles_images());
+        let image = CopiedImage::from_png(ImageData::new(Vec::new()));
+        assert_eq!(image, None, "not a file at all");
+        let png = rclinc_image::encode(2, 1, false, |_, _| Ok(())).unwrap();
+        backend.write_image(&Image::png(2, 1, png)).unwrap();
+        assert_eq!(clipboard.image_writes().len(), 1);
+        reports.try_iter().count();
+
         clipboard.copy_unnoticed("private", Sensitivity::NotSensitive);
         let (done, settled) = std::sync::mpsc::channel();
         backend.settle(Box::new(move || done.send(()).unwrap()));

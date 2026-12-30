@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use rclinc_core::ClipText;
+use rclinc_core::{ClipText, Image};
 
 use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError};
 
@@ -29,6 +29,16 @@ pub(crate) trait Platform {
     /// Replaces the content.
     fn write(&mut self, text: &ClipText) -> Result<(), String>;
 
+    /// Whether [`Platform::write_image`] works and images are reported.
+    fn handles_images(&self) -> bool {
+        false
+    }
+
+    /// Replaces the content by an image.
+    fn write_image(&mut self, _image: &Image) -> Result<(), String> {
+        Err("it does not take images".to_owned())
+    }
+
     /// Current health.
     fn health(&self) -> Health;
 }
@@ -36,6 +46,7 @@ pub(crate) trait Platform {
 /// What the thread is asked to do between its checks.
 enum Job {
     Write(ClipText),
+    WriteImage(Image),
     /// Check right now, then call this.
     Settle(Done),
 }
@@ -44,6 +55,7 @@ struct WorkerBackend {
     name: &'static str,
     jobs: Sender<Job>,
     health: Arc<Mutex<Health>>,
+    handles_images: bool,
 }
 
 /// Opens a platform on a new thread and starts watching it. Whatever is in the
@@ -77,11 +89,12 @@ pub(crate) fn start<P: Platform>(
         platform.changed();
         let mut write_problem = None;
         publish(&platform, &write_problem);
-        let _ = opened.send(Ok(()));
+        let _ = opened.send(Ok(platform.handles_images()));
         loop {
             let mut done = None;
             match incoming.recv_timeout(interval) {
                 Ok(Job::Write(text)) => write_problem = platform.write(&text).err(),
+                Ok(Job::WriteImage(image)) => write_problem = platform.write_image(&image).err(),
                 Ok(Job::Settle(call)) => done = Some(call),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -109,17 +122,32 @@ pub(crate) fn start<P: Platform>(
         .name(format!("clipboard-{name}"))
         .spawn(run)
         .map_err(|error| format!("cannot start the {name} thread: {error}"))?;
-    result
+    let handles_images = result
         .recv()
         .unwrap_or_else(|_| Err("the clipboard thread crashed".to_owned()))
         .map_err(|problem| format!("{name}: {problem}"))?;
-    Ok(Box::new(WorkerBackend { name, jobs, health }))
+    Ok(Box::new(WorkerBackend {
+        name,
+        jobs,
+        health,
+        handles_images,
+    }))
 }
 
 impl ClipboardBackend for WorkerBackend {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
         self.jobs
             .send(Job::Write(text.clone()))
+            .map_err(|_| WriteError("the clipboard thread has ended".to_owned()))
+    }
+
+    fn handles_images(&self) -> bool {
+        self.handles_images
+    }
+
+    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+        self.jobs
+            .send(Job::WriteImage(image.clone()))
             .map_err(|_| WriteError("the clipboard thread has ended".to_owned()))
     }
 

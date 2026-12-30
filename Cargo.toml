@@ -43,8 +43,8 @@ interprocess = { version = "2.4", features = ["tokio"] }
 iroh = "1.7"
 iroh-mdns-address-lookup = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImageRep", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSString"] }
 png = "0.18"
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 proptest = "1.12"

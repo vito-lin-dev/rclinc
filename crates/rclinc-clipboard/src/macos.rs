@@ -7,19 +7,38 @@
 //! pasteboard on its own initiative. `accessBehavior` tells what it will do.
 //! After a refused read nothing is read again until the user allows it.
 
-use objc2::{rc::Retained, runtime::NSObjectProtocol, sel};
-use objc2_app_kit::{NSPasteboard, NSPasteboardAccessBehavior};
-use objc2_foundation::NSString;
-use rclinc_core::{ClipText, Sensitivity};
+use objc2::{
+    rc::{Retained, autoreleasepool},
+    runtime::NSObjectProtocol,
+    sel,
+};
+use objc2_app_kit::{
+    NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardAccessBehavior,
+};
+use objc2_foundation::{NSData, NSDictionary, NSString};
+use rclinc_core::{
+    ClipText, Image, ImageData, ImageFormat, ImageInfo, MAX_IMAGE_BYTES, Sensitivity,
+};
+use rclinc_image::ImageError;
 
 use crate::{
-    ClipboardBackend, ClipboardChange, Health, OnChange,
-    testing::Marking,
+    ClipboardBackend, ClipboardChange, CopiedImage, Health, OnChange,
+    testing::{ImageKind, Marking},
     worker::{self, CHECK_INTERVAL, Platform},
 };
 
 /// Value of `NSPasteboardTypeString`.
 const TEXT_TYPE: &str = "public.utf8-plain-text";
+
+/// Value of `NSPasteboardTypePNG`.
+const PNG_TYPE: &str = "public.png";
+
+/// Value of `NSPasteboardTypeTIFF`. Most programs of the system only copy this one.
+const TIFF_TYPE: &str = "public.tiff";
+
+/// Value of `NSPasteboardTypeFileURL`. The Finder adds the name of the file as a text, and its
+/// icon as an image.
+const FILE_TYPE: &str = "public.file-url";
 
 /// Markers from <https://nspasteboard.org> for content that must not be
 /// recorded.
@@ -32,13 +51,14 @@ const SENSITIVE_TYPES: [&str; 3] = [
 const ACCESS_HINT: &str = "macOS does not let rclinc read the clipboard; allow it in System \
                            Settings under Privacy & Security, Paste from Other Apps";
 
-pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, String> {
-    let open = || {
+pub(crate) fn open(on_change: OnChange, images: bool) -> Result<Box<dyn ClipboardBackend>, String> {
+    let open = move || {
         Ok(Pasteboard {
             pasteboard: NSPasteboard::generalPasteboard(),
             seen: 0,
             own_write: None,
             refused: false,
+            images,
         })
     };
     worker::start("macos", CHECK_INTERVAL, open, on_change)
@@ -63,33 +83,113 @@ pub(crate) fn copy_like_others(text: &str, marking: Marking) -> Result<(), Strin
     }
 }
 
+/// Copies an image the way other programs do, together with a text if there is one.
+pub(crate) fn copy_image_like_others(
+    png: &[u8],
+    kind: ImageKind,
+    marking: Marking,
+    text: Option<&str>,
+) -> Result<(), String> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let png = NSData::with_bytes(png);
+    let (data, name) = match kind {
+        ImageKind::Png => (Some(png), PNG_TYPE),
+        ImageKind::Native => {
+            let image = NSBitmapImageRep::imageRepWithData(&png);
+            (
+                image.and_then(|image| image.TIFFRepresentation()),
+                TIFF_TYPE,
+            )
+        }
+    };
+    pasteboard.clearContents();
+    if marking == Marking::Sensitive {
+        let marker = NSString::from_str(SENSITIVE_TYPES[0]);
+        pasteboard.setString_forType(&NSString::from_str(""), &marker);
+    }
+    if let Some(text) = text {
+        pasteboard.setString_forType(&NSString::from_str(text), &NSString::from_str(TEXT_TYPE));
+    }
+    if data.is_some() && pasteboard.setData_forType(data.as_deref(), &NSString::from_str(name)) {
+        Ok(())
+    } else {
+        Err("the pasteboard refused the image".to_owned())
+    }
+}
+
+/// Our last write.
+enum OwnWrite {
+    Text(ClipText),
+    Image,
+}
+
 struct Pasteboard {
     pasteboard: Retained<NSPasteboard>,
     /// Change count at the last check.
     seen: isize,
     /// Our last write and the change count it led to.
-    own_write: Option<(isize, ClipText)>,
+    own_write: Option<(isize, OwnWrite)>,
     /// A read came back empty although there was text.
     refused: bool,
+    /// Whether to look at images.
+    images: bool,
 }
 
 /// What a list of pasteboard types means for us.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
-    NoText,
+    Nothing,
     Sensitive,
-    Readable,
+    Text,
+    /// Only an image, in these types.
+    Image(Vec<&'static str>),
 }
 
-fn judge(types: &[String]) -> Verdict {
+fn judge(types: &[String], images: bool) -> Verdict {
     let has = |name: &str| types.iter().any(|kind| kind == name);
     if SENSITIVE_TYPES.into_iter().any(has) {
         Verdict::Sensitive
+    } else if images && has(FILE_TYPE) {
+        Verdict::Nothing
     } else if has(TEXT_TYPE) {
-        Verdict::Readable
+        Verdict::Text
+    } else if images && (has(PNG_TYPE) || has(TIFF_TYPE)) {
+        Verdict::Image(
+            [PNG_TYPE, TIFF_TYPE]
+                .into_iter()
+                .filter(|it| has(it))
+                .collect(),
+        )
     } else {
-        Verdict::NoText
+        Verdict::Nothing
     }
+}
+
+/// Turns an image in any format of the system into a PNG file.
+fn convert(data: &NSData) -> Result<ImageData, ImageError> {
+    let image = NSBitmapImageRep::imageRepWithData(data).ok_or(ImageError::Damaged)?;
+    let side = |pixels| u32::try_from(pixels).map_err(|_| ImageError::Damaged);
+    let info = ImageInfo {
+        format: ImageFormat::Png,
+        width: side(image.pixelsWide())?,
+        height: side(image.pixelsHigh())?,
+        bytes: 1,
+    };
+    info.check().map_err(|_| ImageError::TooLarge)?;
+    let properties = NSDictionary::new();
+    // SAFETY: the dictionary is empty, so it holds no value of a wrong type.
+    let png = unsafe {
+        image.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)
+    };
+    let png = png.ok_or(ImageError::Damaged)?;
+    read_png(&png)
+}
+
+fn read_png(data: &NSData) -> Result<ImageData, ImageError> {
+    if data.len() > MAX_IMAGE_BYTES {
+        return Err(ImageError::TooLarge);
+    }
+    Ok(ImageData::new(data.to_vec()))
 }
 
 impl Pasteboard {
@@ -112,6 +212,88 @@ impl Pasteboard {
             types.iter().map(|kind| kind.to_string()).collect()
         })
     }
+
+    /// Reads an image in the first of these types that has a valid one. An error means that there
+    /// was nothing to read.
+    fn read_image(&self, types: &[&str]) -> Result<Option<CopiedImage>, ()> {
+        let mut was_there = false;
+        for kind in types {
+            let Some(data) = self.pasteboard.dataForType(&NSString::from_str(kind)) else {
+                continue;
+            };
+            was_there = true;
+            let png = if *kind == PNG_TYPE {
+                read_png(&data)
+            } else {
+                convert(&data)
+            };
+            drop(data);
+            if let Some(image) = CopiedImage::from_result(png) {
+                return Ok(Some(image));
+            }
+        }
+        if was_there { Ok(None) } else { Err(()) }
+    }
+
+    fn read_content(&mut self) -> Option<ClipboardChange> {
+        let own_write = self
+            .own_write
+            .take()
+            .filter(|(count, _)| *count == self.seen);
+        match own_write {
+            Some((_, OwnWrite::Text(text))) => {
+                return Some(ClipboardChange {
+                    text,
+                    image: None,
+                    sensitivity: Sensitivity::NotSensitive,
+                });
+            }
+            Some((_, OwnWrite::Image)) => return None,
+            None => {}
+        }
+        let verdict = judge(&self.types(), self.images);
+        match verdict {
+            Verdict::Nothing => return None,
+            // Decided from the types alone; the content is not read.
+            Verdict::Sensitive => {
+                return Some(ClipboardChange {
+                    text: ClipText::new(""),
+                    image: None,
+                    sensitivity: Sensitivity::Sensitive,
+                });
+            }
+            Verdict::Text | Verdict::Image(_) => {}
+        }
+        match self.access() {
+            Some(true) => self.refused = false,
+            Some(false) => return None,
+            None if self.refused => return None,
+            None => {}
+        }
+        let read = match verdict {
+            Verdict::Image(types) => self.read_image(&types).map(|image| {
+                // Not a valid one, or none that can be converted.
+                image.map(CopiedImage::into_change)
+            }),
+            _ => {
+                let text = NSString::from_str(TEXT_TYPE);
+                let text = self.pasteboard.stringForType(&text);
+                let change = |text: Retained<NSString>| ClipboardChange {
+                    text: ClipText::new(text.to_string()),
+                    image: None,
+                    sensitivity: Sensitivity::NotSensitive,
+                };
+                text.map(|text| Some(change(text))).ok_or(())
+            }
+        };
+        if self.pasteboard.changeCount() != self.seen {
+            // Replaced in between: the content may not belong to the types that
+            // were checked. The next check picks up the new content.
+            return None;
+        }
+        self.refused |= read.is_err();
+        read.ok().flatten()
+    }
 }
 
 impl Platform for Pasteboard {
@@ -121,50 +303,8 @@ impl Platform for Pasteboard {
     }
 
     fn read(&mut self) -> Option<ClipboardChange> {
-        if let Some((count, text)) = self.own_write.take()
-            && count == self.seen
-        {
-            return Some(ClipboardChange {
-                text,
-                image: None,
-                sensitivity: Sensitivity::NotSensitive,
-            });
-        }
-        match judge(&self.types()) {
-            Verdict::NoText => return None,
-            // Decided from the types alone; the content is not read.
-            Verdict::Sensitive => {
-                return Some(ClipboardChange {
-                    text: ClipText::new(""),
-                    image: None,
-                    sensitivity: Sensitivity::Sensitive,
-                });
-            }
-            Verdict::Readable => {}
-        }
-        match self.access() {
-            Some(true) => self.refused = false,
-            Some(false) => return None,
-            None if self.refused => return None,
-            None => {}
-        }
-        let text = self
-            .pasteboard
-            .stringForType(&NSString::from_str(TEXT_TYPE));
-        if self.pasteboard.changeCount() != self.seen {
-            // Replaced in between: the text may not belong to the types that
-            // were checked. The next check picks up the new content.
-            return None;
-        }
-        let Some(text) = text else {
-            self.refused = true;
-            return None;
-        };
-        Some(ClipboardChange {
-            text: ClipText::new(text.to_string()),
-            image: None,
-            sensitivity: Sensitivity::NotSensitive,
-        })
+        // This thread has no other one, and images would stay in memory forever.
+        autoreleasepool(|_| self.read_content())
     }
 
     fn write(&mut self, text: &ClipText) -> Result<(), String> {
@@ -174,8 +314,26 @@ impl Platform for Pasteboard {
         if !self.pasteboard.setString_forType(&string, &kind) {
             return Err("the pasteboard refused the text".to_owned());
         }
-        self.own_write = Some((self.pasteboard.changeCount(), text.clone()));
+        let own = OwnWrite::Text(text.clone());
+        self.own_write = Some((self.pasteboard.changeCount(), own));
         Ok(())
+    }
+
+    fn handles_images(&self) -> bool {
+        self.images
+    }
+
+    fn write_image(&mut self, image: &Image) -> Result<(), String> {
+        autoreleasepool(|_| {
+            let data = NSData::with_bytes(image.data().as_bytes());
+            self.pasteboard.clearContents();
+            let kind = NSString::from_str(PNG_TYPE);
+            if !self.pasteboard.setData_forType(Some(&data), &kind) {
+                return Err("the pasteboard refused the image".to_owned());
+            }
+            self.own_write = Some((self.pasteboard.changeCount(), OwnWrite::Image));
+            Ok(())
+        })
     }
 
     fn health(&self) -> Health {
@@ -191,25 +349,90 @@ impl Platform for Pasteboard {
 mod tests {
     use super::*;
 
-    fn judge_types(types: &[&str]) -> Verdict {
-        judge(&types.iter().map(|&t| t.to_owned()).collect::<Vec<_>>())
+    fn judge_types(types: &[&str], images: bool) -> Verdict {
+        let types: Vec<_> = types.iter().map(|&t| t.to_owned()).collect();
+        judge(&types, images)
     }
 
     #[test]
     fn markers_win_over_text() {
-        assert_eq!(judge_types(&[]), Verdict::NoText);
-        assert_eq!(judge_types(&["public.png"]), Verdict::NoText);
-        assert_eq!(judge_types(&["public.html", TEXT_TYPE]), Verdict::Readable);
-        for marker in SENSITIVE_TYPES {
-            assert_eq!(judge_types(&[TEXT_TYPE, marker]), Verdict::Sensitive);
+        for images in [false, true] {
+            assert_eq!(judge_types(&[], images), Verdict::Nothing);
+            let html = ["public.html", TEXT_TYPE];
+            assert_eq!(judge_types(&html, images), Verdict::Text);
+            for marker in SENSITIVE_TYPES {
+                assert_eq!(
+                    judge_types(&[TEXT_TYPE, marker], images),
+                    Verdict::Sensitive
+                );
+                assert_eq!(judge_types(&[PNG_TYPE, marker], images), Verdict::Sensitive);
+            }
         }
+        assert_eq!(judge_types(&[PNG_TYPE], false), Verdict::Nothing);
     }
 
     #[test]
-    fn the_text_type_is_the_one_appkit_uses() {
-        // SAFETY: reads a constant string that AppKit defines on every
+    fn an_image_only_counts_without_a_text_or_a_file() {
+        let judge = |types: &[&str]| judge_types(types, true);
+        let both = Verdict::Image(vec![PNG_TYPE, TIFF_TYPE]);
+        assert_eq!(judge(&[TIFF_TYPE, PNG_TYPE]), both, "PNG goes first");
+        assert_eq!(judge(&[TIFF_TYPE]), Verdict::Image(vec![TIFF_TYPE]));
+        assert_eq!(judge(&[TIFF_TYPE, TEXT_TYPE]), Verdict::Text);
+        assert_eq!(judge(&["public.jpeg"]), Verdict::Nothing);
+        assert_eq!(judge(&[FILE_TYPE, TEXT_TYPE, TIFF_TYPE]), Verdict::Nothing);
+    }
+
+    #[test]
+    fn the_types_are_those_appkit_uses() {
+        // SAFETY: reads constant strings that AppKit defines on every
         // supported version of macOS. This does not touch the pasteboard.
-        let constant = unsafe { objc2_app_kit::NSPasteboardTypeString };
-        assert_eq!(constant.to_string(), TEXT_TYPE);
+        let constants = unsafe {
+            [
+                objc2_app_kit::NSPasteboardTypeString,
+                objc2_app_kit::NSPasteboardTypePNG,
+                objc2_app_kit::NSPasteboardTypeTIFF,
+                objc2_app_kit::NSPasteboardTypeFileURL,
+            ]
+        };
+        let names = constants.map(|constant| constant.to_string());
+        assert_eq!(names, [TEXT_TYPE, PNG_TYPE, TIFF_TYPE, FILE_TYPE]);
+    }
+
+    /// The system converts without the pasteboard, so this can run anywhere.
+    #[test]
+    fn a_converted_image_looks_the_same() {
+        for has_alpha in [false, true] {
+            let png = rclinc_image::encode(30, 20, has_alpha, |y, row| {
+                let size = if has_alpha { 4 } else { 3 };
+                for (x, pixel) in row.chunks_mut(size).enumerate() {
+                    // Colours change if they are partly transparent.
+                    let alpha = if (x + y as usize).is_multiple_of(3) {
+                        0
+                    } else {
+                        255
+                    };
+                    let level = |value: usize| {
+                        if has_alpha && alpha == 0 {
+                            0
+                        } else {
+                            value as u8
+                        }
+                    };
+                    let color = [level(x * 8), level(y as usize * 12), level(x ^ 77), alpha];
+                    pixel.copy_from_slice(&color[..size]);
+                }
+                Ok(())
+            });
+            let png = png.unwrap();
+            let image = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(png.as_bytes()));
+            let tiff = image.unwrap().TIFFRepresentation().unwrap();
+            let converted = convert(&tiff).unwrap();
+            let look = |png: &ImageData| rclinc_image::check(png.as_bytes()).unwrap();
+            assert_eq!(look(&converted), look(&png), "alpha: {has_alpha}");
+        }
+        assert_eq!(
+            convert(&NSData::with_bytes(b"no image")),
+            Err(ImageError::Damaged)
+        );
     }
 }

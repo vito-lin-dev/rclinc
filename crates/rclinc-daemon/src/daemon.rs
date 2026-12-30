@@ -654,9 +654,7 @@ impl Running {
                 let image = self.images.known(image, fingerprint, &self.engine);
                 Input::ImageCopied { image, sensitivity }
             }
-            Some(CopiedImage::TooLarge | CopiedImage::Sensitive) => {
-                Input::LargeImageCopied { sensitivity }
-            }
+            Some(CopiedImage::TooLarge) => Input::LargeImageCopied { sensitivity },
         };
         let actions = self.engine.handle(input);
         self.perform(actions)

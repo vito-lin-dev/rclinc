@@ -12,6 +12,30 @@ pub enum Marking {
     FormatsHidden,
 }
 
+/// The format in which a program copies an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageKind {
+    /// A PNG file.
+    Png,
+    /// What programs of the system prefer: TIFF on macOS and a bitmap on Windows.
+    Native,
+}
+
+/// Puts a PNG file into the real clipboard the way another program would, together with a text if
+/// there is one. **This replaces the user's clipboard.**
+#[cfg(any(target_os = "macos", windows))]
+pub fn copy_image(
+    png: &[u8],
+    kind: ImageKind,
+    marking: Marking,
+    text: Option<&str>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::copy_image_like_others(png, kind, marking, text);
+    #[cfg(windows)]
+    return crate::windows::copy_image_like_others(png, kind, marking, text);
+}
+
 /// The text of another program in the clipboard. On X11 it is gone once this is
 /// dropped.
 #[must_use]

@@ -64,10 +64,14 @@ impl MockClipboard {
 
     /// The user copies an image. Files that are not valid are ignored, as on every platform.
     pub fn copy_image(&self, png: ImageData, sensitivity: Sensitivity) {
-        let image = match sensitivity {
-            Sensitivity::Sensitive => Some(CopiedImage::Sensitive),
-            _ => CopiedImage::from_png(png),
-        };
+        if sensitivity == Sensitivity::Sensitive {
+            return self.report(ClipboardChange {
+                text: ClipText::new(""),
+                image: None,
+                sensitivity,
+            });
+        }
+        let image = CopiedImage::from_png(png);
         if let Some(CopiedImage::Read { image, .. }) = &image {
             self.0.content.send_replace(None);
             self.0.image.send_replace(Some(image.clone()));

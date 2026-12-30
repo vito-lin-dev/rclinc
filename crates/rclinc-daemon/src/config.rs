@@ -244,6 +244,8 @@ impl Config {
         BackendOptions {
             kind: self.clipboard.backend.0,
             exclude_from_windows_history: self.windows.exclude_from_history,
+            // Not until every platform can do it.
+            images: false,
         }
     }
 }

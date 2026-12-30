@@ -30,7 +30,7 @@ mod worker;
 pub use mock::MockClipboard;
 use std::sync::Arc;
 
-use rclinc_core::{ClipText, Image, ImageData, MAX_IMAGE_BYTES, Sensitivity};
+use rclinc_core::{ClipText, Image, ImageData, Sensitivity};
 use rclinc_image::{Fingerprint, ImageError};
 pub use select::{BackendKind, BackendOptions, open};
 use serde::{Deserialize, Serialize};
@@ -39,8 +39,8 @@ use thiserror::Error;
 /// A change of the local clipboard. It is about a text, unless there is only an image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardChange {
-    /// The new text. Backends leave it empty if it is sensitive and they can
-    /// tell without reading it.
+    /// The new text. Backends leave it empty if the content is sensitive and they can
+    /// tell without reading it, whatever it is.
     pub text: ClipText,
     /// The new image, if the change is about one.
     pub image: Option<CopiedImage>,
@@ -60,26 +60,40 @@ pub enum CopiedImage {
     },
     /// It exceeds the limits, so it was not read, or not to the end.
     TooLarge,
-    /// It is sensitive, so it was not read.
-    Sensitive,
 }
 
 impl CopiedImage {
     /// Checks a PNG file from the clipboard. `None` if it is not a valid one.
     pub fn from_png(data: ImageData) -> Option<Self> {
-        if data.len() > MAX_IMAGE_BYTES {
-            return Some(Self::TooLarge);
-        }
-        match rclinc_image::check(data.as_bytes()) {
-            Ok(checked) => Some(Self::Read {
-                image: Image::png(checked.width, checked.height, data),
+        Self::from_result(Ok(data))
+    }
+
+    /// The same after a conversion, which may have failed.
+    fn from_result(png: Result<ImageData, ImageError>) -> Option<Self> {
+        let read = png.and_then(|png| {
+            let checked = rclinc_image::check(png.as_bytes())?;
+            Ok(Self::Read {
+                image: Image::png(checked.width, checked.height, png),
                 fingerprint: checked.fingerprint,
-            }),
+            })
+        });
+        match read {
+            Ok(read) => Some(read),
             Err(ImageError::TooLarge) => Some(Self::TooLarge),
             Err(error) => {
                 tracing::debug!("ignored a copied image: {error}");
                 None
             }
+        }
+    }
+
+    /// The report about it.
+    #[cfg(any(target_os = "macos", windows))]
+    fn into_change(self) -> ClipboardChange {
+        ClipboardChange {
+            text: ClipText::new(""),
+            image: Some(self),
+            sensitivity: Sensitivity::NotSensitive,
         }
     }
 }

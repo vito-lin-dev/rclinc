@@ -14,18 +14,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rclinc_core::{ClipText, Sensitivity};
+use rclinc_core::{ClipText, Image, ImageData, MAX_IMAGE_BYTES, Sensitivity};
+use rclinc_image::{
+    ImageError,
+    dib::{Bitmap, v5_length, write_v5},
+};
 use windows_sys::Win32::{
     Foundation::{GlobalFree, HANDLE, HWND},
     System::{
         DataExchange::{
-            AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
-            GetClipboardSequenceNumber, IsClipboardFormatAvailable, OpenClipboard,
-            RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
+            AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats,
+            GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+            OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener,
+            SetClipboardData,
         },
         LibraryLoader::GetModuleHandleW,
-        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
-        Ole::CF_UNICODETEXT,
+        Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+        Ole::{CF_DIB, CF_DIBV5, CF_HDROP, CF_UNICODETEXT},
     },
     UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GetMessageW, HWND_MESSAGE, KillTimer, MSG, PostMessageW,
@@ -34,9 +39,10 @@ use windows_sys::Win32::{
 };
 
 use crate::{
-    BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError,
+    BackendOptions, BackendStatus, ClipboardBackend, ClipboardChange, CopiedImage, Done, Health,
+    OnChange, WriteError,
     line_breaks::{OwnWrite, meaning},
-    testing::Marking,
+    testing::{ImageKind, Marking},
 };
 
 /// Another program may hold the clipboard open for a moment.
@@ -61,6 +67,15 @@ const TIMER: usize = 1;
 const WAKE: u32 = WM_APP;
 
 const TEXT_FORMAT: u32 = CF_UNICODETEXT as u32;
+const DIB_FORMAT: u32 = CF_DIB as u32;
+const DIBV5_FORMAT: u32 = CF_DIBV5 as u32;
+const FILES_FORMAT: u32 = CF_HDROP as u32;
+
+/// The name under which browsers and others copy PNG files.
+const PNG_FORMAT: &str = "PNG";
+
+/// How much larger than its content a block of memory may be.
+const SLACK: usize = 64 * 1024;
 
 /// Marks content that clipboard monitors must not process.
 const EXCLUDE_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
@@ -68,6 +83,7 @@ const EXCLUDE_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
 /// What the thread is asked to do.
 enum Job {
     Write(ClipText),
+    WriteImage(Image),
     /// Call this. The request comes after the messages about earlier changes.
     Settle(Done),
 }
@@ -77,17 +93,19 @@ struct WindowsClipboard {
     /// The window handle as a number, since raw pointers cannot be shared.
     window: isize,
     health: Arc<Mutex<Health>>,
+    images: bool,
 }
 
 pub(crate) fn open(
     on_change: OnChange,
-    exclude_from_history: bool,
+    options: &BackendOptions,
 ) -> Result<Box<dyn ClipboardBackend>, String> {
+    let options = *options;
     let (queue, incoming) = channel();
     let (opened, result) = channel();
     let health = Arc::new(Mutex::new(Health::Good));
     let shared_health = health.clone();
-    let run = move || match Listener::new(exclude_from_history) {
+    let run = move || match Listener::new(&options) {
         Ok(mut listener) => {
             let _ = opened.send(Ok(listener.window as isize));
             listener.run(&incoming, &on_change, &shared_health);
@@ -108,6 +126,7 @@ pub(crate) fn open(
         queue,
         window,
         health,
+        images: options.images,
     }))
 }
 
@@ -128,6 +147,18 @@ impl ClipboardBackend for WindowsClipboard {
         }
     }
 
+    fn handles_images(&self) -> bool {
+        self.images
+    }
+
+    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+        if self.queue.send(Job::WriteImage(image.clone())).is_ok() && self.wake() {
+            Ok(())
+        } else {
+            Err(WriteError("the clipboard thread has ended".to_owned()))
+        }
+    }
+
     fn settle(&self, done: Done) {
         match self.queue.send(Job::Settle(done)) {
             Ok(()) => {
@@ -135,7 +166,7 @@ impl ClipboardBackend for WindowsClipboard {
             }
             // Without the thread there will be no more reports.
             Err(SendError(Job::Settle(done))) => done(),
-            Err(SendError(Job::Write(_))) => {}
+            Err(SendError(_)) => {}
         }
     }
 
@@ -165,15 +196,25 @@ struct Formats {
     history: u32,
     /// Zero: keep out of the cloud.
     cloud: u32,
+    /// A PNG file.
+    png: u32,
+}
+
+/// Our last write.
+enum Own {
+    Text(OwnWrite),
+    Image,
 }
 
 struct Listener {
     window: HWND,
     formats: Formats,
     exclude_from_history: bool,
+    /// Whether to look at images.
+    images: bool,
     /// Our last write and the sequence number it led to, as long as nothing else has been
     /// copied since.
-    own_write: Option<(u32, OwnWrite)>,
+    own_write: Option<(u32, Own)>,
     /// When the first change happened that we have not read yet.
     unread_since: Option<Instant>,
 }
@@ -241,6 +282,36 @@ pub(crate) fn copy_like_others(text: &str, marking: Marking) -> Result<(), Strin
     result
 }
 
+/// Copies an image the way other programs do, together with a text if there is one.
+pub(crate) fn copy_image_like_others(
+    png: &[u8],
+    kind: ImageKind,
+    marking: Marking,
+    text: Option<&str>,
+) -> Result<(), String> {
+    let window = create_window()?;
+    let copy = || {
+        let (format, memory) = match kind {
+            ImageKind::Png => (register(PNG_FORMAT)?, Memory::with(png)?),
+            ImageKind::Native => (DIBV5_FORMAT, bitmap(png)?),
+        };
+        let clipboard = OpenedClipboard::open(window)?;
+        clipboard.empty()?;
+        if marking == Marking::Sensitive {
+            clipboard.set(register(EXCLUDE_FORMAT)?, &[0; 4])?;
+        }
+        if let Some(text) = text {
+            let bytes: Vec<u8> = wide(text).into_iter().flat_map(u16::to_ne_bytes).collect();
+            clipboard.set(TEXT_FORMAT, &bytes)?;
+        }
+        clipboard.give(format, memory)
+    };
+    let result = copy();
+    // SAFETY: the window belongs to this thread and is not used afterwards.
+    unsafe { DestroyWindow(window) };
+    result
+}
+
 /// Pastes the way other programs do.
 pub(crate) fn paste_like_others() -> Result<String, String> {
     let window = create_window()?;
@@ -291,17 +362,19 @@ pub(crate) fn copy_in_two_steps(text: &str) -> Result<(), String> {
 }
 
 impl Listener {
-    fn new(exclude_from_history: bool) -> Result<Self, String> {
+    fn new(options: &BackendOptions) -> Result<Self, String> {
         let formats = Formats {
             exclude: register(EXCLUDE_FORMAT)?,
             history: register("CanIncludeInClipboardHistory")?,
             cloud: register("CanUploadToCloudClipboard")?,
+            png: register(PNG_FORMAT)?,
         };
         let window = create_window()?;
         let listener = Self {
             window,
             formats,
-            exclude_from_history,
+            exclude_from_history: options.exclude_from_windows_history,
+            images: options.images,
             own_write: None,
             unread_since: None,
         };
@@ -357,6 +430,7 @@ impl Listener {
             loop {
                 match incoming.try_recv() {
                     Ok(Job::Write(text)) => set_health(self.write(&text).err()),
+                    Ok(Job::WriteImage(image)) => set_health(self.write_image(&image).err()),
                     Ok(Job::Settle(done)) => done(),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return,
@@ -384,17 +458,26 @@ impl Listener {
         if let Some((own, write)) = &own_write
             && *own == sequence
         {
-            let text = write.text().clone();
+            let change = match write {
+                Own::Text(write) => Some(ClipboardChange {
+                    text: write.text().clone(),
+                    image: None,
+                    sensitivity: Sensitivity::NotSensitive,
+                }),
+                Own::Image => None,
+            };
             self.own_write = own_write;
-            return Ok(Some(ClipboardChange {
-                text,
-                image: None,
-                sensitivity: Sensitivity::NotSensitive,
-            }));
+            return Ok(change);
         }
-        if !clipboard.has(TEXT_FORMAT) {
-            return Ok(None);
-        }
+        let image_formats = if clipboard.has(TEXT_FORMAT) {
+            Vec::new()
+        } else {
+            let formats = self.image_formats(&clipboard);
+            if formats.is_empty() {
+                return Ok(None);
+            }
+            formats
+        };
         let is_sensitive = clipboard.has(self.formats.exclude)
             || clipboard.forbids(self.formats.history)
             || clipboard.forbids(self.formats.cloud);
@@ -405,18 +488,114 @@ impl Listener {
                 sensitivity: Sensitivity::Sensitive,
             }));
         }
+        if !image_formats.is_empty() {
+            return self.read_image(clipboard, &image_formats);
+        }
         let bytes = clipboard
             .data(TEXT_FORMAT)
             .ok_or("cannot read the clipboard text")?;
         let read = ClipText::new(decode_text(&bytes));
         // The same content again, for example from a clipboard manager, is no new copy.
-        self.own_write = own_write.filter(|(_, own)| own.is(read.as_str()));
-        let own = self.own_write.as_ref().map(|(_, own)| own);
+        self.own_write = own_write.filter(|(_, own)| match own {
+            Own::Text(own) => own.is(read.as_str()),
+            Own::Image => false,
+        });
+        let own = self.own_write.as_ref().and_then(|(_, own)| match own {
+            Own::Text(own) => Some(own),
+            Own::Image => None,
+        });
         Ok(Some(ClipboardChange {
             text: meaning(read, own),
             image: None,
             sensitivity: Sensitivity::NotSensitive,
         }))
+    }
+
+    /// The formats in which there is an image, the best one first.
+    fn image_formats(&self, clipboard: &OpenedClipboard) -> Vec<u32> {
+        // The Explorer copies files, not what is in them.
+        if !self.images || clipboard.has(FILES_FORMAT) {
+            return Vec::new();
+        }
+        let present = clipboard.formats();
+        let mut formats = Vec::new();
+        formats.extend(
+            present
+                .contains(&self.formats.png)
+                .then_some(self.formats.png),
+        );
+        // Windows makes each of the two from the other one, and lists what it makes last. What the
+        // program itself has copied is the better one.
+        let is_bitmap = |format: &u32| [DIB_FORMAT, DIBV5_FORMAT].contains(format);
+        formats.extend(present.into_iter().filter(is_bitmap));
+        formats
+    }
+
+    /// Reads the first of these formats that has a valid image. Nobody else can use the clipboard
+    /// while it is open, so it is closed before anything is converted.
+    fn read_image(
+        &self,
+        clipboard: OpenedClipboard,
+        formats: &[u32],
+    ) -> Result<Option<ClipboardChange>, String> {
+        let mut clipboard = Some(clipboard);
+        let mut was_there = false;
+        for format in formats {
+            let opened = match clipboard.take() {
+                Some(clipboard) => clipboard,
+                None => OpenedClipboard::open(self.window)?,
+            };
+            let is_png = *format == self.formats.png;
+            let copy = opened.look(*format, |bytes| {
+                if is_png {
+                    if bytes.len() > MAX_IMAGE_BYTES + SLACK {
+                        return Err(ImageError::TooLarge);
+                    }
+                    return Ok(ImageData::new(rclinc_image::trim(bytes).to_vec()));
+                }
+                // This only looks at the header. Large ones are not even copied.
+                Bitmap::new(bytes)?;
+                Ok(ImageData::new(bytes.to_vec()))
+            });
+            drop(opened);
+            let Some(copy) = copy else {
+                continue;
+            };
+            was_there = true;
+            let png = match copy {
+                Ok(bitmap) if !is_png => {
+                    Bitmap::new(bitmap.as_bytes()).and_then(|bitmap| bitmap.to_png())
+                }
+                png => png,
+            };
+            if let Some(image) = CopiedImage::from_result(png) {
+                return Ok(Some(image.into_change()));
+            }
+        }
+        if was_there {
+            Ok(None)
+        } else {
+            Err("cannot read the copied image".to_owned())
+        }
+    }
+
+    fn write_image(&mut self, image: &Image) -> Result<(), String> {
+        // It takes a while to unpack a large image, and nobody else could use the clipboard.
+        let png = image.data().as_bytes();
+        let bitmap = bitmap(png)?;
+        let png = Memory::with(png)?;
+        let clipboard = OpenedClipboard::open(self.window)?;
+        clipboard.empty()?;
+        if self.exclude_from_history {
+            clipboard.set(self.formats.exclude, &[0; 4])?;
+        }
+        clipboard.give(self.formats.png, png)?;
+        clipboard.give(DIBV5_FORMAT, bitmap)?;
+        drop(clipboard);
+        // SAFETY: the function has no preconditions.
+        let sequence = unsafe { GetClipboardSequenceNumber() };
+        self.own_write = Some((sequence, Own::Image));
+        Ok(())
     }
 
     fn write(&mut self, text: &ClipText) -> Result<(), String> {
@@ -434,7 +613,7 @@ impl Listener {
         drop(clipboard);
         // SAFETY: the function has no preconditions.
         let sequence = unsafe { GetClipboardSequenceNumber() };
-        self.own_write = Some((sequence, own));
+        self.own_write = Some((sequence, Own::Text(own)));
         Ok(())
     }
 }
@@ -460,6 +639,61 @@ fn decode_text(bytes: &[u8]) -> String {
     char::decode_utf16(units)
         .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
+}
+
+/// The bitmap for programs that do not know PNG files.
+fn bitmap(png: &[u8]) -> Result<Memory, String> {
+    let (width, height) = rclinc_image::size(png).map_err(|error| error.to_string())?;
+    let mut memory = Memory::new(v5_length(width, height))?;
+    memory
+        .fill(|dib| write_v5(png, dib))?
+        .map_err(|error| error.to_string())?;
+    Ok(memory)
+}
+
+/// A block of memory as the clipboard takes it.
+struct Memory {
+    handle: HANDLE,
+    length: usize,
+}
+
+impl Memory {
+    /// A block full of zeros.
+    fn new(length: usize) -> Result<Self, String> {
+        // SAFETY: the function has no preconditions.
+        let handle: HANDLE = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, length) };
+        if handle.is_null() {
+            return Err("out of memory".to_owned());
+        }
+        Ok(Self { handle, length })
+    }
+
+    fn with(bytes: &[u8]) -> Result<Self, String> {
+        let mut memory = Self::new(bytes.len())?;
+        memory.fill(|block| block.copy_from_slice(bytes))?;
+        Ok(memory)
+    }
+
+    fn fill<T>(&mut self, write: impl FnOnce(&mut [u8]) -> T) -> Result<T, String> {
+        // SAFETY: the block belongs to us, has this length, and was filled with zeros when it
+        // was made. It is locked while the slice exists.
+        unsafe {
+            let pointer = GlobalLock(self.handle).cast::<u8>();
+            if pointer.is_null() {
+                return Err("cannot lock memory".to_owned());
+            }
+            let result = write(slice::from_raw_parts_mut(pointer, self.length));
+            GlobalUnlock(self.handle);
+            Ok(result)
+        }
+    }
+}
+
+impl Drop for Memory {
+    fn drop(&mut self) {
+        // SAFETY: the block belongs to us, see `OpenedClipboard::give`.
+        unsafe { GlobalFree(self.handle) };
+    }
 }
 
 /// Exclusive access to the clipboard until dropped.
@@ -494,8 +728,23 @@ impl OpenedClipboard {
             })
     }
 
+    /// All formats, in the order in which they were put there. Those that Windows can make from
+    /// others come last.
+    fn formats(&self) -> Vec<u32> {
+        let next = |format: &u32| {
+            // SAFETY: the clipboard is open while `self` exists.
+            Some(unsafe { EnumClipboardFormats(*format) }).filter(|format| *format != 0)
+        };
+        std::iter::successors(next(&0), next).collect()
+    }
+
     /// Copies the data stored under `format`, which must be a memory format.
     fn data(&self, format: u32) -> Option<Vec<u8>> {
+        self.look(format, <[u8]>::to_vec)
+    }
+
+    /// Shows the data stored under `format`, which must be a memory format.
+    fn look<T>(&self, format: u32, read: impl FnOnce(&[u8]) -> T) -> Option<T> {
         // SAFETY: the clipboard is open while `self` exists, so the handle stays
         // valid until the end of this function. The formats asked for hold
         // global memory. GlobalSize gives the size of the locked block, and
@@ -509,9 +758,9 @@ impl OpenedClipboard {
             if pointer.is_null() {
                 return None;
             }
-            let bytes = slice::from_raw_parts(pointer, GlobalSize(handle)).to_vec();
+            let result = read(slice::from_raw_parts(pointer, GlobalSize(handle)));
             GlobalUnlock(handle);
-            Some(bytes)
+            Some(result)
         }
     }
 
@@ -524,26 +773,17 @@ impl OpenedClipboard {
     }
 
     fn set(&self, format: u32, bytes: &[u8]) -> Result<(), String> {
-        // SAFETY: the block is allocated with the size that is copied into it
-        // and locked while it is written. SetClipboardData takes ownership if it
-        // succeeds; only if it fails do we free the block.
-        unsafe {
-            let handle: HANDLE = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
-            if handle.is_null() {
-                return Err("out of memory".to_owned());
-            }
-            let pointer = GlobalLock(handle).cast::<u8>();
-            if pointer.is_null() {
-                GlobalFree(handle);
-                return Err("cannot lock memory".to_owned());
-            }
-            pointer.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
-            GlobalUnlock(handle);
-            if SetClipboardData(format, handle).is_null() {
-                GlobalFree(handle);
-                return Err("the clipboard refused the text".to_owned());
-            }
+        self.give(format, Memory::with(bytes)?)
+    }
+
+    /// Lets the clipboard have a block of memory.
+    fn give(&self, format: u32, memory: Memory) -> Result<(), String> {
+        // SAFETY: the clipboard is open while `self` exists, and the block is not locked.
+        // SetClipboardData takes ownership if it succeeds, so it must not be freed then.
+        if unsafe { SetClipboardData(format, memory.handle) }.is_null() {
+            return Err("the clipboard refused the data".to_owned());
         }
+        std::mem::forget(memory);
         Ok(())
     }
 }

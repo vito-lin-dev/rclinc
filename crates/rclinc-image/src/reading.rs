@@ -108,6 +108,27 @@ fn open(png: &[u8]) -> Result<Opened<'_>, ImageError> {
     Ok((decoder, width, height))
 }
 
+/// The file without what follows its last chunk. Memory from the clipboard can be larger than what
+/// is in it.
+pub fn trim(png: &[u8]) -> &[u8] {
+    /// Length of the signature at the beginning.
+    const SIGNATURE: usize = 8;
+    /// Length of everything in a chunk but its data: length, name and checksum.
+    const FRAME: usize = 12;
+    let mut position = SIGNATURE;
+    while let Some((length, rest)) = png.get(position..).and_then(<[u8]>::split_first_chunk) {
+        let Ok(length) = usize::try_from(u32::from_be_bytes(*length)) else {
+            break;
+        };
+        let end = position.saturating_add(length).saturating_add(FRAME);
+        if rest.starts_with(b"IEND") {
+            return png.get(..end).unwrap_or(png);
+        }
+        position = end;
+    }
+    png
+}
+
 /// Width and height according to the header, if they are within the limits. Says nothing about the
 /// rest.
 pub fn size(png: &[u8]) -> Result<(u32, u32), ImageError> {

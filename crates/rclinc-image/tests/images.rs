@@ -297,6 +297,18 @@ fn invariant_s27_a_bomb_does_not_go_off() {
 }
 
 #[test]
+fn what_follows_a_file_is_cut_off() {
+    let file = write(&picture(5, 4, true), true);
+    let file = file.as_bytes();
+    let longer = [file, &[0; 100]].concat();
+    assert_eq!(rclinc_image::trim(&longer), file);
+    // Nothing is found in anything else.
+    for other in [file, &file[..file.len() - 1], &file[..20], &[], &[255; 50]] {
+        assert_eq!(rclinc_image::trim(other), other);
+    }
+}
+
+#[test]
 fn a_file_that_grows_too_large_is_given_up() {
     let mut state = 1_u32;
     let mut rows = 0;
