@@ -16,12 +16,14 @@ mod engine;
 mod event;
 mod hex;
 mod history;
+mod image;
 mod item;
 mod limiter;
 mod membership;
 mod message;
 mod pairing;
 mod record;
+pub mod v2;
 
 pub use address::{ParseAddressError, ParsePeerAddrError, PeerAddr, parse_address};
 pub use clock::{ClockExhausted, LamportClock, LamportTs};
@@ -29,10 +31,14 @@ pub use connection::{CONNECT_TIMEOUT, Keep, MAX_RETRY_DELAY, choose_connection, 
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
 pub use direction::{Direction, Pause};
 pub use engine::{
-    Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState, Selection,
+    Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState,
+    Selection,
 };
 pub use event::{Event, Severity, VersionGap};
-pub use history::{HISTORY_LEN, History, merge_items};
+pub use history::{Entry, HISTORY_LEN, History, merge_items};
+pub use image::{
+    Image, ImageData, ImageFormat, ImageInfo, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
+};
 pub use item::{
     ClipText, ContentHash, HashPrefix, Item, ItemError, MAX_TEXT_BYTES, ParseHashPrefixError,
     Refusal, Sensitivity, check_local_text,

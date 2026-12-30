@@ -61,14 +61,19 @@ impl<'de> Deserialize<'de> for ClipText {
     }
 }
 
-/// SHA-256 of a clipboard text.
+/// SHA-256 of what was copied.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ContentHash([u8; 32]);
 
 impl ContentHash {
     /// Hashes the bytes of `text`.
     pub fn of(text: &str) -> Self {
-        Self(Sha256::digest(text.as_bytes()).into())
+        Self::of_bytes(text.as_bytes())
+    }
+
+    /// Hashes the bytes of a file.
+    pub fn of_bytes(bytes: &[u8]) -> Self {
+        Self(Sha256::digest(bytes).into())
     }
 
     /// The first eight hex digits, the most that may appear in logs.
@@ -134,9 +139,15 @@ pub struct Item {
 /// Why an item received from another device was dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum ItemError {
-    /// The text exceeds [`MAX_TEXT_BYTES`].
-    #[error("text exceeds the size limit")]
+    /// The text exceeds [`MAX_TEXT_BYTES`], or the image one of its limits.
+    #[error("it exceeds the size limit")]
     TooLarge,
+    /// The image has no pixels or no bytes.
+    #[error("the image is empty")]
+    EmptyImage,
+    /// This device has not asked for images.
+    #[error("images are not wanted here")]
+    UnwantedImage,
     /// The hash belongs to a different text.
     #[error("hash does not match the text")]
     HashMismatch,
