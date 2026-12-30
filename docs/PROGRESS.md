@@ -706,3 +706,14 @@ runs on the CI, still expected the complete log.
   answer for the first connection could go to the one that replaced it, before the `Hello`. 0.1.0
   has the same mistake. A unit test that failed before shows that it is corrected here.
 - `docs/REPORT-phase6.md` has the results, what was not verified, and what the owner has to do.
+
+## I0 Branch, version and baseline
+
+- `phase-7` starts at `3fbb67ffaa8d94bc4534073ad536cf985519c678`, the newest commit of `main` and
+  the one behind `v0.1.1`. The checks before the start passed.
+- Baseline of the tests of that commit, run 52640758723: macOS 499 passed and 9 ignored, Linux 496
+  and 11, Windows 479 and 12. In addition 38 passed and 13 ignored for the graphical interface on
+  each of them.
+- Baseline of the memory: an idle daemon of 0.1.1, optimised, alone in its group on macOS, without
+  a clipboard, holds 13.8 MiB (resident; the system counts 3.8 MB as its footprint).
+- The version is `0.2.0`. The test between versions uses `v0.1.1`.

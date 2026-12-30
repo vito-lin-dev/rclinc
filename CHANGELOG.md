@@ -8,9 +8,16 @@ to `0.2`, but not with the third.
 
 - Devices can only talk to each other if they share the protocols, which
   `rclinc --version` shows.
+- 0.2 and 0.1 work together: 0.2 also speaks the protocol of 0.1. Devices of both can be in one
+  group and share texts as before. Images only travel between devices with 0.2.
 - A newer version converts the `state` file of any older one and keeps the old file as
   `state.format-<number>.backup` next to it. An older version refuses to start with a
   newer file and leaves it as it is.
+
+## 0.2.0 (not released yet)
+
+It works together with 0.1: devices of both versions can be in one group, and texts travel as
+before. The `state` file stays the same.
 
 ## 0.1.1 (2026-12-30)
 
