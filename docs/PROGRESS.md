@@ -755,3 +755,39 @@ runs on the CI, still expected the complete log.
   with 63.8 MiB of images and while an image of 50 million pixels was checked. The limit is 100 MiB
   more than before.
 - Known: `rclinc copy` says "copied" for an image that is still on its way. That belongs to I6.
+
+## I4 Images on the clipboards of macOS and Windows
+
+- Backends report and take images next to texts, if `BackendOptions::images` asks for it. macOS reads
+  PNG and TIFF and writes PNG; Windows reads `PNG`, `CF_DIBV5` and `CF_DIB`, and writes the first two.
+  With a text beside it, the text counts, and files are never read. Linux only knows texts so far.
+- Four tests use the real clipboard, together with the scripting languages of the systems
+  (`osascript`, PowerShell). Run 52755121195, commit `db51ecc`: all four passed on Windows and on macOS
+  with an Intel processor. They cover S28: an image written three times is never reported, and the same
+  image copied by another program is, each time with the same fingerprint.
+- Tests of that run: Linux 574 passed and 12 ignored, Windows 556 and 16, and 38 and 13 for the
+  graphical interface on both. macOS on the development machine: 579 and 14. Nothing failed.
+- **Not run:** the full tests and the clipboard on `macos-latest`. GitHub had no such machine when
+  this was written. The earlier runs of this phase were cancelled for the same reason, because a newer
+  commit replaced them; their jobs for macOS do not count as passed.
+- Unconfirmed: which types a screenshot has on macOS, and whether common programs can paste what
+  rclinc writes. The tests only know the two scripting languages.
+
+## Where phase 7 stands
+
+Done: I0 to I4. **Nothing of it can be seen by a user yet**: no daemon says that it takes images, so
+0.2.0 behaves like 0.1.1 between devices.
+
+Still to do:
+
+- I5: the clipboard of Linux and the extension for GNOME.
+- I6: turn images on in the daemon (`DaemonSetup::images` and `BackendOptions::images`), the settings,
+  the command line and the control channel.
+- I7 to I9: the graphical interface, tests with several devices and versions, documents and report.
+
+Known problems:
+
+- `rclinc copy` says "copied" for an image that still has to be fetched, and nothing shows progress.
+- `rclinc --version` only names `rclinc/sync/1`, because an existing test fixes these lines.
+- If two images arrive one after the other and the user then copies the first one again, nothing
+  happens the first time: it is taken for a late report of our own write.

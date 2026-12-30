@@ -34,7 +34,7 @@ source of the locked version, which is what docs.rs renders.
 | arboard | 3.7.0 | reading and writing on Linux; keeps serving the written text | `Clipboard::{new, get_text, set_text}` | MIT OR Apache-2.0 | <https://docs.rs/arboard/3.7.0> |
 | wl-clipboard-rs | 0.9.5 | change events and formats on Wayland; already used by arboard | `watch::Watcher` | MIT OR Apache-2.0 | <https://docs.rs/wl-clipboard-rs/0.9.5> |
 | x11rb | 0.13.2 | change events and formats on X11; the version arboard uses | `xfixes_select_selection_input`, `convert_selection` | MIT OR Apache-2.0 | <https://docs.rs/x11rb/0.13.2> |
-| objc2, objc2-app-kit, objc2-foundation | 0.6, 0.3.2, 0.3.2 | `NSPasteboard` on macOS | `changeCount`, `types`, `accessBehavior`, `stringForType`, `setString_forType` | MIT (objc2), Zlib OR Apache-2.0 OR MIT | <https://docs.rs/objc2-app-kit/0.3.2> |
+| objc2, objc2-app-kit, objc2-foundation | 0.6, 0.3.2, 0.3.2 | `NSPasteboard` on macOS, and TIFF to PNG | `changeCount`, `types`, `accessBehavior`, `stringForType`, `setString_forType`, `dataForType`, `setData_forType`, `NSBitmapImageRep` | MIT (objc2), Zlib OR Apache-2.0 OR MIT | <https://docs.rs/objc2-app-kit/0.3.2> |
 | windows-sys | 0.101.0 | Win32 clipboard and access lists | functions named in `windows.rs` and `platform/windows/access.rs` | MIT OR Apache-2.0 | <https://docs.rs/windows-sys/0.101.0> |
 | iroh-mdns-address-lookup | 0.6.1 | finding devices on the local network; iroh 1.x moved this out of the main crate | `MdnsAddressLookup::builder`, `subscribe` | MIT OR Apache-2.0 | <https://docs.rs/iroh-mdns-address-lookup/0.6.1> |
 | spake2 | 0.4.0 | password authenticated key exchange for pairing; **not independently audited** | `Spake2::<Ed25519Group>::{start_a_with_rng, start_b_with_rng, finish}` | MIT OR Apache-2.0 | <https://docs.rs/spake2/0.4.0> |
@@ -830,3 +830,16 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   same and a repetition does no harm.
 - **`flate2` stays at 1.1.11.** 1.2.0 lists new dependencies that rclinc would not use, but that would
   be in the list of what the program is made of. The graphical interface has the same version.
+- **A backend does not report an image that it wrote itself**, unlike a text. It knows its own write by
+  the change count (macOS) or the sequence number (Windows). If a system converts the image later and
+  counts that as a change, the fingerprint in the daemon is what catches it.
+- **On Windows, the bitmap that a program copied is read before the one that Windows makes from it.**
+  The specification always puts `CF_DIBV5` before `CF_DIB`. Windows makes either from the other, and
+  lists what it makes last, so the order of the list tells which one is real.
+- **Images are converted while the clipboard is closed.** On Windows, nobody else can use it while it is
+  open. In return, an uncompressed bitmap is in memory for as long as the conversion takes; for the
+  largest image that is 200 MB.
+- **On macOS, the size of an image is only known after the system has handed it over.** There is no
+  function that tells the length first. It is checked before rclinc makes a copy or unpacks anything.
+- **Images on the clipboard are an option of the backends**, `BackendOptions::images`. Without it, they
+  do not even look at images. No daemon turns it on yet.
