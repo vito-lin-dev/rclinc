@@ -9,7 +9,7 @@ use std::{
 use anyhow::Context;
 use rclinc_client::JoinProblem;
 use rclinc_clipboard::{
-    ClipboardBackend, ClipboardChange, Health, OnChange,
+    ClipboardBackend, ClipboardChange, CopiedImage, Health, OnChange,
     notify::{Notice, Notifier},
     platform::ControlListener,
 };
@@ -19,7 +19,7 @@ use rclinc_core::{
     v2::{AppVersion, DeviceKind},
 };
 use rclinc_net::{
-    EndpointAddr, Events, JoinError, NetConfig, NetEvent, Network, Peers, RelayChoice,
+    EndpointAddr, Events, JoinError, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -35,6 +35,7 @@ use crate::{
         Request, Response, StatusReport,
     },
     events::EventLog,
+    images::Images,
     notices::{self, Limiter},
     report,
     subscribers::Subscribers,
@@ -66,6 +67,8 @@ pub struct DaemonSetup {
     pub network: NetConfig,
     /// Which way texts travel.
     pub direction: Direction,
+    /// Whether to synchronise images, if the clipboard can.
+    pub images: bool,
     /// Tells the user about changes to the group.
     pub notifier: Box<dyn Notifier>,
 }
@@ -90,6 +93,7 @@ impl Daemon {
             clipboard,
             network,
             direction,
+            images,
             notifier,
         } = setup;
         let key = data_dir.load_or_create_key()?;
@@ -110,6 +114,7 @@ impl Daemon {
         let clipboard = clipboard(Arc::new(move |change| {
             let _ = from_backend.send(FromClipboard::Changed(change));
         }));
+        engine.set_images(images && clipboard.handles_images());
         let subscribers = Subscribers::default();
         let (request_sender, requests) = mpsc::channel(16);
         let server = tokio::spawn(control::serve(
@@ -143,6 +148,7 @@ impl Daemon {
             subscribers,
             announced: None,
             versions: Versions::default(),
+            images: Images::default(),
         };
         tracing::info!(id = %running.engine.id(), "daemon started");
         let task = tokio::spawn(async move {
@@ -235,6 +241,7 @@ struct Running {
     /// What the subscribers know, if there are any.
     announced: Option<Snapshot>,
     versions: Versions,
+    images: Images,
 }
 
 /// How an attempt to pair by entering a code has ended.
@@ -296,6 +303,10 @@ impl Running {
                 }
                 () = tokio::time::sleep(CHANGE_CHECK), if self.announced.is_some() => Ok(()),
                 Some(joined) = self.joins.join_next() => self.on_joined(joined),
+                (id, result) = self.images.fetched() => {
+                    let actions = self.engine.handle(Input::ImageFetched { id, result });
+                    self.perform(actions)
+                }
                 Some((request, sender)) = requests.recv() => match request {
                     Request::PairJoin { code, peer, name } => {
                         self.start_joining(code, peer, name, sender);
@@ -425,6 +436,10 @@ impl Running {
             }
             NetEvent::Connected(peer) => Input::PeerConnected(peer),
             NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
+            NetEvent::PathChanged(peer, kind) => Input::PathChanged {
+                peer,
+                is_relayed: kind == PathKind::Relay,
+            },
             NetEvent::Message(from, message) => Input::MessageReceived { from, message },
             NetEvent::MessageV2(from, message) => Input::MessageReceivedV2 { from, message },
             NetEvent::NonMemberRejected(device) => {
@@ -629,10 +644,21 @@ impl Running {
     }
 
     fn on_clipboard_change(&mut self, change: ClipboardChange) -> anyhow::Result<()> {
-        let actions = self.engine.handle(Input::ClipboardChanged {
-            text: change.text,
-            sensitivity: change.sensitivity,
-        });
+        let sensitivity = change.sensitivity;
+        let input = match change.image {
+            None => Input::ClipboardChanged {
+                text: change.text,
+                sensitivity,
+            },
+            Some(CopiedImage::Read { image, fingerprint }) => {
+                let image = self.images.known(image, fingerprint, &self.engine);
+                Input::ImageCopied { image, sensitivity }
+            }
+            Some(CopiedImage::TooLarge | CopiedImage::Sensitive) => {
+                Input::LargeImageCopied { sensitivity }
+            }
+        };
+        let actions = self.engine.handle(input);
         self.perform(actions)
     }
 
@@ -651,6 +677,22 @@ impl Running {
                         tracing::warn!("{error}");
                     }
                 }
+                Action::WriteImage(image) => {
+                    tracing::debug!(hash = ?image.hash(), "writing an image to the clipboard");
+                    if let Err(error) = self.clipboard.write_image(&image) {
+                        tracing::warn!("{error}");
+                    }
+                }
+                Action::FetchImage {
+                    id,
+                    from,
+                    hash,
+                    info,
+                } => {
+                    let data = self.network.fetch_image(from, hash, info.bytes);
+                    self.images.fetch(id, hash, info, data);
+                }
+                Action::CancelFetch { id } => self.images.cancel(id),
                 Action::Send { to, message } => {
                     for peer in to {
                         self.network.send(peer, message.clone());
@@ -664,6 +706,9 @@ impl Running {
                 Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
                 Action::Event(event) => self.on_event(&event),
             }
+        }
+        if let Some(offer) = self.images.changed(&self.engine) {
+            self.network.offer_images(offer);
         }
         Ok(())
     }

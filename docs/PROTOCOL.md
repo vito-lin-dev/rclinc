@@ -315,6 +315,29 @@ These numbers belong to the protocol: with different ones, devices would have di
 with an image from somebody else is dropped by a device that did not ask for it. On a connection of
 the first version, neither the items nor the timestamps of images are ever sent.
 
+**Fetching an image.** Whoever wants the bytes opens another bidirectional stream on the same
+connection, one for each image, and sends the 32 bytes of the hash. The answer:
+
+| Bytes | Meaning |
+| --- | --- |
+| 1 | 0: the image follows. 1: the image is not here, and the stream ends |
+| 4 | Length of the image, big-endian |
+| length | The image |
+
+- Either side may do that at any time after the main stream is open. There may be 4 streams at a
+  time, with the main one, and at most 2 images are sent to one device at once. A third request
+  waits.
+- A device only answers with images that belong to an item in its history. It may have forgotten
+  one: each keeps at most 64 MiB of them and drops the oldest first.
+- The length has to be the one from the item. Whoever receives it checks that before it makes room
+  for the image, then the hash, then the size in the header, and then unpacks the whole file to see
+  whether it is valid. If anything is wrong, the image is dropped with an event, and the next device
+  is asked. The connection stays.
+- Nobody waits longer than 15 seconds for the next piece, or 10 minutes for the whole image.
+- Messages go first: the main stream has a higher priority than images.
+- Images above 2 MiB are not fetched through a relay unless the user asks for one. This is a choice
+  of the receiving device, and so is what to fetch at all.
+
 **Known limit.** Images do not pass through a device that only knows the first version. If two
 devices are only connected through such a one, texts get across, but images do not.
 

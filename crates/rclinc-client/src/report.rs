@@ -270,6 +270,10 @@ pub enum EventKind {
     },
     /// The logical clock cannot advance any more, so nothing can be shared.
     ClockExhausted,
+    /// An image copied here is too large and stays here.
+    ImageTooLarge,
+    /// No connected device could send an image.
+    ImageUnavailable,
 }
 
 /// A device in an event.

@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, net::SocketAddr};
 use iroh::{
     Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey,
     address_lookup::{DnsAddressLookup, PkarrPublisher, PkarrResolver, memory::MemoryLookup},
-    endpoint::{Builder, PortmapperConfig, presets},
+    endpoint::{Builder, PortmapperConfig, QuicTransportConfig, presets},
 };
 use iroh_mdns_address_lookup::{DiscoveryEvent, MdnsAddressLookup};
 use rclinc_core::{DeviceId, DeviceKey};
@@ -13,7 +13,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 use tokio_stream::StreamExt;
 
-use crate::{PublicDns, pairing::Nearby};
+use crate::{PublicDns, images::MAX_STREAMS, pairing::Nearby};
 
 /// Name under which devices announce themselves on the local network.
 const MDNS_SERVICE: &str = "rclinc";
@@ -103,8 +103,14 @@ impl NetConfig {
 
     /// Prepares an endpoint for `key`.
     pub(crate) fn endpoint(&self, key: &DeviceKey) -> Result<Builder, NetError> {
+        // Each stream may take up memory with what has arrived on it and nobody has read.
+        let transport = QuicTransportConfig::builder()
+            .max_concurrent_bidi_streams(MAX_STREAMS.into())
+            .max_concurrent_uni_streams(0_u32.into())
+            .build();
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&key.to_bytes()))
+            .transport_config(transport)
             .relay_mode(self.relay.mode());
         match &self.dns_server {
             _ if !self.dns => {}

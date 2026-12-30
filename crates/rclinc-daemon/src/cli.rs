@@ -770,6 +770,8 @@ async fn run_daemon(path: &Path, public_dns: PublicDns) -> anyhow::Result<()> {
             ..config.network()?
         },
         direction: config.sync.direction,
+        // Not until every platform can do it.
+        images: false,
         notifier: config.notifier(),
     };
     Daemon::start(setup)

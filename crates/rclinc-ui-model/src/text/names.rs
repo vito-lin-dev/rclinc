@@ -180,6 +180,8 @@ names! {
         EventNewerVersion,
         EventMisbehaved,
         EventExhausted,
+        EventLargeImage,
+        EventNoImage,
         AgoNow,
         AgoMinutes,
         AgoHours,

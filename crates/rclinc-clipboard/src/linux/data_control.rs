@@ -106,6 +106,7 @@ fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>) 
     if offers(&SENSITIVE_MIME) {
         let change = ClipboardChange {
             text: ClipText::new(""),
+            image: None,
             sensitivity: Sensitivity::Sensitive,
         };
         reports.finish(ticket, change);
@@ -123,7 +124,14 @@ fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>) 
     let read = move || {
         if let Some(text) = read(pipe) {
             let sensitivity = Sensitivity::NotSensitive;
-            reports.finish(ticket, ClipboardChange { text, sensitivity });
+            reports.finish(
+                ticket,
+                ClipboardChange {
+                    text,
+                    image: None,
+                    sensitivity,
+                },
+            );
         }
     };
     // Without a thread this change is lost, like any other that cannot be read.

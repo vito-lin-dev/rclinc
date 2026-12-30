@@ -739,3 +739,19 @@ runs on the CI, still expected the complete log.
   story was played once with the source code of 0.1.1, and the digest of its 53 messages is the
   reference for S30.
 - `rclinc --version` still only names `rclinc/sync/1`. An existing test fixes these lines.
+
+## I3 The contents of images
+
+- New crate `rclinc-image`, without `unsafe`: checks, fingerprints and conversions, all row by row.
+  The engine keeps up to 64 MiB of images and decides what to fetch, `rclinc-net` carries each on a
+  stream of its own, and the daemon checks what arrives. Real daemons do not use any of it yet
+  (`DaemonSetup::images` is off, until I6).
+- S27 is tested twice: the answers a device can give (other lengths, broken off, silent), and the
+  files a member can send (another hash, no PNG, truncated, a header of 60000 by 60000 pixels, only a
+  header, another size). Each one leads to an event and nothing in the clipboard.
+- 16 MiB between two devices in the same process took 0.7 seconds without optimisation. Meanwhile, 20
+  messages went back and forth, the slowest in 60 ms.
+- Memory of a daemon in a test, without optimisation, on macOS: 25.3 MiB before, and at most 90.4 MiB
+  with 63.8 MiB of images and while an image of 50 million pixels was checked. The limit is 100 MiB
+  more than before.
+- Known: `rclinc copy` says "copied" for an image that is still on its way. That belongs to I6.

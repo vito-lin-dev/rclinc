@@ -2887,6 +2887,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "rclinc-core",
+ "rclinc-image",
  "serde",
  "sha2 0.11.3",
  "thiserror 2.0.24",
@@ -2938,6 +2939,15 @@ dependencies = [
  "tempfile",
  "tokio",
  "whoami",
+]
+
+[[package]]
+name = "rclinc-image"
+version = "0.2.0"
+dependencies = [
+ "png",
+ "rclinc-core",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

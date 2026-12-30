@@ -76,6 +76,16 @@ impl ContentHash {
         Self(Sha256::digest(bytes).into())
     }
 
+    /// A hash that has come from another device.
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    /// The whole hash, to send it to another device.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     /// The first eight hex digits, the most that may appear in logs.
     pub fn short(&self) -> String {
         format!("{self:?}")

@@ -12,11 +12,14 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     time::timeout,
 };
+use tokio_stream::StreamExt;
 use zeroize::Zeroizing;
 
 use crate::{
     gate::{Gate, close_code},
+    images,
     network::NetEvent,
+    path::PeerPath,
     registry::{Outgoing, Registration, Registry},
 };
 
@@ -103,6 +106,8 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
     let Ok(Ok((send, receive))) = streams.await else {
         return End::close(&connection, close_code::PROTOCOL_ERROR, "no stream");
     };
+    // Messages do not wait for images on other streams.
+    let _ = send.set_priority(1);
     let dialer = match side {
         Side::Client => registry.local(),
         Side::Server => peer,
@@ -115,7 +120,11 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
     let id = registration.id();
     let read = async {
         if connection.alpn() == v2::SYNC_ALPN {
-            read_messages::<v2::Message>(&registry, id, peer, receive).await
+            tokio::select! {
+                code = read_messages::<v2::Message>(&registry, id, peer, receive) => code,
+                () = images::serve(&connection, &registry.offer) => close_code::DONE,
+                () = report_path(&registry, id, peer, &connection) => close_code::DONE,
+            }
         } else {
             read_messages::<Message>(&registry, id, peer, receive).await
         }
@@ -127,6 +136,27 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
     let end = End::close(&connection, code, "");
     registry.unregister(registration).await;
     end
+}
+
+/// Reports how data travels, now and whenever that changes. Never returns, because others notice
+/// the end of the connection.
+async fn report_path(
+    registry: &Registry,
+    registration: u64,
+    peer: DeviceId,
+    connection: &Connection,
+) {
+    let mut reported = None;
+    let mut changes = std::pin::pin!(connection.paths_stream());
+    while changes.next().await.is_some() {
+        let kind = PeerPath::of(connection).map(|path| path.kind);
+        if let Some(kind) = kind.filter(|kind| Some(*kind) != reported) {
+            reported = Some(kind);
+            let event = NetEvent::PathChanged(peer, kind);
+            registry.emit(registration, peer, event).await;
+        }
+    }
+    std::future::pending().await
 }
 
 /// Forwards incoming messages until the connection ends or misbehaves.

@@ -182,6 +182,7 @@ impl Platform for X11 {
             Some(formats) if formats.contains(&self.atoms.sensitive) => {
                 return Some(ClipboardChange {
                     text: ClipText::new(""),
+                    image: None,
                     sensitivity: Sensitivity::Sensitive,
                 });
             }
@@ -196,7 +197,11 @@ impl Platform for X11 {
             // checked. The next check looks at both again.
             return None;
         }
-        Some(ClipboardChange { text, sensitivity })
+        Some(ClipboardChange {
+            text,
+            image: None,
+            sensitivity,
+        })
     }
 
     fn write(&mut self, text: &ClipText) -> Result<(), String> {

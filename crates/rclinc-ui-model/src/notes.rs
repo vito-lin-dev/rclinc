@@ -52,6 +52,8 @@ pub(crate) fn event(language: Language, kind: &EventKind) -> String {
         EventKind::OtherVersion { device, .. } => about(Text::EventOtherVersion, device),
         EventKind::Misbehaved { device } => about(Text::EventMisbehaved, device),
         EventKind::ClockExhausted => language.text(Text::EventExhausted).to_owned(),
+        EventKind::ImageTooLarge => language.text(Text::EventLargeImage).to_owned(),
+        EventKind::ImageUnavailable => language.text(Text::EventNoImage).to_owned(),
     }
 }
 

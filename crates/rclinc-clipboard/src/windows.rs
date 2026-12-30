@@ -388,6 +388,7 @@ impl Listener {
             self.own_write = own_write;
             return Ok(Some(ClipboardChange {
                 text,
+                image: None,
                 sensitivity: Sensitivity::NotSensitive,
             }));
         }
@@ -400,6 +401,7 @@ impl Listener {
         if is_sensitive {
             return Ok(Some(ClipboardChange {
                 text: ClipText::new(""),
+                image: None,
                 sensitivity: Sensitivity::Sensitive,
             }));
         }
@@ -412,6 +414,7 @@ impl Listener {
         let own = self.own_write.as_ref().map(|(_, own)| own);
         Ok(Some(ClipboardChange {
             text: meaning(read, own),
+            image: None,
             sensitivity: Sensitivity::NotSensitive,
         }))
     }

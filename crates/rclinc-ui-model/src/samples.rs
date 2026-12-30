@@ -223,6 +223,8 @@ impl Samples {
             },
             EventKind::Misbehaved { device: label(2) },
             EventKind::ClockExhausted,
+            EventKind::ImageTooLarge,
+            EventKind::ImageUnavailable,
             EventKind::ThisDeviceRevoked,
         ];
         let ages = [90_000_u64, 7_300, 130, 5].into_iter().cycle();

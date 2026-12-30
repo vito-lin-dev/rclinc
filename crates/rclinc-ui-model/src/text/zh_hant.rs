@@ -203,6 +203,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EventNewerVersion => "{device} 使用較新版本的 rclinc，請把所有裝置更新到最新版。",
         Text::EventMisbehaved => "{device} 送來無法理解的資料，已經忽略。",
         Text::EventExhausted => "這台電腦無法再分享任何內容，請在這台電腦上重新開始。",
+        Text::EventLargeImage => "圖片太大，沒有同步。",
+        Text::EventNoImage => "沒有其他裝置能傳送這張圖片，您可以再試一次。",
         Text::AgoNow => "剛剛",
         Text::AgoMinutes => "{count} 分鐘前",
         Text::AgoHours => "{count} 小時前",

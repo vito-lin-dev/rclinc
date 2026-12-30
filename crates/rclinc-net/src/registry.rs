@@ -16,7 +16,7 @@ use tokio::{
     time::Instant,
 };
 
-use crate::{network::NetEvent, path::PeerPath};
+use crate::{images::Offer, network::NetEvent, path::PeerPath};
 
 /// Messages that may wait for a slow connection. A peer that falls further
 /// behind is disconnected and catches up through the opening exchange.
@@ -64,6 +64,8 @@ pub(crate) struct Registry {
     unheard: Arc<Unheard>,
     /// When iroh will have forgotten a wrong address of a device.
     forgotten: Mutex<BTreeMap<DeviceId, Instant>>,
+    /// What other devices can fetch.
+    pub(crate) offer: Offer,
 }
 
 impl Registry {
@@ -76,6 +78,7 @@ impl Registry {
             next_id: AtomicU64::new(0),
             unheard: Arc::default(),
             forgotten: Mutex::default(),
+            offer: Offer::default(),
         }
     }
 
@@ -214,11 +217,10 @@ impl Registry {
         }
     }
 
-    /// Whether the connection to `peer` uses the second version of the protocol.
-    pub(crate) fn is_second_version(&self, peer: DeviceId) -> bool {
-        let current = self.lock();
-        let connection = current.get(&peer).and_then(|it| it.connection.as_ref());
-        connection.is_some_and(|connection| connection.alpn() == v2::SYNC_ALPN)
+    /// The connection to `peer`, if it uses the second version of the protocol.
+    pub(crate) fn second_version(&self, peer: DeviceId) -> Option<Connection> {
+        let connection = self.lock().get(&peer)?.connection.clone()?;
+        (connection.alpn() == v2::SYNC_ALPN).then_some(connection)
     }
 
     /// The path the connection to `peer` uses.

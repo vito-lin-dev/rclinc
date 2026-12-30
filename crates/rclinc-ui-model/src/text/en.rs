@@ -245,6 +245,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EventExhausted => {
             "This computer cannot share anything any more. Start over on this computer."
         }
+        Text::EventLargeImage => "The image is too large. It stays on this computer.",
+        Text::EventNoImage => "No other device could send the image. You can try again.",
         Text::AgoNow => "just now",
         Text::AgoMinutes => "{count} min ago",
         Text::AgoHours => "{count} h ago",

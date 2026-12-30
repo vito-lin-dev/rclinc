@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 rclinc-core.workspace = true
+rclinc-image.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "signal"] }

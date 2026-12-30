@@ -3218,6 +3218,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "rclinc-core",
+ "rclinc-image",
  "serde",
  "sha2 0.11.3",
  "tempfile",
@@ -3261,6 +3262,7 @@ dependencies = [
  "rclinc-client",
  "rclinc-clipboard",
  "rclinc-core",
+ "rclinc-image",
  "rclinc-net",
  "rclinc-ui-model",
  "rclinc-update",
@@ -3289,6 +3291,7 @@ dependencies = [
 name = "rclinc-net"
 version = "0.2.0"
 dependencies = [
+ "bytes",
  "iroh",
  "iroh-mdns-address-lookup",
  "rand_core 0.6.4",

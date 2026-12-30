@@ -16,8 +16,9 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use rclinc_core::{
-    ByeReason, CONNECT_TIMEOUT, DeviceId, DeviceKey, DeviceName, MAX_RETRY_DELAY, Message,
-    PAIR_ALPN, PairingCode, PairingError, PeerAddr, SYNC_ALPN, retry_delay, v2,
+    ByeReason, CONNECT_TIMEOUT, ContentHash, DeviceId, DeviceKey, DeviceName, FetchError,
+    ImageData, MAX_RETRY_DELAY, Message, PAIR_ALPN, PairingCode, PairingError, PeerAddr, SYNC_ALPN,
+    retry_delay, v2,
 };
 use tokio::{
     sync::mpsc,
@@ -31,8 +32,9 @@ use crate::{
     config::start_mdns,
     connection::{self, End},
     gate::{Gate, GateHook},
+    images,
     pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
-    path::PeerPath,
+    path::{PathKind, PeerPath},
     registry::{Events, Outgoing, Registry},
 };
 
@@ -68,6 +70,8 @@ pub enum NetEvent {
     Message(DeviceId, Message),
     /// A message arrived over a connection of the second version.
     MessageV2(DeviceId, v2::Message),
+    /// Data to and from a device with a connection of the second version now travels like this.
+    PathChanged(DeviceId, PathKind),
     /// A member answered that it speaks none of our protocols.
     OtherVersion {
         /// The member that was dialed.
@@ -279,7 +283,7 @@ impl Network {
     /// If there is a newer connection than the one reported last, this is about the newer one.
     /// Nothing comes of it, because what is sent for the earlier one is dropped.
     pub fn is_second_version(&self, peer: DeviceId) -> bool {
-        self.registry.is_second_version(peer)
+        self.registry.second_version(peer).is_some()
     }
 
     /// How data travels to a connected device.
@@ -296,6 +300,27 @@ impl Network {
     /// The same for a connection of the second version.
     pub fn send_v2(&self, to: DeviceId, message: v2::Message) {
         self.registry.answer(to, Outgoing::MessageV2(message));
+    }
+
+    /// Says which images other members can fetch from this device.
+    pub fn offer_images(&self, images: BTreeMap<ContentHash, ImageData>) {
+        self.registry.offer.set(images);
+    }
+
+    /// Fetches the image with this hash and length from a device with a connection of the second
+    /// version. Nobody has checked yet that the bytes are what the hash says. Runs independently of
+    /// `self`, and stops when it is dropped.
+    pub fn fetch_image(
+        &self,
+        from: DeviceId,
+        hash: ContentHash,
+        length: u32,
+    ) -> impl Future<Output = Result<ImageData, FetchError>> + Send + use<> {
+        let connection = self.registry.second_version(from);
+        async move {
+            let connection = connection.ok_or(FetchError::Interrupted)?;
+            images::fetch(connection, hash, length).await
+        }
     }
 
     /// Delivers everything queued so far, says goodbye and disconnects.

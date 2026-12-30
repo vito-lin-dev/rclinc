@@ -55,7 +55,7 @@ fn first_version_knows_no_images(world: &World) -> bool {
 }
 
 #[test]
-fn an_image_becomes_one_item_everywhere() {
+fn invariant_s28_an_image_becomes_one_item_everywhere() {
     let mut world = World::group_with(&[NEW, NEW, NEW]);
     world.copy(0, "text");
     world.copy_image(0, 30);
@@ -66,8 +66,10 @@ fn an_image_becomes_one_item_everywhere() {
     for n in 0..3 {
         assert_eq!(world.history(n), ["image 30", "text"]);
     }
-    // Its description does not put anything into a clipboard.
-    assert_eq!(world.nodes[2].clipboard.as_deref(), Some("text"));
+    // It is fetched once, and a report about our own write is not taken for a copy (S28).
+    for node in &world.nodes {
+        assert_eq!(node.clipboard.as_deref(), Some("image 30"));
+    }
 }
 
 #[test]

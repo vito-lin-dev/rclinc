@@ -79,10 +79,13 @@ pub(crate) fn event(event: &Event, engine: &Engine, is_repeated: bool) -> EventK
         Event::MembershipRefused { peer, .. }
         | Event::RecordsDropped { peer, .. }
         | Event::ItemDropped { peer, .. }
+        | Event::ImageRefused { peer, .. }
         | Event::ProtocolViolation { peer, .. } => EventKind::Misbehaved {
             device: label(peer),
         },
         Event::ClockExhausted => EventKind::ClockExhausted,
+        Event::ImageTooLarge => EventKind::ImageTooLarge,
+        Event::ImageUnavailable => EventKind::ImageUnavailable,
     }
 }
 

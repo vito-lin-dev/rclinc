@@ -74,6 +74,7 @@ mod tests {
         let clipboard = Reports::new(on_change);
         let change = |text: &str| ClipboardChange {
             text: ClipText::new(text),
+            image: None,
             sensitivity: Sensitivity::NotSensitive,
         };
         let ticket = clipboard.begin();

@@ -27,6 +27,7 @@ pub struct Device {
     pub directory: TempDir,
     pub clipboard: MockClipboard,
     pub direction: Direction,
+    pub images: bool,
     pub notifier: MockNotifier,
     network: NetConfig,
     daemon: Option<Daemon>,
@@ -42,6 +43,7 @@ impl Device {
             directory: tempfile::tempdir().unwrap(),
             clipboard: MockClipboard::new(),
             direction: Direction::default(),
+            images: false,
             notifier: MockNotifier::default(),
             network,
             daemon: None,
@@ -57,6 +59,7 @@ impl Device {
             clipboard: Box::new(move |on_change| clipboard.backend(on_change)),
             network: self.network.clone(),
             direction: self.direction,
+            images: self.images,
             notifier: Box::new(self.notifier.clone()),
         };
         let daemon = Daemon::start(setup).await.unwrap();

@@ -141,7 +141,11 @@ impl Service {
         // Older versions of the extension do not tell when they begin.
         let ticket = lock(&self.0.changing).take();
         let ticket = ticket.unwrap_or_else(|| self.0.reports.begin());
-        let change = ClipboardChange { text, sensitivity };
+        let change = ClipboardChange {
+            text,
+            image: None,
+            sensitivity,
+        };
         self.0.reports.finish(ticket, change);
         Ok(())
     }

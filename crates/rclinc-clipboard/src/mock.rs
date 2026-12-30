@@ -2,10 +2,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use rclinc_core::{ClipText, Sensitivity};
+use rclinc_core::{ClipText, ContentHash, Image, ImageData, Sensitivity};
 use tokio::sync::watch;
 
-use crate::{BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError};
+use crate::{
+    BackendStatus, ClipboardBackend, ClipboardChange, CopiedImage, Done, Health, OnChange,
+    WriteError,
+};
 
 /// A simulated clipboard. Clones share the same content.
 ///
@@ -18,6 +21,8 @@ pub struct MockClipboard(Arc<Shared>);
 struct Shared {
     content: watch::Sender<Option<ClipText>>,
     writes: Mutex<Vec<ClipText>>,
+    image: watch::Sender<Option<Image>>,
+    image_writes: Mutex<Vec<Image>>,
     on_change: Mutex<Option<OnChange>>,
     /// Reported when the backend catches up.
     unnoticed: Mutex<Option<ClipboardChange>>,
@@ -50,7 +55,48 @@ impl MockClipboard {
     pub fn copy_unnoticed(&self, text: &str, sensitivity: Sensitivity) {
         let text = ClipText::new(text);
         self.0.content.send_replace(Some(text.clone()));
-        *lock(&self.0.unnoticed) = Some(ClipboardChange { text, sensitivity });
+        *lock(&self.0.unnoticed) = Some(ClipboardChange {
+            text,
+            image: None,
+            sensitivity,
+        });
+    }
+
+    /// The user copies an image. Files that are not valid are ignored, as on every platform.
+    pub fn copy_image(&self, png: ImageData, sensitivity: Sensitivity) {
+        let image = match sensitivity {
+            Sensitivity::Sensitive => Some(CopiedImage::Sensitive),
+            _ => CopiedImage::from_png(png),
+        };
+        if let Some(CopiedImage::Read { image, .. }) = &image {
+            self.0.content.send_replace(None);
+            self.0.image.send_replace(Some(image.clone()));
+        }
+        if image.is_some() {
+            self.report(ClipboardChange {
+                text: ClipText::new(""),
+                image,
+                sensitivity,
+            });
+        }
+    }
+
+    /// The present image.
+    pub fn image(&self) -> Option<Image> {
+        self.0.image.borrow().clone()
+    }
+
+    /// Every image the daemon wrote so far.
+    pub fn image_writes(&self) -> Vec<Image> {
+        lock(&self.0.image_writes).clone()
+    }
+
+    /// Waits until the clipboard contains this image.
+    pub async fn wait_for_image(&self, hash: ContentHash) {
+        let mut image = self.0.image.subscribe();
+        let arrived =
+            |image: &Option<Image>| image.as_ref().is_some_and(|image| image.hash() == hash);
+        let _ = image.wait_for(arrived).await;
     }
 
     /// From now on the backend says that it works only partially.
@@ -80,8 +126,13 @@ impl MockClipboard {
     }
 
     fn set(&self, text: ClipText, sensitivity: Sensitivity) {
+        self.0.image.send_replace(None);
         self.0.content.send_replace(Some(text.clone()));
-        self.report(ClipboardChange { text, sensitivity });
+        self.report(ClipboardChange {
+            text,
+            image: None,
+            sensitivity,
+        });
     }
 
     fn report(&self, change: ClipboardChange) {
@@ -95,6 +146,17 @@ impl ClipboardBackend for MockClipboard {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
         lock(&self.0.writes).push(text.clone());
         self.set(text.clone(), Sensitivity::NotSensitive);
+        Ok(())
+    }
+
+    fn handles_images(&self) -> bool {
+        true
+    }
+
+    /// Unlike a real platform, this one always reports it.
+    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+        lock(&self.0.image_writes).push(image.clone());
+        self.copy_image(image.data().clone(), Sensitivity::NotSensitive);
         Ok(())
     }
 

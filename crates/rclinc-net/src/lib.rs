@@ -9,6 +9,7 @@
 mod config;
 mod connection;
 mod gate;
+mod images;
 mod network;
 mod pairing;
 mod path;

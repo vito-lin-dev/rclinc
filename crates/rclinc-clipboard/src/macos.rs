@@ -126,6 +126,7 @@ impl Platform for Pasteboard {
         {
             return Some(ClipboardChange {
                 text,
+                image: None,
                 sensitivity: Sensitivity::NotSensitive,
             });
         }
@@ -135,6 +136,7 @@ impl Platform for Pasteboard {
             Verdict::Sensitive => {
                 return Some(ClipboardChange {
                     text: ClipText::new(""),
+                    image: None,
                     sensitivity: Sensitivity::Sensitive,
                 });
             }
@@ -160,6 +162,7 @@ impl Platform for Pasteboard {
         };
         Some(ClipboardChange {
             text: ClipText::new(text.to_string()),
+            image: None,
             sensitivity: Sensitivity::NotSensitive,
         })
     }

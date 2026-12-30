@@ -41,6 +41,8 @@ source of the locked version, which is what docs.rs renders.
 | hmac | 0.13.0 | key confirmation in pairing | `Hmac<Sha256>`, `verify_slice` | MIT OR Apache-2.0 | <https://docs.rs/hmac/0.13.0> |
 | rand_core | 0.6.4 | random numbers for pairing; the version spake2 uses | `CryptoRngCore`, `OsRng` | MIT OR Apache-2.0 | <https://docs.rs/rand_core/0.6.4> |
 | zbus | 6.8.0 | D-Bus for the GNOME backend | `interface`, `proxy`, `connection::Builder`, `fdo::DBusProxy` | MIT | <https://docs.rs/zbus/6.8.0> |
+| png | 0.18.1 | reading and writing images; itself without `unsafe`, unlike `crc32fast`, `simd-adler32` and `flate2`, which it uses | `Decoder::new_with_limits`, `Reader::next_row`, `Writer::stream_writer` | MIT OR Apache-2.0 | <https://docs.rs/png/0.18.1> |
+| bytes | 1.12.2 | sending an image without a copy that nobody would wipe; the version iroh uses | `Bytes::from_owner` | MIT | <https://docs.rs/bytes/1.12.2> |
 | tokio-stream | 0.1 | iterating over the event streams of zbus and mDNS | `StreamExt::next` | MIT | <https://docs.rs/tokio-stream> |
 
 ### Clipboard APIs
@@ -809,3 +811,22 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **This repository is its own Homebrew tap** (the owner's wish: no second repository). The formula is
   in `Formula/`, one of the places where Homebrew looks. People name the address once, in `brew tap`.
   In return, a release has one step less, and there is only one copy of the formula.
+
+## Phase 7
+
+- **The version is chosen by the side that accepts a connection.** That is how iroh handles several
+  protocols, so its list has the second version first. The specification expected the list of the
+  dialing side to decide.
+- **The engine decides which images are here and which to fetch, but never looks into one.** It keeps
+  the bytes, because they have to go with their item at once. Whether they are a valid image is found
+  out by the daemon, which has a library for that.
+- **At most two images are fetched at a time**: one that the user has chosen, and the newest item. A
+  newer one takes the place of the older one. So a device never needs room for more than that beside
+  its store, however many images others announce.
+- **Fingerprints are only used in the daemon.** A copied image that looks like one on this device
+  becomes that one before the engine hears of it. For the engine, it is an ordinary repetition.
+- **A written image stays known until something else is in the clipboard.** Reports about it are
+  ignored until then, however many come. A text is only recognised once, because its bytes stay the
+  same and a repetition does no harm.
+- **`flate2` stays at 1.1.11.** 1.2.0 lists new dependencies that rclinc would not use, but that would
+  be in the list of what the program is made of. The graphical interface has the same version.

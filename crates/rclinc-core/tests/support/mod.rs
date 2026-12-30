@@ -5,8 +5,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rclinc_core::{
-    Action, ClipText, Command, CommandError, DeviceId, DeviceKey, DeviceName, Engine, Event, Image,
-    ImageData, Input, Message, PersistentState, Sensitivity, codec::HEADER_BYTES, v2,
+    Action, ClipText, Command, CommandError, ContentHash, DeviceId, DeviceKey, DeviceName, Engine,
+    Event, FetchError, Image, ImageData, Input, Message, PersistentState, Sensitivity,
+    codec::HEADER_BYTES, v2,
 };
 
 pub const MARKER: &str = "RCLINC_TEST_MARKER_";
@@ -15,8 +16,15 @@ pub const MARKER: &str = "RCLINC_TEST_MARKER_";
 #[derive(Debug, Clone)]
 pub enum Copied {
     Text(String),
-    /// An image, which is told apart by its width.
-    Image(u32),
+    Picture(Image),
+}
+
+/// A request for an image that has not been answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fetch {
+    pub id: u64,
+    pub from: DeviceId,
+    pub hash: ContentHash,
 }
 
 /// A message on its way, in the version of the connection.
@@ -41,6 +49,7 @@ pub struct Node {
     /// Change reports the clipboard has not delivered yet.
     reports: VecDeque<Copied>,
     pub events: Vec<Event>,
+    pub fetches: VecDeque<Fetch>,
     /// Every message of the first version this device ever sent.
     pub sent: Vec<Message>,
     /// The same for the second version.
@@ -54,6 +63,7 @@ pub struct Node {
 enum Step {
     Deliver { from: usize, to: usize },
     Report(usize),
+    Fetch(usize),
 }
 
 #[derive(Default)]
@@ -93,6 +103,7 @@ impl World {
                 clipboard: None,
                 reports: VecDeque::new(),
                 events: Vec::new(),
+                fetches: VecDeque::new(),
                 sent: Vec::new(),
                 sent_v2: Vec::new(),
                 is_new,
@@ -154,8 +165,12 @@ impl World {
 
     /// The user copies an image.
     pub fn copy_image(&mut self, n: usize, width: u32) {
-        self.nodes[n].clipboard = Some(format!("image {width}"));
-        self.nodes[n].reports.push_back(Copied::Image(width));
+        self.copy_picture(n, image(width));
+    }
+
+    pub fn copy_picture(&mut self, n: usize, image: Image) {
+        self.nodes[n].clipboard = Some(format!("image {}", image.info().width));
+        self.nodes[n].reports.push_back(Copied::Picture(image));
     }
 
     pub fn input(&mut self, n: usize, input: Input) {
@@ -182,6 +197,8 @@ impl World {
                 Input::PeerConnected(peer)
             };
             self.input(here, connected);
+            let is_relayed = false;
+            self.input(here, Input::PathChanged { peer, is_relayed });
         }
     }
 
@@ -220,6 +237,7 @@ impl World {
         }
         let node = &mut self.nodes[n];
         node.reports.clear();
+        node.fetches.clear();
         node.engine = Engine::new(node.key.clone(), node.saved.clone()).unwrap();
         node.engine.set_images(node.is_new);
     }
@@ -233,7 +251,10 @@ impl World {
         let reports = (0..self.nodes.len())
             .filter(|&n| !self.nodes[n].reports.is_empty())
             .map(Step::Report);
-        deliveries.chain(reports).collect()
+        let fetches = (0..self.nodes.len())
+            .filter(|&n| !self.nodes[n].fetches.is_empty())
+            .map(Step::Fetch);
+        deliveries.chain(reports).chain(fetches).collect()
     }
 
     /// Takes one of the possible steps. Returns whether there was any.
@@ -250,12 +271,16 @@ impl World {
                         text: ClipText::new(text),
                         sensitivity,
                     },
-                    Copied::Image(width) => Input::ImageCopied {
-                        image: image(width),
-                        sensitivity,
-                    },
+                    Copied::Picture(image) => Input::ImageCopied { image, sensitivity },
                 };
                 self.input(n, input);
+            }
+            Step::Fetch(n) => {
+                let fetch = self.nodes[n].fetches.pop_front().unwrap();
+                let image = self.stored(self.index(fetch.from), fetch.hash);
+                let result = image.ok_or(FetchError::NotThere);
+                let id = fetch.id;
+                self.input(n, Input::ImageFetched { id, result });
             }
             Step::Deliver { from, to } => {
                 let queue = self.links.get_mut(&(from, to)).unwrap();
@@ -295,6 +320,12 @@ impl World {
         panic!("the devices keep talking forever");
     }
 
+    /// The image, if the device has it.
+    pub fn stored(&self, n: usize, hash: ContentHash) -> Option<Image> {
+        let mut images = self.nodes[n].engine.stored_images();
+        images.find(|image| image.hash() == hash).cloned()
+    }
+
     pub fn run(&mut self, n: usize, actions: Vec<Action>) {
         for action in actions {
             match action {
@@ -305,6 +336,17 @@ impl World {
                     self.nodes[n].clipboard = Some(text.as_str().to_owned());
                     let report = Copied::Text(text.as_str().to_owned());
                     self.nodes[n].reports.push_back(report);
+                }
+                Action::WriteImage(image) => {
+                    let width = image.info().width;
+                    self.nodes[n].clipboard = Some(format!("image {width}"));
+                    self.nodes[n].reports.push_back(Copied::Picture(image));
+                }
+                Action::FetchImage { id, from, hash, .. } => {
+                    self.nodes[n].fetches.push_back(Fetch { id, from, hash });
+                }
+                Action::CancelFetch { id } => {
+                    self.nodes[n].fetches.retain(|fetch| fetch.id != id);
                 }
                 Action::Send { to, message } => {
                     for peer in to {

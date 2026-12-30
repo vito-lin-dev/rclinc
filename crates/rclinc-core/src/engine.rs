@@ -5,7 +5,7 @@
 //! that a timestamp is never reused after a crash.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
 };
 
@@ -14,9 +14,10 @@ use thiserror::Error;
 
 use crate::{
     ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Direction, Event,
-    HashPrefix, History, Image, ItemError, LamportClock, LamportTs, Membership, MembershipChange,
-    MembershipDigest, MembershipError, Pause, PeerAddr, Record, Refusal, Sensitivity, VersionGap,
-    check_local_text,
+    HashPrefix, History, Image, ImageInfo, ItemError, LamportClock, LamportTs, Membership,
+    MembershipChange, MembershipDigest, MembershipError, Pause, PeerAddr, Record, Refusal,
+    Sensitivity, VersionGap, check_local_text,
+    images::{FetchError, MAX_RELAYED_BYTES, Request, Store, Wanted},
     v2::{AppVersion, Capabilities, Content, DeviceKind, Hello, Item, Message},
 };
 
@@ -76,6 +77,11 @@ pub enum Input {
         /// What the backend knows about its sensitivity.
         sensitivity: Sensitivity,
     },
+    /// The local clipboard has a new image that exceeds the limits. Backends do not read those.
+    LargeImageCopied {
+        /// What the backend knows about its sensitivity.
+        sensitivity: Sensitivity,
+    },
     /// A connection to a device is ready for messages of the first version.
     PeerConnected(DeviceId),
     /// A connection to a device is ready for messages of the second version.
@@ -95,6 +101,22 @@ pub enum Input {
         from: DeviceId,
         /// The message.
         message: Message,
+    },
+    /// An answer to [`Action::FetchImage`]. Whoever gives it has checked that the image is what
+    /// the item describes.
+    ImageFetched {
+        /// The number of the request.
+        id: u64,
+        /// The image, or why it did not come.
+        result: Result<Image, FetchError>,
+    },
+    /// Data to and from a connected device now travels like this. Until this is known, it is
+    /// taken to go through a relay.
+    PathChanged {
+        /// The device.
+        peer: DeviceId,
+        /// Whether it goes through a relay.
+        is_relayed: bool,
     },
     /// The present time in milliseconds since 1970. Only a pause depends on it.
     TimeIs(u64),
@@ -183,8 +205,8 @@ pub enum CommandError {
     /// The history has fewer entries.
     #[error("the history has only {0} entries")]
     NoSuchNumber(usize),
-    /// The entry is an image that is not on this device.
-    #[error("that image is not on this device")]
+    /// The entry is an image that is neither here nor on a connected device.
+    #[error("no connected device has that image any more")]
     NoImage,
     /// No hash starts like that.
     #[error("no entry of the history has a hash that starts like this")]
@@ -213,6 +235,25 @@ pub enum Action {
     SaveState,
     /// Put a text into the local clipboard.
     WriteClipboard(ClipText),
+    /// Put an image into the local clipboard.
+    WriteImage(Image),
+    /// Get an image from a connected device and answer with [`Input::ImageFetched`], unless it is
+    /// cancelled before.
+    FetchImage {
+        /// Number of the request.
+        id: u64,
+        /// The device to ask.
+        from: DeviceId,
+        /// What to ask for.
+        hash: ContentHash,
+        /// What it has to be.
+        info: ImageInfo,
+    },
+    /// Stop getting an image and forget what has arrived of it.
+    CancelFetch {
+        /// Number of the request.
+        id: u64,
+    },
     /// Send a message to one or more devices with a connection of the first version.
     Send {
         /// The receivers.
@@ -316,6 +357,9 @@ struct Peer {
     wire: Wire,
     /// Known once its `Hello` has arrived.
     about: Option<About>,
+    is_relayed: bool,
+    /// Items it has announced, or that were sent to it.
+    knows: BTreeSet<LamportTs>,
     phase: Phase,
     /// Digest of the record set the peer will have after processing what we
     /// sent, as far as we know.
@@ -357,6 +401,9 @@ pub struct Engine {
     /// Hashes of what was written to the clipboard and whose change report is still
     /// to come, oldest first.
     pending_writes: VecDeque<ContentHash>,
+    /// The image that was written to the clipboard and has been there ever since. Systems may
+    /// report it more than once, for instance when they convert it to other formats.
+    written_image: Option<ContentHash>,
     counters: Counters,
     /// The newest timestamp that was ever at the top of the history. Items that
     /// reach the top because something newer went away are not written to the
@@ -366,6 +413,11 @@ pub struct Engine {
     pause: Option<Pause>,
     /// Whether images are synchronised here.
     images: bool,
+    store: Store,
+    /// The images to be fetched: at most one that was chosen, and one that was the newest item.
+    wanted: Vec<Wanted>,
+    /// Number of the last request for an image.
+    last_request: u64,
     kind: DeviceKind,
     app: AppVersion,
     state_changed: bool,
@@ -396,11 +448,15 @@ impl Engine {
             addresses: state.addresses,
             peers: BTreeMap::new(),
             pending_writes: VecDeque::new(),
+            written_image: None,
             counters: Counters::default(),
             newest_top: None,
             direction: Direction::default(),
             pause: state.pause,
             images: false,
+            store: Store::default(),
+            wanted: Vec::new(),
+            last_request: 0,
             kind: DeviceKind::default(),
             app: AppVersion::default(),
             state_changed: false,
@@ -442,6 +498,11 @@ impl Engine {
     pub fn introduce(&mut self, kind: DeviceKind, app: AppVersion) {
         self.kind = kind;
         self.app = app;
+    }
+
+    /// The images on this device that belong to an item, for devices that ask for them.
+    pub fn stored_images(&self) -> impl Iterator<Item = &Image> {
+        self.store.iter()
     }
 
     /// What a connected device has said about itself, once it has.
@@ -545,7 +606,10 @@ impl Engine {
                 self.on_clipboard_changed(text, sensitivity, &mut out);
             }
             Input::ImageCopied { image, sensitivity } => {
-                self.on_image_copied(&image, sensitivity, &mut out);
+                self.on_image_copied(Some(&image), sensitivity, &mut out);
+            }
+            Input::LargeImageCopied { sensitivity } => {
+                self.on_image_copied(None, sensitivity, &mut out);
             }
             Input::PeerConnected(peer) => self.on_connected(peer, Wire::First, &mut out),
             Input::PeerConnectedV2(peer) => self.on_connected(peer, Wire::Second, &mut out),
@@ -557,6 +621,12 @@ impl Engine {
             }
             Input::MessageReceivedV2 { from, message } => {
                 self.on_message(from, Wire::Second, message, &mut out);
+            }
+            Input::ImageFetched { id, result } => self.on_image_fetched(id, result, &mut out),
+            Input::PathChanged { peer, is_relayed } => {
+                if let Some(peer) = self.peers.get_mut(&peer) {
+                    peer.is_relayed = is_relayed;
+                }
             }
             Input::TimeIs(now) => {
                 let until = self.pause.and_then(|pause| pause.until);
@@ -650,12 +720,23 @@ impl Engine {
             Command::Copy(selection) => {
                 self.require_member()?;
                 let item = self.find(&selection)?;
-                let text = item.as_text().ok_or(CommandError::NoImage)?.clone();
-                if self.require_sending().is_ok() {
-                    // Does nothing if it is at the top already.
-                    self.add_local_text(text.clone(), &mut out)?;
+                match item.content.clone() {
+                    Content::Text(text) => {
+                        if self.require_sending().is_ok() {
+                            // Does nothing if it is at the top already.
+                            self.add_local_text(text.clone(), &mut out)?;
+                        }
+                        self.write_clipboard(text, &mut out);
+                    }
+                    Content::Image(info) => {
+                        let hash = item.hash;
+                        if let Some(image) = self.store.get(hash).cloned() {
+                            self.copy_image(image, &mut out)?;
+                        } else {
+                            self.choose_image(hash, info, &mut out)?;
+                        }
+                    }
                 }
-                self.write_clipboard(text, &mut out);
             }
             Command::Pause(pause) => self.set_pause(Some(pause)),
             Command::Resume => self.set_pause(None),
@@ -665,6 +746,7 @@ impl Engine {
 
     /// Puts the save action first, before anything that relies on it.
     fn finish(&mut self, mut out: Vec<Action>) -> Vec<Action> {
+        self.look_after_images(&mut out);
         if std::mem::take(&mut self.state_changed) {
             out.insert(0, Action::SaveState);
         }
@@ -760,8 +842,24 @@ impl Engine {
         }
     }
 
-    fn on_image_copied(&mut self, image: &Image, sensitivity: Sensitivity, out: &mut Vec<Action>) {
-        if self.is_own_write(image.hash()) || self.status() != GroupStatus::Member || !self.images {
+    /// Without an `image`, it is too large.
+    fn on_image_copied(
+        &mut self,
+        image: Option<&Image>,
+        sensitivity: Sensitivity,
+        out: &mut Vec<Action>,
+    ) {
+        let written = self.written_image;
+        let is_own = image.is_some_and(|image| {
+            // Nothing else has been in the clipboard since.
+            self.is_own_write(image.hash()) || written == Some(image.hash())
+        });
+        if is_own {
+            self.written_image = written;
+            return;
+        }
+        self.settle_writes();
+        if self.status() != GroupStatus::Member || !self.images {
             return;
         }
         if self.require_sending().is_err() {
@@ -772,10 +870,14 @@ impl Engine {
             self.counters.sensitive += 1;
             return;
         }
-        match image.info().check() {
-            Err(ItemError::TooLarge) => self.counters.too_large += 1,
+        let check = image.map(|image| image.info().check().map(|()| image));
+        match check.unwrap_or(Err(ItemError::TooLarge)) {
+            Err(ItemError::TooLarge) => {
+                self.counters.too_large += 1;
+                out.push(Action::Event(Event::ImageTooLarge));
+            }
             Err(_) => {}
-            Ok(()) => {
+            Ok(image) => {
                 if sensitivity == Sensitivity::Unknown {
                     self.counters.unknown_sensitivity += 1;
                 }
@@ -784,6 +886,8 @@ impl Engine {
                     self.counters.clock_exhausted += 1;
                     out.push(Action::Event(Event::ClockExhausted));
                 }
+                // Forgotten again right away if it did not become an item.
+                self.store.insert(image.clone());
             }
         }
     }
@@ -802,10 +906,16 @@ impl Engine {
                 true
             }
             None => {
-                self.pending_writes.clear();
+                self.settle_writes();
                 false
             }
         }
+    }
+
+    /// Something else is in the clipboard now, so nothing is to come of what was written before.
+    fn settle_writes(&mut self) {
+        self.pending_writes.clear();
+        self.written_image = None;
     }
 
     fn add_local_text(
@@ -857,12 +967,194 @@ impl Engine {
 
     /// Replaces the content of the local clipboard and expects a report about it.
     fn write_clipboard(&mut self, text: ClipText, out: &mut Vec<Action>) {
+        self.expect_report(ContentHash::of(text.as_str()));
+        self.written_image = None;
+        out.push(Action::WriteClipboard(text));
+    }
+
+    fn write_image(&mut self, image: Image, out: &mut Vec<Action>) {
+        self.expect_report(image.hash());
+        self.written_image = Some(image.hash());
+        out.push(Action::WriteImage(image));
+    }
+
+    fn expect_report(&mut self, hash: ContentHash) {
         if self.pending_writes.len() == MAX_PENDING_WRITES {
             self.pending_writes.pop_front();
         }
-        self.pending_writes
-            .push_back(ContentHash::of(text.as_str()));
-        out.push(Action::WriteClipboard(text));
+        self.pending_writes.push_back(hash);
+    }
+
+    // --- images ------------------------------------------------------------
+
+    /// Copies an image from the history again.
+    fn copy_image(
+        &mut self,
+        image: Image,
+        out: &mut Vec<Action>,
+    ) -> Result<(), crate::ClockExhausted> {
+        if self.require_sending().is_ok() {
+            // Does nothing if it is at the top already.
+            self.add_local(image.hash(), |ts| Item::image(ts, &image), out)?;
+        }
+        self.write_image(image, out);
+        Ok(())
+    }
+
+    /// The user wants an image that is not here.
+    fn choose_image(
+        &mut self,
+        hash: ContentHash,
+        info: ImageInfo,
+        out: &mut Vec<Action>,
+    ) -> Result<(), CommandError> {
+        if self.sources(hash).is_empty() {
+            return Err(CommandError::NoImage);
+        }
+        self.stop_wanting(|wanted| wanted.is_chosen && wanted.hash != hash, out);
+        if let Some(wanted) = self.wanted.iter_mut().find(|it| it.hash == hash) {
+            wanted.is_chosen = true;
+            // The user may know that something has changed since.
+            wanted.failed.clear();
+            wanted.is_reported = false;
+        } else {
+            self.want(hash, info, true);
+        }
+        Ok(())
+    }
+
+    fn want(&mut self, hash: ContentHash, info: ImageInfo, is_chosen: bool) {
+        self.wanted.push(Wanted {
+            hash,
+            info,
+            is_chosen,
+            request: None,
+            failed: BTreeSet::new(),
+            is_reported: false,
+        });
+    }
+
+    fn stop_wanting(&mut self, which: impl Fn(&Wanted) -> bool, out: &mut Vec<Action>) {
+        self.wanted.retain(|wanted| {
+            let stop = which(wanted);
+            if let (true, Some(request)) = (stop, wanted.request) {
+                out.push(Action::CancelFetch { id: request.id });
+            }
+            !stop
+        });
+    }
+
+    /// Connected devices that should have the image, those without a relay in between first.
+    fn sources(&self, hash: ContentHash) -> Vec<(DeviceId, bool)> {
+        let item = self.history.items().iter().find(|item| item.hash == hash);
+        let ts = item.map(|item| item.ts);
+        let sources = self.active().filter(move |(_, peer)| {
+            peer.wire == Wire::Second && ts.is_some_and(|ts| peer.knows.contains(&ts))
+        });
+        let mut sources: Vec<_> = sources.map(|(id, peer)| (id, peer.is_relayed)).collect();
+        sources.sort_by_key(|(_, is_relayed)| *is_relayed);
+        sources
+    }
+
+    fn on_image_fetched(
+        &mut self,
+        id: u64,
+        result: Result<Image, FetchError>,
+        out: &mut Vec<Action>,
+    ) {
+        let is_answered = |wanted: &Wanted| wanted.request.is_some_and(|it| it.id == id);
+        let Some(position) = self.wanted.iter().position(is_answered) else {
+            // It is not wanted any more.
+            return;
+        };
+        let wanted = &mut self.wanted[position];
+        let Some(request) = wanted.request.take() else {
+            return;
+        };
+        let fits = |image: &Image| image.hash() == wanted.hash && image.info() == wanted.info;
+        let result = match result {
+            Ok(image) if !fits(&image) => Err(FetchError::Invalid("it is another image")),
+            result => result,
+        };
+        match result {
+            Err(error) => {
+                wanted.failed.insert(request.from);
+                if matches!(error, FetchError::Invalid(_)) {
+                    let peer = request.from;
+                    out.push(Action::Event(Event::ImageRefused { peer, error }));
+                }
+            }
+            Ok(image) => {
+                let is_chosen = self.wanted.remove(position).is_chosen;
+                self.store.insert(image.clone());
+                let is_newest = self.history.top_hash() == Some(image.hash());
+                if is_chosen {
+                    if self.copy_image(image, out).is_err() {
+                        out.push(Action::Event(Event::ClockExhausted));
+                    }
+                } else if is_newest && self.is_receiving() {
+                    self.write_image(image, out);
+                }
+            }
+        }
+    }
+
+    /// Forgets what belongs to no item any more, and asks for what is missing.
+    fn look_after_images(&mut self, out: &mut Vec<Action>) {
+        let items = self.history.items().iter();
+        let present: BTreeSet<_> = items.clone().map(|item| item.hash).collect();
+        let known: BTreeSet<_> = items.map(|item| item.ts).collect();
+        self.store.retain(|hash| present.contains(&hash));
+        for peer in self.peers.values_mut() {
+            // Until the opening is over, it may have announced items that are still to come.
+            if peer.phase == Phase::Active {
+                peer.knows.retain(|ts| known.contains(ts));
+            }
+        }
+        let is_receiving = self.is_receiving();
+        let is_over = |it: &Wanted| !present.contains(&it.hash) || !(it.is_chosen || is_receiving);
+        self.stop_wanting(is_over, out);
+
+        for mut wanted in std::mem::take(&mut self.wanted) {
+            // A device that connects again gets another chance.
+            wanted.failed.retain(|peer| self.peers.contains_key(peer));
+            if let Some(request) = wanted.request {
+                if self.peers.contains_key(&request.from) {
+                    self.wanted.push(wanted);
+                    continue;
+                }
+                out.push(Action::CancelFetch { id: request.id });
+                wanted.request = None;
+            }
+            let (hash, info) = (wanted.hash, wanted.info);
+            let mut sources = self.sources(hash);
+            sources.retain(|(id, _)| !wanted.failed.contains(id));
+            let is_cheap = wanted.is_chosen || info.bytes <= MAX_RELAYED_BYTES;
+            let source = sources
+                .iter()
+                .find(|(_, is_relayed)| is_cheap || !is_relayed);
+            if let Some((from, _)) = source {
+                self.last_request += 1;
+                let (id, from) = (self.last_request, *from);
+                wanted.request = Some(Request { id, from });
+                out.push(Action::FetchImage {
+                    id,
+                    from,
+                    hash,
+                    info,
+                });
+            } else if sources.is_empty() && (wanted.is_chosen || !wanted.failed.is_empty()) {
+                if !std::mem::replace(&mut wanted.is_reported, true) {
+                    out.push(Action::Event(Event::ImageUnavailable));
+                }
+                if wanted.is_chosen {
+                    // The user has to ask again.
+                    continue;
+                }
+                // The newest item may still come from a device that connects later.
+            }
+            self.wanted.push(wanted);
+        }
     }
 
     // --- connections -----------------------------------------------------
@@ -881,6 +1173,8 @@ impl Engine {
             Peer {
                 wire,
                 about: None,
+                is_relayed: true,
+                knows: BTreeSet::new(),
                 phase: Phase::AwaitHello,
                 announced_membership: hello.membership,
                 announced_clear: hello.cleared_up_to,
@@ -1028,6 +1322,7 @@ impl Engine {
             return;
         };
         state.phase = Phase::Active;
+        state.knows.extend(known);
         let wire = state.wire;
         let announced_too_much = std::mem::take(&mut state.announced_too_much);
 
@@ -1048,13 +1343,15 @@ impl Engine {
     }
 
     /// Sends what is not in `known`, the list from the peer's `Hello`.
-    fn send_missing_items(&self, peer: DeviceId, known: &[LamportTs], out: &mut Vec<Action>) {
-        let Some(state) = self.peers.get(&peer) else {
+    fn send_missing_items(&mut self, peer: DeviceId, known: &[LamportTs], out: &mut Vec<Action>) {
+        let Some(state) = self.peers.get_mut(&peer) else {
             return;
         };
         let missing = self.history.items().iter();
         let missing = missing.filter(|item| !known.contains(&item.ts) && state.receives(item));
-        for batch in Message::history_batches(missing.cloned().collect()) {
+        let missing: Vec<_> = missing.cloned().collect();
+        state.knows.extend(missing.iter().map(|item| item.ts));
+        for batch in Message::history_batches(missing) {
             self.send(peer, batch, out);
         }
     }
@@ -1085,10 +1382,15 @@ impl Engine {
     }
 
     /// Tells everyone about a new item who can have it.
-    fn push_item(&self, except: Option<DeviceId>, item: Item, out: &mut Vec<Action>) {
+    fn push_item(&mut self, except: Option<DeviceId>, item: Item, out: &mut Vec<Action>) {
         let to = self.active().filter(|(id, _)| Some(*id) != except);
         let to = to.filter(|(_, peer)| peer.receives(&item));
-        let to = to.map(|(id, _)| id).collect();
+        let to: Vec<_> = to.map(|(id, _)| id).collect();
+        for id in &to {
+            if let Some(peer) = self.peers.get_mut(id) {
+                peer.knows.insert(item.ts);
+            }
+        }
         self.send_to(to, Message::ItemPush(item), out);
     }
 
@@ -1133,6 +1435,9 @@ impl Engine {
             match verdict {
                 Ok(()) => {
                     self.observe(item.ts.counter);
+                    if let Some(peer) = self.peers.get_mut(&from) {
+                        peer.knows.insert(item.ts);
+                    }
                     accepted.push(item);
                 }
                 Err(error) => {
@@ -1156,11 +1461,22 @@ impl Engine {
             return;
         };
         self.newest_top = Some(top.ts);
-        if let Some(text) = top.as_text().cloned()
-            && top.origin != self.id
-            && self.is_receiving()
-        {
-            self.write_clipboard(text, out);
+        if top.origin == self.id || !self.is_receiving() {
+            return;
+        }
+        let hash = top.hash;
+        match top.content.clone() {
+            Content::Text(text) => self.write_clipboard(text, out),
+            Content::Image(info) => {
+                if let Some(image) = self.store.get(hash).cloned() {
+                    self.write_image(image, out);
+                    return;
+                }
+                self.stop_wanting(|wanted| !wanted.is_chosen && wanted.hash != hash, out);
+                if self.wanted.iter().all(|wanted| wanted.hash != hash) {
+                    self.want(hash, info, false);
+                }
+            }
         }
     }
 

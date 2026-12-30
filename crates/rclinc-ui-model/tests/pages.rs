@@ -218,6 +218,8 @@ fn every_state_says_what_it_should() {
                 EventNewerVersion,
                 EventMisbehaved,
                 EventExhausted,
+                EventLargeImage,
+                EventNoImage,
                 AgoNow,
                 AgoMinutes,
                 AgoHours,

@@ -30,19 +30,58 @@ mod worker;
 pub use mock::MockClipboard;
 use std::sync::Arc;
 
-use rclinc_core::{ClipText, Sensitivity};
+use rclinc_core::{ClipText, Image, ImageData, MAX_IMAGE_BYTES, Sensitivity};
+use rclinc_image::{Fingerprint, ImageError};
 pub use select::{BackendKind, BackendOptions, open};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// A change of the local clipboard text.
+/// A change of the local clipboard. It is about a text, unless there is only an image.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClipboardChange {
     /// The new text. Backends leave it empty if it is sensitive and they can
     /// tell without reading it.
     pub text: ClipText,
+    /// The new image, if the change is about one.
+    pub image: Option<CopiedImage>,
     /// Whether the source marked the text as sensitive.
     pub sensitivity: Sensitivity,
+}
+
+/// An image that somebody has copied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CopiedImage {
+    /// A valid image within the limits.
+    Read {
+        /// The image.
+        image: Image,
+        /// What its pixels look like. The bytes of an image change when a system converts it.
+        fingerprint: Fingerprint,
+    },
+    /// It exceeds the limits, so it was not read, or not to the end.
+    TooLarge,
+    /// It is sensitive, so it was not read.
+    Sensitive,
+}
+
+impl CopiedImage {
+    /// Checks a PNG file from the clipboard. `None` if it is not a valid one.
+    pub fn from_png(data: ImageData) -> Option<Self> {
+        if data.len() > MAX_IMAGE_BYTES {
+            return Some(Self::TooLarge);
+        }
+        match rclinc_image::check(data.as_bytes()) {
+            Ok(checked) => Some(Self::Read {
+                image: Image::png(checked.width, checked.height, data),
+                fingerprint: checked.fingerprint,
+            }),
+            Err(ImageError::TooLarge) => Some(Self::TooLarge),
+            Err(error) => {
+                tracing::debug!("ignored a copied image: {error}");
+                None
+            }
+        }
+    }
 }
 
 /// Receives the changes a backend reports. Must return quickly.
@@ -91,11 +130,22 @@ pub struct WriteError(pub String);
 ///
 /// Changes are reported through the [`OnChange`] callback given at creation.
 /// The content present at that time is the baseline and is not reported.
-/// Content other than text is never reported. A backend may or may not report
-/// its own writes; the engine recognises them.
+/// Images are only reported by backends that say so, and files never. A backend may or may not
+/// report the texts it wrote itself; the engine recognises them. It does not report the images it
+/// wrote itself, as far as the platform lets it tell.
 pub trait ClipboardBackend: Send {
     /// Puts a text into the clipboard. May return before it is visible.
     fn write(&self, text: &ClipText) -> Result<(), WriteError>;
+
+    /// Whether this backend reads and writes images. The others leave them alone.
+    fn handles_images(&self) -> bool {
+        false
+    }
+
+    /// Puts an image into the clipboard, like [`ClipboardBackend::write`].
+    fn write_image(&self, _image: &Image) -> Result<(), WriteError> {
+        Err(WriteError("it does not take images".to_owned()))
+    }
 
     /// Settles what is under way, then calls `done`.
     ///

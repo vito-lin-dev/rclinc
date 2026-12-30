@@ -174,6 +174,7 @@ mod tests {
             let text = content.1.clone();
             (text != "not text").then(|| ClipboardChange {
                 text: ClipText::new(text),
+                image: None,
                 sensitivity: Sensitivity::NotSensitive,
             })
         }

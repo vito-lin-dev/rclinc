@@ -8,7 +8,9 @@
 mod support;
 
 use iroh::{EndpointAddr, RelayUrl, test_utils::run_relay_server, tls::CaTlsConfig};
-use rclinc_core::{ClipText, Command};
+use rclinc_core::{
+    ClipText, Command, Image, ImageData, Input, MAX_RELAYED_BYTES, Selection, Sensitivity,
+};
 use support::{Node, PATIENCE, drive, join, key, name};
 use tokio::time::timeout;
 
@@ -84,4 +86,36 @@ async fn a_code_can_be_entered_through_a_shared_relay() {
         .await
         .unwrap();
     assert_eq!(joined, Ok(key(1).id()));
+}
+
+/// Public relays limit how much passes through, so a large image has to be asked for.
+#[tokio::test]
+async fn only_small_images_go_through_a_relay_on_their_own() {
+    let (_, url, _relay) = run_relay_server().await.unwrap();
+    let lookup = MemoryLookup::new();
+    let mut a = start(1, &url, Some(&lookup)).await;
+    let mut b = start(2, &url, Some(&lookup)).await;
+    a.engine.set_images(true);
+    b.engine.set_images(true);
+    join(&mut a, &mut b).await;
+    let large = usize::try_from(MAX_RELAYED_BYTES).unwrap() + 1;
+    let mut hash = None;
+    for (width, bytes) in [(1, large), (2, 1000)] {
+        let image = Image::png(width, 1, ImageData::new(vec![1; bytes]));
+        hash = hash.or(Some(image.hash()));
+        let sensitivity = Sensitivity::NotSensitive;
+        let actions = a.engine.handle(Input::ImageCopied { image, sensitivity });
+        a.run(actions);
+        let items = usize::try_from(width).unwrap();
+        drive(&mut a, &mut b, |_, b| {
+            b.engine.history().items().len() == items
+        })
+        .await;
+    }
+    drive(&mut a, &mut b, |_, b| !b.clipboard.is_empty()).await;
+    assert_eq!(b.clipboard, ["image 2x1"]);
+    let prefix = hash.unwrap().short().parse().unwrap();
+    b.command(Command::Copy(Selection::Hash(prefix)));
+    drive(&mut a, &mut b, |_, b| b.clipboard.len() == 2).await;
+    assert_eq!(b.clipboard, ["image 2x1", "image 1x1"]);
 }

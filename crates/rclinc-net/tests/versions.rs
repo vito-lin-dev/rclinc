@@ -88,7 +88,9 @@ async fn two_devices_use_the_newest_version_both_know() {
         let arrived = async {
             loop {
                 match to_events.recv().await.unwrap() {
-                    NetEvent::Connected(_) | NetEvent::Disconnected(_) => {}
+                    NetEvent::Connected(_)
+                    | NetEvent::Disconnected(_)
+                    | NetEvent::PathChanged(..) => {}
                     event => break event,
                 }
             }

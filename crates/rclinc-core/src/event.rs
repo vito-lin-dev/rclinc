@@ -4,7 +4,7 @@ use std::{fmt, net::SocketAddr};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DeviceId, DeviceName, ItemError, MembershipError, PairingError};
+use crate::{DeviceId, DeviceName, FetchError, ItemError, MembershipError, PairingError};
 
 /// Why this device and a member cannot understand each other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +111,17 @@ pub enum Event {
         /// The address set for it.
         address: SocketAddr,
     },
+    /// An image copied here exceeds the limits and stays here.
+    ImageTooLarge,
+    /// A device sent an image that is not what its item describes, or none that is allowed.
+    ImageRefused {
+        /// The device.
+        peer: DeviceId,
+        /// What was wrong.
+        error: FetchError,
+    },
+    /// None of the connected devices could send an image.
+    ImageUnavailable,
     /// The logical clock cannot advance any more.
     ClockExhausted,
 }
@@ -197,6 +208,13 @@ impl fmt::Display for Event {
                     "another device answered instead of {device}; check {address}, the address \
                      set for it with `rclinc peers set-addr`"
                 )
+            }
+            Self::ImageTooLarge => f.write_str("a copied image is too large and stays here"),
+            Self::ImageRefused { peer, error } => {
+                write!(f, "refused an image from {peer}: {error}")
+            }
+            Self::ImageUnavailable => {
+                f.write_str("no connected device could send an image; it can be tried again")
             }
             Self::ClockExhausted => f.write_str("the logical clock is exhausted"),
         }

@@ -26,6 +26,7 @@ directories.workspace = true
 rclinc-client = { workspace = true, features = ["connection"] }
 rclinc-clipboard.workspace = true
 rclinc-core.workspace = true
+rclinc-image.workspace = true
 rclinc-net.workspace = true
 rclinc-update = { workspace = true, features = ["request"] }
 serde.workspace = true

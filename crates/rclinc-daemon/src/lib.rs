@@ -13,6 +13,7 @@ mod daemon;
 mod data_dir;
 mod doctor;
 mod events;
+mod images;
 mod json;
 pub mod logging;
 mod menu;
