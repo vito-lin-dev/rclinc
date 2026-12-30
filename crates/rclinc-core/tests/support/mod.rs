@@ -5,11 +5,31 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rclinc_core::{
-    Action, ClipText, Command, CommandError, DeviceId, DeviceKey, DeviceName, Engine, Event, Input,
-    Message, PersistentState, Sensitivity, codec::HEADER_BYTES,
+    Action, ClipText, Command, CommandError, DeviceId, DeviceKey, DeviceName, Engine, Event, Image,
+    ImageData, Input, Message, PersistentState, Sensitivity, codec::HEADER_BYTES, v2,
 };
 
 pub const MARKER: &str = "RCLINC_TEST_MARKER_";
+
+/// What a program can put into a simulated clipboard.
+#[derive(Debug, Clone)]
+pub enum Copied {
+    Text(String),
+    /// An image, which is told apart by its width.
+    Image(u32),
+}
+
+/// A message on its way, in the version of the connection.
+#[derive(Debug, Clone)]
+enum InFlight {
+    First(Message),
+    Second(v2::Message),
+}
+
+pub fn image(width: u32) -> Image {
+    let bytes = [b"made up, width ".as_slice(), &width.to_be_bytes()].concat();
+    Image::png(width, 1, ImageData::new(bytes))
+}
 
 /// One simulated device.
 pub struct Node {
@@ -19,10 +39,14 @@ pub struct Node {
     saved: PersistentState,
     pub clipboard: Option<String>,
     /// Change reports the clipboard has not delivered yet.
-    reports: VecDeque<String>,
+    reports: VecDeque<Copied>,
     pub events: Vec<Event>,
-    /// Every message this device ever sent.
+    /// Every message of the first version this device ever sent.
     pub sent: Vec<Message>,
+    /// The same for the second version.
+    pub sent_v2: Vec<v2::Message>,
+    /// Knows both versions and synchronises images.
+    is_new: bool,
 }
 
 /// A step the simulated world could take next.
@@ -37,7 +61,7 @@ pub struct World {
     pub nodes: Vec<Node>,
     /// Messages in flight per direction. Order within a direction is kept, as
     /// a stream does. Existing entries mark open connections.
-    links: BTreeMap<(usize, usize), VecDeque<Message>>,
+    links: BTreeMap<(usize, usize), VecDeque<InFlight>>,
 }
 
 pub fn key(n: usize) -> DeviceKey {
@@ -49,19 +73,29 @@ pub fn name(n: usize) -> DeviceName {
 }
 
 impl World {
-    /// Devices without a group.
+    /// Devices without a group, which only know the first version of the protocol.
     pub fn new(count: usize) -> Self {
+        Self::with(&vec![false; count])
+    }
+
+    /// Devices without a group. Those marked `true` know both versions of the protocol and
+    /// synchronise images.
+    pub fn with(is_new: &[bool]) -> Self {
         let mut world = Self::default();
-        for n in 0..count {
+        for (n, &is_new) in is_new.iter().enumerate() {
             let saved = PersistentState::new(name(n));
+            let mut engine = Engine::new(key(n), saved.clone()).unwrap();
+            engine.set_images(is_new);
             world.nodes.push(Node {
-                engine: Engine::new(key(n), saved.clone()).unwrap(),
+                engine,
                 key: key(n),
                 saved,
                 clipboard: None,
                 reports: VecDeque::new(),
                 events: Vec::new(),
                 sent: Vec::new(),
+                sent_v2: Vec::new(),
+                is_new,
             });
         }
         world
@@ -69,7 +103,13 @@ impl World {
 
     /// Devices that all joined one group and are connected and settled.
     pub fn group(count: usize) -> Self {
-        let mut world = Self::new(count);
+        Self::group_with(&vec![false; count])
+    }
+
+    /// The same with devices as in [`World::with`].
+    pub fn group_with(is_new: &[bool]) -> Self {
+        let count = is_new.len();
+        let mut world = Self::with(is_new);
         world.command(0, Command::Init { name: None }).unwrap();
         for n in 1..count {
             world.add_member(0, n);
@@ -107,7 +147,15 @@ impl World {
     /// The user copies a text. The report about it arrives later.
     pub fn copy(&mut self, n: usize, text: &str) {
         self.nodes[n].clipboard = Some(text.to_owned());
-        self.nodes[n].reports.push_back(text.to_owned());
+        self.nodes[n]
+            .reports
+            .push_back(Copied::Text(text.to_owned()));
+    }
+
+    /// The user copies an image.
+    pub fn copy_image(&mut self, n: usize, width: u32) {
+        self.nodes[n].clipboard = Some(format!("image {width}"));
+        self.nodes[n].reports.push_back(Copied::Image(width));
     }
 
     pub fn input(&mut self, n: usize, input: Input) {
@@ -126,8 +174,20 @@ impl World {
         }
         self.links.insert((a, b), VecDeque::new());
         self.links.insert((b, a), VecDeque::new());
-        self.input(a, Input::PeerConnected(self.id(b)));
-        self.input(b, Input::PeerConnected(self.id(a)));
+        for (here, there) in [(a, b), (b, a)] {
+            let peer = self.id(there);
+            let connected = if self.is_second(a, b) {
+                Input::PeerConnectedV2(peer)
+            } else {
+                Input::PeerConnected(peer)
+            };
+            self.input(here, connected);
+        }
+    }
+
+    /// Whether these two talk in the second version of the protocol.
+    pub fn is_second(&self, a: usize, b: usize) -> bool {
+        self.nodes[a].is_new && self.nodes[b].is_new
     }
 
     pub fn connect_all(&mut self) {
@@ -161,6 +221,7 @@ impl World {
         let node = &mut self.nodes[n];
         node.reports.clear();
         node.engine = Engine::new(node.key.clone(), node.saved.clone()).unwrap();
+        node.engine.set_images(node.is_new);
     }
 
     fn steps(&self) -> Vec<Step> {
@@ -183,27 +244,39 @@ impl World {
         }
         match steps[choice % steps.len()] {
             Step::Report(n) => {
-                let text = self.nodes[n].reports.pop_front().unwrap();
-                self.input(
-                    n,
-                    Input::ClipboardChanged {
+                let sensitivity = Sensitivity::NotSensitive;
+                let input = match self.nodes[n].reports.pop_front().unwrap() {
+                    Copied::Text(text) => Input::ClipboardChanged {
                         text: ClipText::new(text),
-                        sensitivity: Sensitivity::NotSensitive,
+                        sensitivity,
                     },
-                );
+                    Copied::Image(width) => Input::ImageCopied {
+                        image: image(width),
+                        sensitivity,
+                    },
+                };
+                self.input(n, input);
             }
             Step::Deliver { from, to } => {
                 let queue = self.links.get_mut(&(from, to)).unwrap();
                 let message = queue.pop_front().unwrap();
-                let bye = matches!(message, Message::Bye { .. });
+                let bye = matches!(
+                    message,
+                    InFlight::First(Message::Bye { .. })
+                        | InFlight::Second(v2::Message::Bye { .. })
+                );
                 let from_id = self.id(from);
-                self.input(
-                    to,
-                    Input::MessageReceived {
+                let input = match message {
+                    InFlight::First(message) => Input::MessageReceived {
                         from: from_id,
                         message,
                     },
-                );
+                    InFlight::Second(message) => Input::MessageReceivedV2 {
+                        from: from_id,
+                        message,
+                    },
+                };
+                self.input(to, input);
                 if bye {
                     self.disconnect(from, to);
                 }
@@ -230,15 +303,25 @@ impl World {
                 }
                 Action::WriteClipboard(text) => {
                     self.nodes[n].clipboard = Some(text.as_str().to_owned());
-                    self.nodes[n].reports.push_back(text.as_str().to_owned());
+                    let report = Copied::Text(text.as_str().to_owned());
+                    self.nodes[n].reports.push_back(report);
                 }
                 Action::Send { to, message } => {
                     for peer in to {
                         self.transmit(n, peer, &message);
                     }
                 }
+                Action::SendV2 { to, message } => {
+                    for peer in to {
+                        self.transmit_v2(n, peer, &message);
+                    }
+                }
                 Action::Disconnect { peer, reason } => {
-                    self.transmit(n, peer, &Message::Bye { reason });
+                    if self.is_second(n, self.index(peer)) {
+                        self.transmit_v2(n, peer, &v2::Message::Bye { reason });
+                    } else {
+                        self.transmit(n, peer, &Message::Bye { reason });
+                    }
                 }
                 Action::Event(event) => self.nodes[n].events.push(event),
             }
@@ -250,15 +333,33 @@ impl World {
         let frame = message.to_frame().unwrap();
         let decoded = Message::from_payload(&frame[HEADER_BYTES..]).unwrap();
         self.nodes[from].sent.push(decoded.clone());
+        self.queue(from, to, InFlight::First(decoded));
+    }
+
+    fn transmit_v2(&mut self, from: usize, to: DeviceId, message: &v2::Message) {
+        let frame = message.to_frame().unwrap();
+        let decoded = v2::Message::from_payload(&frame[HEADER_BYTES..]).unwrap();
+        self.nodes[from].sent_v2.push(decoded.clone());
+        self.queue(from, to, InFlight::Second(decoded));
+    }
+
+    fn queue(&mut self, from: usize, to: DeviceId, message: InFlight) {
         let to = self.index(to);
+        let second = matches!(message, InFlight::Second(_));
+        assert_eq!(second, self.is_second(from, to), "the wrong version");
         if let Some(queue) = self.links.get_mut(&(from, to)) {
-            queue.push_back(decoded);
+            queue.push_back(message);
         }
     }
 
     pub fn history(&self, n: usize) -> Vec<String> {
         let items = self.nodes[n].engine.history().items().iter();
-        items.map(|item| item.text.as_str().to_owned()).collect()
+        items
+            .map(|item| match &item.content {
+                v2::Content::Text(text) => text.as_str().to_owned(),
+                v2::Content::Image(image) => format!("image {}", image.width),
+            })
+            .collect()
     }
 
     /// How many messages of the kind `device` sent so far.

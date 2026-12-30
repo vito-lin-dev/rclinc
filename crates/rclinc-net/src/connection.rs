@@ -5,7 +5,8 @@ use std::{sync::Arc, time::Duration};
 use iroh::endpoint::{ApplicationClose, Connection, ConnectionError, RecvStream, SendStream, Side};
 use rclinc_core::{
     ByeReason, DeviceId, Message,
-    codec::{HEADER_BYTES, MAX_FRAME_BYTES, payload_length},
+    codec::{FrameError, HEADER_BYTES, MAX_FRAME_BYTES, payload_length},
+    v2,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -50,6 +51,41 @@ impl End {
     }
 }
 
+/// A message in either version of the protocol. The versions only differ in what a frame says.
+trait Wire: Sized {
+    fn decode(payload: &[u8]) -> Result<Self, FrameError>;
+    fn is_bye(&self) -> bool;
+    fn event(self, from: DeviceId) -> NetEvent;
+}
+
+impl Wire for Message {
+    fn decode(payload: &[u8]) -> Result<Self, FrameError> {
+        Self::from_payload(payload)
+    }
+
+    fn is_bye(&self) -> bool {
+        matches!(self, Self::Bye { .. })
+    }
+
+    fn event(self, from: DeviceId) -> NetEvent {
+        NetEvent::Message(from, self)
+    }
+}
+
+impl Wire for v2::Message {
+    fn decode(payload: &[u8]) -> Result<Self, FrameError> {
+        Self::from_payload(payload)
+    }
+
+    fn is_bye(&self) -> bool {
+        matches!(self, Self::Bye { .. })
+    }
+
+    fn event(self, from: DeviceId) -> NetEvent {
+        NetEvent::MessageV2(from, self)
+    }
+}
+
 /// Runs a sync connection until it ends, whichever side dialed it.
 pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connection) -> End {
     let peer = DeviceId::from_bytes(*connection.remote_id().as_bytes());
@@ -77,8 +113,15 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
     };
 
     let id = registration.id();
+    let read = async {
+        if connection.alpn() == v2::SYNC_ALPN {
+            read_messages::<v2::Message>(&registry, id, peer, receive).await
+        } else {
+            read_messages::<Message>(&registry, id, peer, receive).await
+        }
+    };
     let code = tokio::select! {
-        code = read_messages(&registry, id, peer, receive) => code,
+        code = read => code,
         code = write_messages(&mut registration, send, &connection) => code,
     };
     let end = End::close(&connection, code, "");
@@ -87,14 +130,14 @@ pub(crate) async fn run(registry: Arc<Registry>, gate: Gate, connection: Connect
 }
 
 /// Forwards incoming messages until the connection ends or misbehaves.
-async fn read_messages(
+async fn read_messages<M: Wire>(
     registry: &Registry,
     registration: u64,
     peer: DeviceId,
     mut stream: RecvStream,
 ) -> u32 {
     loop {
-        let message = match read_message(&mut stream).await {
+        let message = match read_message::<M>(&mut stream).await {
             Ok(Some(message)) => message,
             Ok(None) => return close_code::DONE,
             Err(problem) => {
@@ -103,9 +146,8 @@ async fn read_messages(
                 return close_code::PROTOCOL_ERROR;
             }
         };
-        let is_bye = matches!(message, Message::Bye { .. });
-        let event = NetEvent::Message(peer, message);
-        if !registry.emit(registration, peer, event).await {
+        let is_bye = message.is_bye();
+        if !registry.emit(registration, peer, message.event(peer)).await {
             return close_code::DUPLICATE;
         }
         if is_bye {
@@ -116,7 +158,7 @@ async fn read_messages(
 
 /// Reads one message. `Ok(None)` means the connection is gone. The length is
 /// checked before a buffer is allocated.
-async fn read_message(stream: &mut (impl AsyncRead + Unpin)) -> Result<Option<Message>, String> {
+async fn read_message<M: Wire>(stream: &mut (impl AsyncRead + Unpin)) -> Result<Option<M>, String> {
     let mut header = [0; HEADER_BYTES];
     if stream.read_exact(&mut header).await.is_err() {
         return Ok(None);
@@ -126,7 +168,7 @@ async fn read_message(stream: &mut (impl AsyncRead + Unpin)) -> Result<Option<Me
     if stream.read_exact(&mut payload).await.is_err() {
         return Ok(None);
     }
-    Message::from_payload(&payload)
+    M::decode(&payload)
         .map(Some)
         .map_err(|error| error.to_string())
 }
@@ -137,12 +179,21 @@ async fn write_messages(
     mut stream: SendStream,
     connection: &Connection,
 ) -> u32 {
+    let is_second = connection.alpn() == v2::SYNC_ALPN;
     while let Some(work) = registration.queue.recv().await {
-        let (message, last) = match work {
-            Outgoing::Message(message) => (message, false),
-            Outgoing::Close(reason) => (Message::Bye { reason }, true),
+        let (frame, goodbye) = match work {
+            Outgoing::Message(message) if !is_second => (message.to_frame(), None),
+            Outgoing::MessageV2(message) if is_second => (message.to_frame(), None),
+            Outgoing::Message(_) | Outgoing::MessageV2(_) => {
+                tracing::error!("dropped a message in the wrong version of the protocol");
+                continue;
+            }
+            Outgoing::Close(reason) if is_second => {
+                (v2::Message::Bye { reason }.to_frame(), Some(reason))
+            }
+            Outgoing::Close(reason) => (Message::Bye { reason }.to_frame(), Some(reason)),
         };
-        let frame = match message.to_frame() {
+        let frame = match frame {
             Ok(frame) => frame,
             Err(error) => {
                 tracing::error!(%error, "cannot encode a message");
@@ -152,16 +203,15 @@ async fn write_messages(
         if stream.write_all(&frame).await.is_err() {
             return close_code::DONE;
         }
-        if last {
+        if let Some(reason) = goodbye {
             // Closing right away would discard what the other side has not
             // read yet, so let it read the goodbye and close first.
             let _ = stream.finish();
             let _ = timeout(GOODBYE_TIMEOUT, connection.closed()).await;
-            return match message {
-                Message::Bye {
-                    reason: ByeReason::NotMember,
-                } => close_code::NOT_MEMBER,
-                _ => close_code::DONE,
+            return if reason == ByeReason::NotMember {
+                close_code::NOT_MEMBER
+            } else {
+                close_code::DONE
             };
         }
     }

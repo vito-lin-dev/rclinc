@@ -717,3 +717,25 @@ runs on the CI, still expected the complete log.
 - Baseline of the memory: an idle daemon of 0.1.1, optimised, alone in its group on macOS, without
   a clipboard, holds 13.8 MiB (resident; the system counts 3.8 MB as its footprint).
 - The version is `0.2.0`. The test between versions uses `v0.1.1`.
+
+## I1 The second version in the core
+
+- `rclinc_core::v2` has the messages, items and the introduction of a device; the types and the
+  encoding of the first version were not touched. The engine works with the new types only, and
+  converts messages of the first version at its edge.
+- Every message has a test for the round trip and for input that does not fit. The property tests
+  play groups of four, all new or mixed, with copies, clears, cuts, restarts and a revocation
+  (S31). All tests of the first version pass with the same assertions.
+- `Engine::set_images` is off until the daemon can do something with an image. Until then, it does
+  not ask for images, and creates none.
+
+## I2 Two versions side by side
+
+- Offering both at once needs the order of the accepting side: iroh lets that side choose, so its
+  list has the second version first. The specification expected the order of the dialing side to
+  matter.
+- Tests: the four combinations of new and old; two new devices and an old one with texts, images, a
+  clear and a revocation; the greeting on a connection of the first version, byte for byte. A longer
+  story was played once with the source code of 0.1.1, and the digest of its 53 messages is the
+  reference for S30.
+- `rclinc --version` still only names `rclinc/sync/1`. An existing test fixes these lines.

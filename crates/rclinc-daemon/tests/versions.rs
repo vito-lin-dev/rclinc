@@ -108,7 +108,7 @@ async fn works_again(a: &Device, b: &Device) {
 async fn a_device_that_speaks_other_protocols_is_named_until_it_is_updated() {
     let (mut a, mut b, lookup) = devices().await;
     b.stop().await;
-    let other = pretend(&b, b"rclinc/sync/2").await;
+    let other = pretend(&b, b"rclinc/sync/9").await;
     lookup.set_endpoint_info(other.addr());
     let accept = async {
         while let Some(incoming) = other.accept().await {

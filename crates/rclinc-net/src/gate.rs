@@ -6,7 +6,7 @@ use std::{
 };
 
 use iroh::endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, Side};
-use rclinc_core::{DeviceId, PAIR_ALPN, SYNC_ALPN};
+use rclinc_core::{DeviceId, PAIR_ALPN, SYNC_ALPN, v2};
 use tokio::sync::mpsc;
 
 use crate::{
@@ -85,7 +85,8 @@ impl EndpointHooks for GateHook {
                 reason: b"no pairing window".to_vec(),
             };
         }
-        if connection.alpn() == SYNC_ALPN && self.gate.allows(&device, side) {
+        let is_sync = [SYNC_ALPN, v2::SYNC_ALPN].contains(&connection.alpn());
+        if is_sync && self.gate.allows(&device, side) {
             return AfterHandshakeOutcome::Accept;
         }
         if !self.gate.knows(&device) {

@@ -16,6 +16,7 @@ use rclinc_clipboard::{
 use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
     Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity, VersionGap,
+    v2::{AppVersion, DeviceKind},
 };
 use rclinc_net::{
     EndpointAddr, Events, JoinError, NetConfig, NetEvent, Network, Peers, RelayChoice,
@@ -96,6 +97,7 @@ impl Daemon {
         let mut engine =
             Engine::new(key.clone(), state).context("the state file is inconsistent")?;
         engine.set_direction(direction);
+        engine.introduce(DeviceKind::Desktop, app_version());
         let listener = ControlListener::bind(data_dir.path())
             .await
             .context("cannot open the control channel")?;
@@ -418,9 +420,13 @@ impl Running {
 
     fn on_net_event(&mut self, event: NetEvent) -> anyhow::Result<()> {
         let input = match event {
+            NetEvent::Connected(peer) if self.network.is_second_version(peer) => {
+                Input::PeerConnectedV2(peer)
+            }
             NetEvent::Connected(peer) => Input::PeerConnected(peer),
             NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
             NetEvent::Message(from, message) => Input::MessageReceived { from, message },
+            NetEvent::MessageV2(from, message) => Input::MessageReceivedV2 { from, message },
             NetEvent::NonMemberRejected(device) => {
                 self.on_event(&Event::NonMemberRejected { device });
                 return Ok(());
@@ -450,7 +456,9 @@ impl Running {
             }
         };
         let peer = match &input {
-            Input::MessageReceived { from, .. } => Some(*from),
+            Input::MessageReceived { from, .. } | Input::MessageReceivedV2 { from, .. } => {
+                Some(*from)
+            }
             _ => None,
         };
         let actions = self.engine.handle(input);
@@ -648,6 +656,11 @@ impl Running {
                         self.network.send(peer, message.clone());
                     }
                 }
+                Action::SendV2 { to, message } => {
+                    for peer in to {
+                        self.network.send_v2(peer, message.clone());
+                    }
+                }
                 Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
                 Action::Event(event) => self.on_event(&event),
             }
@@ -762,7 +775,7 @@ impl Running {
                     Command::Copy(selection) => {
                         self.engine.find(selection).map_or(Response::Done, |item| {
                             Response::Copied {
-                                length: item.text.len(),
+                                length: report::length(item),
                                 hash: item.hash.short(),
                             }
                         })
@@ -783,6 +796,11 @@ impl Running {
             request => answer_from_engine(&self.engine, &request),
         })
     }
+}
+
+/// What other devices are told about this program.
+fn app_version() -> AppVersion {
+    AppVersion::new(rclinc_client::VERSION).unwrap_or_default()
 }
 
 /// Milliseconds since 1970 according to the system clock.

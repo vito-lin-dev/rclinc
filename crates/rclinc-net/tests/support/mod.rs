@@ -66,6 +66,11 @@ impl Node {
                         self.network.send(peer, message.clone());
                     }
                 }
+                Action::SendV2 { to, message } => {
+                    for peer in to {
+                        self.network.send_v2(peer, message.clone());
+                    }
+                }
                 Action::Disconnect { peer, reason } => self.network.disconnect(peer, reason),
                 Action::Event(event) => self.log.push(event),
             }
@@ -74,9 +79,13 @@ impl Node {
 
     pub async fn next(&mut self) {
         let input = match self.events.recv().await.unwrap() {
+            NetEvent::Connected(peer) if self.network.is_second_version(peer) => {
+                Input::PeerConnectedV2(peer)
+            }
             NetEvent::Connected(peer) => Input::PeerConnected(peer),
             NetEvent::Disconnected(peer) => Input::PeerDisconnected(peer),
             NetEvent::Message(from, message) => Input::MessageReceived { from, message },
+            NetEvent::MessageV2(from, message) => Input::MessageReceivedV2 { from, message },
             NetEvent::NonMemberRejected(device) => {
                 self.log.push(Event::NonMemberRejected { device });
                 return;

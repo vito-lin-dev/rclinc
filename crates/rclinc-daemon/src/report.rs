@@ -5,7 +5,7 @@ use rclinc_client::{
     JoinProblem, NotifyReport, PathReport, PeerReport, StatusReport,
 };
 use rclinc_clipboard::{Extension, notify::NotifyStatus};
-use rclinc_core::{DeviceId, Engine, Event, GroupStatus, PairingError};
+use rclinc_core::{DeviceId, Engine, Event, GroupStatus, PairingError, v2};
 use rclinc_net::{JoinError, PathKind, PeerPath};
 
 pub(crate) fn notifications(status: NotifyStatus) -> NotifyReport {
@@ -155,6 +155,14 @@ pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
         .collect()
 }
 
+/// Length of what was copied, in bytes.
+pub(crate) fn length(item: &v2::Item) -> usize {
+    match &item.content {
+        v2::Content::Text(text) => text.len(),
+        v2::Content::Image(image) => usize::try_from(image.bytes).unwrap_or(usize::MAX),
+    }
+}
+
 /// Lists the history, newest first.
 pub(crate) fn history(engine: &Engine, show: bool) -> Vec<HistoryReport> {
     let origin = |id: &DeviceId| {
@@ -166,9 +174,9 @@ pub(crate) fn history(engine: &Engine, show: bool) -> Vec<HistoryReport> {
         .map(|item| HistoryReport {
             ts: item.ts,
             origin: origin(&item.origin),
-            length: item.text.len(),
+            length: length(item),
             hash: item.hash.short(),
-            text: show.then(|| item.text.clone()),
+            text: item.as_text().filter(|_| show).cloned(),
         })
         .collect()
 }

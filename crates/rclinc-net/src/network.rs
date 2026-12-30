@@ -10,13 +10,14 @@ use std::{
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, Watcher,
     endpoint::{
-        Builder, ConnectError, ConnectingError, Connection, ConnectionError, TransportErrorCode,
+        Builder, ConnectError, ConnectOptions, ConnectingError, Connection, ConnectionError,
+        TransportErrorCode,
     },
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use rclinc_core::{
     ByeReason, CONNECT_TIMEOUT, DeviceId, DeviceKey, DeviceName, MAX_RETRY_DELAY, Message,
-    PAIR_ALPN, PairingCode, PairingError, PeerAddr, SYNC_ALPN, retry_delay,
+    PAIR_ALPN, PairingCode, PairingError, PeerAddr, SYNC_ALPN, retry_delay, v2,
 };
 use tokio::{
     sync::mpsc,
@@ -58,12 +59,15 @@ pub fn generate_key() -> DeviceKey {
 /// Something that happened on the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetEvent {
-    /// Messages can be exchanged with a device.
+    /// Messages can be exchanged with a device, in the version of the protocol that
+    /// [`Network::is_second_version`] tells.
     Connected(DeviceId),
     /// The connection to a device is gone.
     Disconnected(DeviceId),
-    /// A message arrived.
+    /// A message arrived over a connection of the first version.
     Message(DeviceId, Message),
+    /// A message arrived over a connection of the second version.
+    MessageV2(DeviceId, v2::Message),
     /// A member answered that it speaks none of our protocols.
     OtherVersion {
         /// The member that was dialed.
@@ -124,6 +128,7 @@ pub struct Network {
     relays: Vec<RelayUrl>,
     /// Only if it is used.
     public_dns: Option<PublicDns>,
+    only_first_version: bool,
 }
 
 impl Network {
@@ -174,7 +179,12 @@ impl Network {
             registry: registry.clone(),
             gate: gate.clone(),
         };
-        let router = Router::builder(endpoint)
+        let mut router = Router::builder(endpoint);
+        // The side that accepts chooses the first of its protocols that the other one offers.
+        if !config.only_first_version {
+            router = router.accept(v2::SYNC_ALPN, handler.clone());
+        }
+        let router = router
             .accept(SYNC_ALPN, handler)
             .accept(PAIR_ALPN, pairing_handler)
             .spawn();
@@ -188,6 +198,7 @@ impl Network {
             nearby,
             relays: config.relay.own().to_vec(),
             public_dns: config.dns.then(|| config.public_dns.clone()),
+            only_first_version: config.only_first_version,
         };
         Ok((network, events))
     }
@@ -249,14 +260,26 @@ impl Network {
             dialers.entry(peer.device).or_insert_with(|| {
                 let endpoint = self.router.endpoint().clone();
                 let (registry, gate) = (self.registry.clone(), self.gate.clone());
-                let relays = self.relays.clone();
-                let task = tokio::spawn(keep_connected(endpoint, registry, gate, relays, *peer));
+                let ways = Ways {
+                    relays: self.relays.clone(),
+                    only_first_version: self.only_first_version,
+                };
+                let task = tokio::spawn(keep_connected(endpoint, registry, gate, ways, *peer));
                 Dialer {
                     peer: *peer,
                     task: task.abort_handle(),
                 }
             });
         }
+    }
+
+    /// Whether the connection to a device uses the second version of the protocol. All that is
+    /// sent over it has to be in the same version.
+    ///
+    /// If there is a newer connection than the one reported last, this is about the newer one.
+    /// Nothing comes of it, because what is sent for the earlier one is dropped.
+    pub fn is_second_version(&self, peer: DeviceId) -> bool {
+        self.registry.is_second_version(peer)
     }
 
     /// How data travels to a connected device.
@@ -268,6 +291,11 @@ impl Network {
     /// [`Events::recv`] is gone.
     pub fn send(&self, to: DeviceId, message: Message) {
         self.registry.answer(to, Outgoing::Message(message));
+    }
+
+    /// The same for a connection of the second version.
+    pub fn send_v2(&self, to: DeviceId, message: v2::Message) {
+        self.registry.answer(to, Outgoing::MessageV2(message));
     }
 
     /// Delivers everything queued so far, says goodbye and disconnects.
@@ -341,8 +369,8 @@ impl Network {
     }
 }
 
-/// Accepts incoming sync connections.
-#[derive(Debug)]
+/// Accepts incoming sync connections of both versions.
+#[derive(Debug, Clone)]
 struct SyncHandler {
     registry: Arc<Registry>,
     gate: Gate,
@@ -353,6 +381,26 @@ impl ProtocolHandler for SyncHandler {
         connection::run(self.registry.clone(), self.gate.clone(), connection).await;
         Ok(())
     }
+}
+
+/// What is the same for every device that is dialed.
+struct Ways {
+    relays: Vec<RelayUrl>,
+    only_first_version: bool,
+}
+
+/// Dials a device and offers both versions of the protocol. The other side chooses.
+async fn connect(
+    endpoint: &Endpoint,
+    target: EndpointAddr,
+    only_first_version: bool,
+) -> Result<Connection, ConnectError> {
+    if only_first_version {
+        return endpoint.connect(target, SYNC_ALPN).await;
+    }
+    let options = ConnectOptions::new().with_additional_alpns(vec![SYNC_ALPN.to_vec()]);
+    let connecting = endpoint.connect_with_opts(target, v2::SYNC_ALPN, options);
+    Ok(connecting.await?.await?)
 }
 
 /// Dials `peer` whenever there is no connection to it, with growing pauses
@@ -366,12 +414,12 @@ async fn keep_connected(
     endpoint: Endpoint,
     registry: Arc<Registry>,
     gate: Gate,
-    relays: Vec<RelayUrl>,
+    ways: Ways,
     peer: PeerAddr,
 ) {
     let (Some(remote), Some(remote_elsewhere)) = (
-        endpoint_addr(&peer, &relays),
-        endpoint_addr(&peer.device.into(), &relays),
+        endpoint_addr(&peer, &ways.relays),
+        endpoint_addr(&peer.device.into(), &ways.relays),
     ) else {
         tracing::warn!(peer = %peer.device.short(), "not a usable device id");
         return;
@@ -396,7 +444,8 @@ async fn keep_connected(
             remote.clone()
         };
         mistaken = false;
-        match timeout(CONNECT_TIMEOUT, endpoint.connect(target, SYNC_ALPN)).await {
+        let connecting = connect(&endpoint, target, ways.only_first_version);
+        match timeout(CONNECT_TIMEOUT, connecting).await {
             Ok(Ok(connection)) => {
                 let started = Instant::now();
                 // Runs in its own task, so that it can finish its goodbye even

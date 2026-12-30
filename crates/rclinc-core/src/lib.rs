@@ -31,7 +31,7 @@ pub use connection::{CONNECT_TIMEOUT, Keep, MAX_RETRY_DELAY, choose_connection, 
 pub use device::{DeviceId, DeviceKey, DeviceName, MAX_NAME_BYTES, NameError, ParseDeviceIdError};
 pub use direction::{Direction, Pause};
 pub use engine::{
-    Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState,
+    About, Action, Command, CommandError, Counters, Engine, GroupStatus, Input, PersistentState,
     Selection,
 };
 pub use event::{Event, Severity, VersionGap};

@@ -10,7 +10,7 @@ use std::{
 };
 
 use iroh::endpoint::Connection;
-use rclinc_core::{ByeReason, DeviceId, Keep, Message, choose_connection};
+use rclinc_core::{ByeReason, DeviceId, Keep, Message, choose_connection, v2};
 use tokio::{
     sync::{mpsc, watch},
     time::Instant,
@@ -26,6 +26,7 @@ const QUEUE_LENGTH: usize = 64;
 #[derive(Debug)]
 pub(crate) enum Outgoing {
     Message(Message),
+    MessageV2(v2::Message),
     Close(ByeReason),
 }
 
@@ -211,6 +212,13 @@ impl Registry {
             // Replacing the queue drops the old sender, which ends the writer.
             connection.queue = mpsc::channel(1).0;
         }
+    }
+
+    /// Whether the connection to `peer` uses the second version of the protocol.
+    pub(crate) fn is_second_version(&self, peer: DeviceId) -> bool {
+        let current = self.lock();
+        let connection = current.get(&peer).and_then(|it| it.connection.as_ref());
+        connection.is_some_and(|connection| connection.alpn() == v2::SYNC_ALPN)
     }
 
     /// The path the connection to `peer` uses.

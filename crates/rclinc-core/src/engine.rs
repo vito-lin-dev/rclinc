@@ -14,9 +14,10 @@ use thiserror::Error;
 
 use crate::{
     ByeReason, ClipText, ContentHash, DeviceId, DeviceKey, DeviceName, Direction, Event,
-    HashPrefix, Hello, History, Item, ItemError, LamportClock, LamportTs, Membership,
-    MembershipChange, MembershipDigest, MembershipError, Message, PROTOCOL_VERSION, Pause,
-    PeerAddr, Record, Refusal, Sensitivity, VersionGap, check_local_text,
+    HashPrefix, History, Image, ItemError, LamportClock, LamportTs, Membership, MembershipChange,
+    MembershipDigest, MembershipError, Pause, PeerAddr, Record, Refusal, Sensitivity, VersionGap,
+    check_local_text,
+    v2::{AppVersion, Capabilities, Content, DeviceKind, Hello, Item, Message},
 };
 
 /// How many of our own clipboard writes may await their change report.
@@ -68,12 +69,28 @@ pub enum Input {
         /// What the backend knows about its sensitivity.
         sensitivity: Sensitivity,
     },
-    /// A connection to a device is ready for messages.
+    /// The local clipboard has a new image. Backends do not read those that are sensitive.
+    ImageCopied {
+        /// The image.
+        image: Image,
+        /// What the backend knows about its sensitivity.
+        sensitivity: Sensitivity,
+    },
+    /// A connection to a device is ready for messages of the first version.
     PeerConnected(DeviceId),
+    /// A connection to a device is ready for messages of the second version.
+    PeerConnectedV2(DeviceId),
     /// The connection to a device is gone.
     PeerDisconnected(DeviceId),
-    /// A message arrived.
+    /// A message arrived over a connection of the first version.
     MessageReceived {
+        /// The device at the other end of the connection.
+        from: DeviceId,
+        /// The message.
+        message: crate::Message,
+    },
+    /// A message arrived over a connection of the second version.
+    MessageReceivedV2 {
         /// The device at the other end of the connection.
         from: DeviceId,
         /// The message.
@@ -166,6 +183,9 @@ pub enum CommandError {
     /// The history has fewer entries.
     #[error("the history has only {0} entries")]
     NoSuchNumber(usize),
+    /// The entry is an image that is not on this device.
+    #[error("that image is not on this device")]
+    NoImage,
     /// No hash starts like that.
     #[error("no entry of the history has a hash that starts like this")]
     NoSuchHash,
@@ -193,8 +213,15 @@ pub enum Action {
     SaveState,
     /// Put a text into the local clipboard.
     WriteClipboard(ClipText),
-    /// Send a message to one or more connected devices.
+    /// Send a message to one or more devices with a connection of the first version.
     Send {
+        /// The receivers.
+        to: Vec<DeviceId>,
+        /// The message.
+        message: crate::Message,
+    },
+    /// Send a message to one or more devices with a connection of the second version.
+    SendV2 {
         /// The receivers.
         to: Vec<DeviceId>,
         /// The message.
@@ -255,8 +282,40 @@ enum Phase {
     Active,
 }
 
+/// The version of the protocol that a connection uses from its beginning to its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wire {
+    First,
+    Second,
+}
+
+impl Wire {
+    fn number(self) -> u16 {
+        match self {
+            Self::First => crate::PROTOCOL_VERSION,
+            Self::Second => crate::v2::PROTOCOL_VERSION,
+        }
+    }
+}
+
+/// What a connected device has said about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    /// The version of the protocol it is connected with. The first one says nothing else.
+    pub protocol: u16,
+    /// What it can do.
+    pub capabilities: Capabilities,
+    /// What sort of device it is.
+    pub kind: DeviceKind,
+    /// The version of its program.
+    pub app: AppVersion,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Peer {
+    wire: Wire,
+    /// Known once its `Hello` has arrived.
+    about: Option<About>,
     phase: Phase,
     /// Digest of the record set the peer will have after processing what we
     /// sent, as far as we know.
@@ -267,6 +326,21 @@ struct Peer {
     announced_too_much: bool,
 }
 
+impl Peer {
+    /// Whether it wants to hear about images. Only the second version can say so.
+    fn receives_images(&self) -> bool {
+        let about = self.about.as_ref();
+        about.is_some_and(|about| about.capabilities.contains(Capabilities::RECEIVES_IMAGES))
+    }
+
+    fn receives(&self, item: &Item) -> bool {
+        match item.content {
+            Content::Text(_) => true,
+            Content::Image(_) => self.receives_images(),
+        }
+    }
+}
+
 /// The state machine.
 #[derive(Debug)]
 pub struct Engine {
@@ -274,13 +348,13 @@ pub struct Engine {
     id: DeviceId,
     name: DeviceName,
     clock: LamportClock,
-    history: History,
+    history: History<Item>,
     membership: Membership,
     joining: Option<DeviceId>,
     /// Only for devices in [`Engine::allowed_peers`].
     addresses: BTreeMap<DeviceId, SocketAddr>,
     peers: BTreeMap<DeviceId, Peer>,
-    /// Hashes of texts written to the clipboard whose change report is still
+    /// Hashes of what was written to the clipboard and whose change report is still
     /// to come, oldest first.
     pending_writes: VecDeque<ContentHash>,
     counters: Counters,
@@ -290,6 +364,10 @@ pub struct Engine {
     newest_top: Option<LamportTs>,
     direction: Direction,
     pause: Option<Pause>,
+    /// Whether images are synchronised here.
+    images: bool,
+    kind: DeviceKind,
+    app: AppVersion,
     state_changed: bool,
 }
 
@@ -322,6 +400,9 @@ impl Engine {
             newest_top: None,
             direction: Direction::default(),
             pause: state.pause,
+            images: false,
+            kind: DeviceKind::default(),
+            app: AppVersion::default(),
             state_changed: false,
         };
         engine.observe_records();
@@ -351,6 +432,23 @@ impl Engine {
         self.direction
     }
 
+    /// Turns the synchronisation of images on or off, which it is until then. A setting like the
+    /// direction. Devices that are connected already only hear of it with the next connection.
+    pub fn set_images(&mut self, images: bool) {
+        self.images = images;
+    }
+
+    /// Sets what other devices are told about this one.
+    pub fn introduce(&mut self, kind: DeviceKind, app: AppVersion) {
+        self.kind = kind;
+        self.app = app;
+    }
+
+    /// What a connected device has said about itself, once it has.
+    pub fn about(&self, peer: &DeviceId) -> Option<&About> {
+        self.peers.get(peer)?.about.as_ref()
+    }
+
     /// The pause in progress.
     pub fn pause(&self) -> Option<Pause> {
         self.pause
@@ -376,7 +474,7 @@ impl Engine {
     }
 
     /// The shared history.
-    pub fn history(&self) -> &History {
+    pub fn history(&self) -> &History<Item> {
         &self.history
     }
 
@@ -446,12 +544,19 @@ impl Engine {
             Input::ClipboardChanged { text, sensitivity } => {
                 self.on_clipboard_changed(text, sensitivity, &mut out);
             }
-            Input::PeerConnected(peer) => self.on_connected(peer, &mut out),
+            Input::ImageCopied { image, sensitivity } => {
+                self.on_image_copied(&image, sensitivity, &mut out);
+            }
+            Input::PeerConnected(peer) => self.on_connected(peer, Wire::First, &mut out),
+            Input::PeerConnectedV2(peer) => self.on_connected(peer, Wire::Second, &mut out),
             Input::PeerDisconnected(peer) => {
                 self.peers.remove(&peer);
             }
             Input::MessageReceived { from, message } => {
-                self.on_message(from, message, &mut out);
+                self.on_message(from, Wire::First, message.into(), &mut out);
+            }
+            Input::MessageReceivedV2 { from, message } => {
+                self.on_message(from, Wire::Second, message, &mut out);
             }
             Input::TimeIs(now) => {
                 let until = self.pause.and_then(|pause| pause.until);
@@ -544,7 +649,8 @@ impl Engine {
             }
             Command::Copy(selection) => {
                 self.require_member()?;
-                let text = self.find(&selection)?.text.clone();
+                let item = self.find(&selection)?;
+                let text = item.as_text().ok_or(CommandError::NoImage)?.clone();
                 if self.require_sending().is_ok() {
                     // Does nothing if it is at the top already.
                     self.add_local_text(text.clone(), &mut out)?;
@@ -630,7 +736,8 @@ impl Engine {
         sensitivity: Sensitivity,
         out: &mut Vec<Action>,
     ) {
-        if self.is_own_write(&text) || self.status() != GroupStatus::Member {
+        let hash = ContentHash::of(text.as_str());
+        if self.is_own_write(hash) || self.status() != GroupStatus::Member {
             return;
         }
         if self.require_sending().is_err() {
@@ -653,6 +760,34 @@ impl Engine {
         }
     }
 
+    fn on_image_copied(&mut self, image: &Image, sensitivity: Sensitivity, out: &mut Vec<Action>) {
+        if self.is_own_write(image.hash()) || self.status() != GroupStatus::Member || !self.images {
+            return;
+        }
+        if self.require_sending().is_err() {
+            self.counters.ignored += 1;
+            return;
+        }
+        if sensitivity == Sensitivity::Sensitive {
+            self.counters.sensitive += 1;
+            return;
+        }
+        match image.info().check() {
+            Err(ItemError::TooLarge) => self.counters.too_large += 1,
+            Err(_) => {}
+            Ok(()) => {
+                if sensitivity == Sensitivity::Unknown {
+                    self.counters.unknown_sensitivity += 1;
+                }
+                let item = |ts| Item::image(ts, image);
+                if self.add_local(image.hash(), item, out).is_err() {
+                    self.counters.clock_exhausted += 1;
+                    out.push(Action::Event(Event::ClockExhausted));
+                }
+            }
+        }
+    }
+
     /// Recognises the change report caused by our own write.
     ///
     /// Comparing with the newest history entry is not enough: if two remote
@@ -660,8 +795,7 @@ impl Engine {
     /// when the second one is already the newest. Backends may skip reports
     /// for texts that were replaced right away, so a match also settles all
     /// older writes, and a foreign text settles all of them.
-    fn is_own_write(&mut self, text: &ClipText) -> bool {
-        let hash = ContentHash::of(text.as_str());
+    fn is_own_write(&mut self, hash: ContentHash) -> bool {
         match self.pending_writes.iter().position(|write| *write == hash) {
             Some(index) => {
                 self.pending_writes.drain(..=index);
@@ -679,15 +813,26 @@ impl Engine {
         text: ClipText,
         out: &mut Vec<Action>,
     ) -> Result<(), crate::ClockExhausted> {
-        if self.history.top_hash() == Some(ContentHash::of(text.as_str())) {
+        let hash = ContentHash::of(text.as_str());
+        self.add_local(hash, |ts| Item::text(ts, text), out)
+    }
+
+    /// Makes something copied here the newest item, unless it is that already.
+    fn add_local(
+        &mut self,
+        hash: ContentHash,
+        item: impl FnOnce(LamportTs) -> Item,
+        out: &mut Vec<Action>,
+    ) -> Result<(), crate::ClockExhausted> {
+        if self.history.top_hash() == Some(hash) {
             return Ok(());
         }
-        let item = Item::new(self.tick()?, text);
+        let item = item(self.tick()?);
         let membership = &self.membership;
         self.history
             .merge(vec![item.clone()], |origin| membership.is_member(origin));
         self.newest_top = Some(item.ts);
-        self.send_to_active(None, Message::ItemPush(item), out);
+        self.push_item(None, item, out);
         Ok(())
     }
 
@@ -722,7 +867,7 @@ impl Engine {
 
     // --- connections -----------------------------------------------------
 
-    fn on_connected(&mut self, peer: DeviceId, out: &mut Vec<Action>) {
+    fn on_connected(&mut self, peer: DeviceId, wire: Wire, out: &mut Vec<Action>) {
         if !self.allowed_peers().contains(&peer) {
             out.push(Action::Disconnect {
                 peer,
@@ -730,33 +875,46 @@ impl Engine {
             });
             return;
         }
-        let hello = self.hello();
+        let hello = self.hello(wire);
         self.peers.insert(
             peer,
             Peer {
+                wire,
+                about: None,
                 phase: Phase::AwaitHello,
                 announced_membership: hello.membership,
                 announced_clear: hello.cleared_up_to,
                 announced_too_much: false,
             },
         );
-        send(peer, Message::Hello(hello), out);
+        self.send(peer, Message::Hello(hello), out);
     }
 
-    fn hello(&self) -> Hello {
+    fn hello(&self, wire: Wire) -> Hello {
+        // The first version must not notice that there are images.
+        let items = self.history.items().iter();
+        let items = items.filter(|item| wire == Wire::Second || item.as_text().is_some());
         Hello {
-            version: PROTOCOL_VERSION,
+            version: wire.number(),
             name: self.name.clone(),
             counter: self.clock.counter(),
             cleared_up_to: self.history.cleared_up_to(),
-            history: self.history.items().iter().map(|item| item.ts).collect(),
+            history: items.map(|item| item.ts).collect(),
             membership: self.membership.digest(),
+            capabilities: if self.images {
+                Capabilities::RECEIVES_IMAGES
+            } else {
+                Capabilities::NONE
+            },
+            kind: self.kind,
+            app: self.app.clone(),
         }
     }
 
-    fn on_message(&mut self, from: DeviceId, message: Message, out: &mut Vec<Action>) {
+    fn on_message(&mut self, from: DeviceId, wire: Wire, message: Message, out: &mut Vec<Action>) {
         // Messages may still be in flight when a connection is given up.
-        let Some(phase) = self.peers.get(&from).map(|peer| peer.phase.clone()) else {
+        let peer = self.peers.get(&from).filter(|peer| peer.wire == wire);
+        let Some(phase) = peer.map(|peer| peer.phase.clone()) else {
             return;
         };
         match (phase, message) {
@@ -793,7 +951,19 @@ impl Engine {
 
     /// Checks what applies to every `Hello`. Returns whether to go on.
     fn accept_hello(&mut self, from: DeviceId, hello: &Hello, out: &mut Vec<Action>) -> bool {
-        if hello.version > PROTOCOL_VERSION {
+        let Some(peer) = self.peers.get_mut(&from) else {
+            return false;
+        };
+        let expected = peer.wire.number();
+        if hello.version == expected {
+            peer.about = Some(About {
+                protocol: expected,
+                capabilities: hello.capabilities,
+                kind: hello.kind,
+                app: hello.app.clone(),
+            });
+        }
+        if hello.version > expected {
             out.push(Action::Event(Event::OtherVersion {
                 peer: from,
                 gap: VersionGap::Newer,
@@ -803,7 +973,7 @@ impl Engine {
             self.disconnect(from, ByeReason::ProtocolError, out);
             return false;
         }
-        if hello.version != PROTOCOL_VERSION {
+        if hello.version != expected {
             self.violation(from, "unsupported protocol version", out);
             return false;
         }
@@ -858,6 +1028,7 @@ impl Engine {
             return;
         };
         state.phase = Phase::Active;
+        let wire = state.wire;
         let announced_too_much = std::mem::take(&mut state.announced_too_much);
 
         // Catch up on changes made since our Hello went out.
@@ -868,20 +1039,23 @@ impl Engine {
             self.send_records(peer, out);
         }
         if let (true, Some(up_to)) = (stale_clear, clear_mark) {
-            send(peer, Message::ClearHistory { up_to }, out);
+            self.send(peer, Message::ClearHistory { up_to }, out);
         }
         self.send_missing_items(peer, known, out);
         if announced_too_much {
-            send(peer, Message::Hello(self.hello()), out);
+            self.send(peer, Message::Hello(self.hello(wire)), out);
         }
     }
 
     /// Sends what is not in `known`, the list from the peer's `Hello`.
     fn send_missing_items(&self, peer: DeviceId, known: &[LamportTs], out: &mut Vec<Action>) {
+        let Some(state) = self.peers.get(&peer) else {
+            return;
+        };
         let missing = self.history.items().iter();
-        let missing = missing.filter(|item| !known.contains(&item.ts)).cloned();
-        for batch in Message::history_batches(missing.collect()) {
-            send(peer, batch, out);
+        let missing = missing.filter(|item| !known.contains(&item.ts) && state.receives(item));
+        for batch in Message::history_batches(missing.cloned().collect()) {
+            self.send(peer, batch, out);
         }
     }
 
@@ -899,15 +1073,45 @@ impl Engine {
         }
     }
 
+    /// Connected devices that finished the opening exchange.
+    fn active(&self) -> impl Iterator<Item = (DeviceId, &Peer)> {
+        let peers = self.peers.iter().map(|(id, peer)| (*id, peer));
+        peers.filter(|(_, peer)| peer.phase == Phase::Active)
+    }
+
     fn send_to_active(&self, except: Option<DeviceId>, message: Message, out: &mut Vec<Action>) {
-        let to: Vec<_> = self
-            .peers
-            .iter()
-            .filter(|(id, peer)| Some(**id) != except && peer.phase == Phase::Active)
-            .map(|(id, _)| *id)
-            .collect();
-        if !to.is_empty() {
-            out.push(Action::Send { to, message });
+        let to = self.active().filter(|(id, _)| Some(*id) != except);
+        self.send_to(to.map(|(id, _)| id).collect(), message, out);
+    }
+
+    /// Tells everyone about a new item who can have it.
+    fn push_item(&self, except: Option<DeviceId>, item: Item, out: &mut Vec<Action>) {
+        let to = self.active().filter(|(id, _)| Some(*id) != except);
+        let to = to.filter(|(_, peer)| peer.receives(&item));
+        let to = to.map(|(id, _)| id).collect();
+        self.send_to(to, Message::ItemPush(item), out);
+    }
+
+    fn send(&self, to: DeviceId, message: Message, out: &mut Vec<Action>) {
+        self.send_to(vec![to], message, out);
+    }
+
+    /// Sends a message to connected devices, to each in the version of its connection.
+    fn send_to(&self, to: Vec<DeviceId>, message: Message, out: &mut Vec<Action>) {
+        let wire = |id: &DeviceId| self.peers.get(id).map(|peer| peer.wire);
+        let (second, first): (Vec<_>, Vec<_>) = to
+            .into_iter()
+            .partition(|id| wire(id) == Some(Wire::Second));
+        if !first.is_empty()
+            && let Some(message) = message.to_first_version()
+        {
+            out.push(Action::Send { to: first, message });
+        }
+        if !second.is_empty() {
+            out.push(Action::SendV2 {
+                to: second,
+                message,
+            });
         }
     }
 
@@ -919,10 +1123,12 @@ impl Engine {
         let mut accepted = Vec::new();
         for item in items {
             let is_member = self.membership.is_member(&item.origin);
-            let verdict = item.validate().and(if is_member {
-                Ok(())
-            } else {
+            let verdict = item.validate().and(if !is_member {
                 Err(ItemError::OriginNotMember)
+            } else if item.as_image().is_some() && !self.images {
+                Err(ItemError::UnwantedImage)
+            } else {
+                Ok(())
             });
             match verdict {
                 Ok(()) => {
@@ -940,7 +1146,7 @@ impl Engine {
             .history
             .merge(accepted, |origin| membership.is_member(origin));
         for item in added {
-            self.send_to_active(Some(from), Message::ItemPush(item), out);
+            self.push_item(Some(from), item, out);
         }
         let Some(top) = self
             .history
@@ -950,8 +1156,10 @@ impl Engine {
             return;
         };
         self.newest_top = Some(top.ts);
-        if top.origin != self.id && self.is_receiving() {
-            let text = top.text.clone();
+        if let Some(text) = top.as_text().cloned()
+            && top.origin != self.id
+            && self.is_receiving()
+        {
             self.write_clipboard(text, out);
         }
     }
@@ -1136,8 +1344,11 @@ impl Engine {
         let membership = &self.membership;
         self.history
             .retain_members(|origin| membership.is_member(origin));
-        let hello = self.hello();
-        self.send_to_active(None, Message::Hello(hello), out);
+        for wire in [Wire::First, Wire::Second] {
+            let to = self.active().filter(|(_, peer)| peer.wire == wire);
+            let to = to.map(|(id, _)| id).collect();
+            self.send_to(to, Message::Hello(self.hello(wire)), out);
+        }
         for peer in self.peers.values_mut() {
             peer.announced_too_much = peer.phase != Phase::Active;
         }
@@ -1158,17 +1369,10 @@ impl Engine {
 
     fn send_records(&mut self, peer: DeviceId, out: &mut Vec<Action>) {
         let records = self.membership.records().cloned().collect();
-        send(peer, Message::MembershipRecords(records), out);
+        self.send(peer, Message::MembershipRecords(records), out);
         let digest = self.membership.digest();
         if let Some(state) = self.peers.get_mut(&peer) {
             state.announced_membership = digest;
         }
     }
-}
-
-fn send(to: DeviceId, message: Message, out: &mut Vec<Action>) {
-    out.push(Action::Send {
-        to: vec![to],
-        message,
-    });
 }

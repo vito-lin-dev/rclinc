@@ -65,6 +65,9 @@ pub struct NetConfig {
     pub bind: Option<SocketAddr>,
     /// Addresses known in advance.
     pub known_addresses: Option<MemoryLookup>,
+    /// Speak only the first version of the sync protocol, like rclinc 0.1. For tests; there is no
+    /// setting for it.
+    pub only_first_version: bool,
 }
 
 impl Default for NetConfig {
@@ -77,6 +80,7 @@ impl Default for NetConfig {
             relay: RelayChoice::Default,
             bind: None,
             known_addresses: None,
+            only_first_version: false,
         }
     }
 }
@@ -93,6 +97,7 @@ impl NetConfig {
             relay: RelayChoice::Disabled,
             bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
             known_addresses: Some(known_addresses),
+            only_first_version: false,
         }
     }
 

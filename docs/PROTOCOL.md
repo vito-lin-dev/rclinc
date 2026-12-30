@@ -1,7 +1,7 @@
 # Protocols
 
-What the code does today, for `rclinc/sync/1` and `rclinc/pair/1`. If this document and
-the code disagree, the code is right and this is a bug. There is no
+What the code does today, for `rclinc/sync/1`, `rclinc/sync/2` and `rclinc/pair/1`. If this
+document and the code disagree, the code is right and this is a bug. There is no
 promise that later versions stay compatible; before 1.0, the second number of the version
 changes with the protocols, see [CHANGELOG.md](../CHANGELOG.md).
 
@@ -11,13 +11,13 @@ described in [JSON.md](JSON.md).
 
 ## Transport
 
-Both protocols run over QUIC connections made by [iroh](https://www.iroh.computer/). Each
+All protocols run over QUIC connections made by [iroh](https://www.iroh.computer/). Each
 device has an ed25519 key. The public half is its **device id** and also its iroh
 endpoint id. The TLS handshake of QUIC proves that the other side owns the key of its id
 and encrypts everything after it, also when a relay passes on the packets.
 
-The protocol is chosen by ALPN: `rclinc/sync/1` or `rclinc/pair/1`. Each connection has
-one bidirectional stream, opened by the side that dialed.
+The protocol is chosen by ALPN: `rclinc/sync/1`, `rclinc/sync/2` or `rclinc/pair/1`. Each
+connection has one bidirectional stream, opened by the side that dialed.
 
 ### Frames
 
@@ -82,6 +82,10 @@ genesis records or more than 1024 records is refused as a whole.
 **History.** Every device computes its history from the items it knows: drop those whose
 origin is not a member, drop those at or below the clear mark, keep only the newest for
 each hash, keep the 10 newest. The result does not depend on the order of arrival.
+
+Devices that are connected with `rclinc/sync/2` and synchronise images end up with the same
+history. A device that only knows `rclinc/sync/1` never hears of images, so its history consists of
+texts only, and may reach further back. This is meant to be so.
 
 **Clock.** The clock is a `u64`. Each event of its own raises it by one, and each counter
 received raises it to at least that value. Any value is accepted. At `u64::MAX` the
@@ -258,10 +262,11 @@ other members.
 
 ### Other versions
 
-Neither protocol has changed since 0.1.0. What follows only happens inside a program, from 0.1.1 on;
+`rclinc/sync/1` and `rclinc/pair/1` have not changed since 0.1.0. What follows only happens inside
+a program, from 0.1.1 on;
 0.1.0 treats both cases as errors like any other.
 
-- **The other side does not offer `rclinc/sync/1`.** TLS ends the attempt with the alert
+- **The other side knows none of the versions that are offered.** TLS ends the attempt with the alert
   `no_application_protocol` (QUIC error 0x178) before the other side has shown its identity. The
   dialing side notes that this device probably uses another version. It cannot know: at an address
   that was set by hand, another program could answer the same.
@@ -271,6 +276,47 @@ Neither protocol has changed since 0.1.0. What follows only happens inside a pro
 
 The note is only kept in memory. It is shown to the user, and goes away as soon as an opening with
 this device succeeds. After either case, the next attempt to connect waits 60 seconds.
+
+## `rclinc/sync/2`
+
+Since 0.2.0, and beside the first version, which has not changed. Everything said about
+`rclinc/sync/1` is true here as well, except for what follows.
+
+**Which version.** Whoever dials offers both. The side that accepts chooses the second if it knows
+it, so two devices use the newest version that both know. A connection keeps its version to the
+end. The rules about [duplicate connections](#duplicate-connections), closing and dialing again
+are the same for both, also between two connections of different versions.
+
+**Messages.** The numbers are the same. `Hello` has three more fields at its end:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | `u16` | 2 |
+| … | | as in the first version |
+| `capabilities` | `u64` | A set of bits. Bit 0: this device wants to hear of images. Others mean nothing and are ignored |
+| `kind` | `u8` | 1 desktop, 2 phone, 3 tablet. Anything else is another kind of device. Only for showing |
+| `app` | string | Version of the program, at most 32 visible ASCII characters, may be empty. Only for showing |
+
+`Item` has `content` in place of `text`:
+
+| No. | `content` | Fields |
+| --- | --- | --- |
+| 0 | `Text` | `text: string` |
+| 1 | `Image` | `format`: 0 for PNG, `width: u32`, `height: u32`, `bytes: u32` |
+
+An image does not travel with its item. `hash` is the SHA-256 of the image file, and `bytes` is its
+length.
+
+**Limits.** An item is dropped, alone and with an event, if its image is larger than 16 MiB, has a
+side longer than 16384 pixels or more than 50 million pixels, or if one of the three numbers is 0.
+These numbers belong to the protocol: with different ones, devices would have different histories.
+
+**Who hears of images.** Only devices connected with this version whose `Hello` had bit 0. An item
+with an image from somebody else is dropped by a device that did not ask for it. On a connection of
+the first version, neither the items nor the timestamps of images are ever sent.
+
+**Known limit.** Images do not pass through a device that only knows the first version. If two
+devices are only connected through such a one, texts get across, but images do not.
 
 ## `rclinc/pair/1`
 
@@ -311,7 +357,7 @@ newcomer                              sponsor
    right.
 5. The sponsor signs the join record for the newcomer and then sends `Welcome`.
 6. The newcomer closes the connection and joins over `rclinc/sync/1`, exactly as after
-   `rclinc join`. The records travel there, not here.
+   `rclinc join`, or over `rclinc/sync/2`. The records travel there, not here.
 
 | Code | Meaning |
 | --- | --- |
@@ -337,7 +383,7 @@ protocol differs from them:
 | After opening, only `ItemPush`, `ClearHistory` and `MembershipRecords` | `Hello` too | As above |
 | The missing history goes into one `HistoryItems` | As many as needed | Ten items of 1 MiB do not fit into a frame of 2 MiB |
 | `Bye` announces every deliberate end | Not for duplicates and undecodable frames, which only have a close code | The close code is enough |
-| After pairing, the sponsor sends the records to the newcomer | The newcomer fetches them over `rclinc/sync/1` | One way to join instead of two |
+| After pairing, the sponsor sends the records to the newcomer | The newcomer fetches them over the sync protocol | One way to join instead of two |
 | Changing the clear mark or the records during the opening is not mentioned | They are sent again at its end | Otherwise the change would be lost until the next connection |
 
 The reasons in detail are in [DECISIONS.md](DECISIONS.md). The third specification
