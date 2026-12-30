@@ -184,13 +184,15 @@ fn other_program_pastes(file: &Path) {
         "osascript",
         &[
             "-e",
-            "set picture to (the clipboard as «class PNGf»)",
+            "set pastedImage to (the clipboard as «class PNGf»)",
             "-e",
-            &format!("set target to open for access (POSIX file \"{file}\") with write permission"),
+            &format!(
+                "set imageFile to open for access (POSIX file \"{file}\") with write permission"
+            ),
             "-e",
-            "write picture to target",
+            "write pastedImage to imageFile",
             "-e",
-            "close access target",
+            "close access imageFile",
         ],
     );
     #[cfg(windows)]
