@@ -70,12 +70,16 @@ export default class RclincExtension extends Extension {
         this._images = false;
         // We are putting an image into the clipboard right now.
         this._writing = false;
+        // Whether nothing more is to be done about what is in the clipboard, and about
+        // what was there before.
+        this._isSeen = true;
+        this._wasSeen = true;
 
         this._selection = global.display.get_selection();
         this._ownerChangedId = this._selection.connect('owner-changed',
-            (_selection, type) => {
+            (_selection, type, source) => {
                 if (type === Meta.SelectionType.SELECTION_CLIPBOARD)
-                    this._onClipboardChanged();
+                    this._onClipboardChanged(source);
             });
 
         this._object = Gio.DBusExportedObject.wrapJSObject(INTERFACE, this);
@@ -110,8 +114,21 @@ export default class RclincExtension extends Extension {
         this._selection = null;
     }
 
-    _onClipboardChanged() {
+    _onClipboardChanged(source) {
+        // The program has ended that had copied something. The shell puts back what it has
+        // kept of it, and the signal about that comes just before this one. It is no new
+        // copy, and a password would have lost its mark.
+        if (source === null) {
+            if (this._wasSeen) {
+                this._generation++;
+                this._isSeen = true;
+            }
+            return;
+        }
+
         const generation = ++this._generation;
+        this._wasSeen = this._isSeen;
+        this._isSeen = true;
         // Our own images must not come back to the daemon. The signal comes while we
         // write, so there is no doubt whose it is.
         if (!this._daemon || this._writing)
@@ -135,12 +152,14 @@ export default class RclincExtension extends Extension {
         if (content !== 'text')
             return;
 
+        this._isSeen = false;
         St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD,
             (_clipboard, text) => {
                 // Another copy came in between or the extension was disabled:
                 // the text may not belong to the formats that were checked.
                 if (generation !== this._generation || !text)
                     return;
+                this._isSeen = true;
                 if (new TextEncoder().encode(text).length > MAX_TEXT_BYTES)
                     return;
                 this._report(text, false);
@@ -149,6 +168,7 @@ export default class RclincExtension extends Extension {
 
     // Like St.Clipboard.get_content, but it stops as soon as the image is too large.
     _readImage(generation) {
+        this._isSeen = false;
         const stream = Gio.MemoryOutputStream.new_resizable();
         this._selection.transfer_async(Meta.SelectionType.SELECTION_CLIPBOARD,
             PNG_MIME, MAX_IMAGE_BYTES + 1, stream, null, (selection, result) => {
@@ -163,6 +183,7 @@ export default class RclincExtension extends Extension {
                 }
                 if (generation !== this._generation || bytes.get_size() === 0)
                     return;
+                this._isSeen = true;
                 if (bytes.get_size() > MAX_IMAGE_BYTES) {
                     this._call('ImageTooLarge', null);
                     return;

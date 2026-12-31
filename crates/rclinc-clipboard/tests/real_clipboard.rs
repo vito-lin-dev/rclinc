@@ -126,6 +126,25 @@ fn a_text_without_a_mark_is_not_sensitive() {
     assert_eq!(change.text.as_str(), text);
 }
 
+/// GNOME Shell keeps the text of a program that ends, but not what the program said about it.
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn a_password_stays_sensitive_after_its_program_has_ended() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    for marking in [Marking::Sensitive, Marking::None] {
+        let copied = copy("RCLINC_TEST_MARKER_from a program that ends", marking).unwrap();
+        let is_sensitive = clipboard.next().sensitivity == Sensitivity::Sensitive;
+        assert_eq!(is_sensitive, marking == Marking::Sensitive);
+        drop(copied);
+        let late = clipboard.reports.recv_timeout(Duration::from_secs(2));
+        assert!(late.is_err(), "{late:?} for {marking:?}");
+    }
+}
+
 // Ignored: needs an X server and overwrites the real clipboard.
 #[cfg(target_os = "linux")]
 #[test]

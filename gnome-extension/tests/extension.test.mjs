@@ -255,6 +255,44 @@ test('a text that was replaced while it was read is dropped', () => {
     assert.deepEqual(reports(), [['', true]]);
 });
 
+// What Mutter does when the owner of the clipboard ends: it takes over with the one format
+// that it has kept, in the middle of telling that there is no owner any more.
+function end(format = 'text/plain') {
+    if (format) {
+        shell.formats = [format];
+        shell.ownerChanged(null, SELECTION_CLIPBOARD, {});
+    }
+    shell.ownerChanged(null, SELECTION_CLIPBOARD, null);
+}
+
+test('a program that ends does not copy its text again', () => {
+    startDaemon();
+    copy('text')();
+    end();
+    shell.reads.shift().callback(null, 'text');
+    // Then the one with what was put back ends, or whoever else.
+    end(null);
+    assert.deepEqual(reports(), [['text', false]]);
+    copy('text')();
+    assert.equal(reports().length, 2);
+});
+
+test('a password without its mark is not passed on when its program ends', () => {
+    startDaemon();
+    copy('secret', ['text/plain', 'x-kde-passwordManagerHint']);
+    end();
+    shell.reads.shift().callback(null, 'secret');
+    assert.deepEqual(reports(), [['', true]]);
+});
+
+test('a program that ends right after copying is not too fast', () => {
+    startDaemon();
+    copy('text');
+    end();
+    shell.reads.forEach(({callback}) => callback(null, 'text'));
+    assert.deepEqual(reports(), [['text', false]]);
+});
+
 test('only the daemon can write', () => {
     const early = invocation(DAEMON);
     extension.WriteTextAsync(['text'], early);
@@ -362,6 +400,21 @@ test('a text goes before an image, and files are neither', () => {
         copy('a file', formats);
     assert.equal(shell.reads.length + shell.transfers.length, 0);
     assert.deepEqual(new Set(methods()), new Set(['ClipboardChanging']));
+});
+
+test('a program that ends does not copy its image again', () => {
+    wantImages();
+    copyImage(image(5))();
+    end('image/png');
+    const {stream, callback} = shell.transfers.shift();
+    stream.bytes = image(5);
+    callback({transfer_finish: () => true}, null);
+    assert.deepEqual(methods(),
+        ['ClipboardChanging', 'ImageChanged', 'ClipboardChanging']);
+    // Nor one that came from the daemon.
+    extension.WriteImageAsync([], invocation(DAEMON, image(5)));
+    end('image/png');
+    assert.equal(methods().filter(name => name === 'ImageChanged').length, 1);
 });
 
 test('sensitive, large and overtaken images are not passed on', () => {
