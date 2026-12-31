@@ -192,7 +192,8 @@ async fn a_daemon_full_of_images_stays_small() {
         }
     });
     let mut size = 0;
-    for kind in ["noise", "noise", "noise", "noise", "vast"] {
+    // Twenty in a row, three times as much as a device keeps.
+    for kind in std::iter::repeat_n("noise", 19).chain(["vast"]) {
         input
             .write_all(format!("{kind}\n").as_bytes())
             .await
@@ -212,6 +213,7 @@ async fn a_daemon_full_of_images_stays_small() {
         };
         timeout(PATIENCE, arrived).await.unwrap();
         size += bytes;
+        device.clipboard.forget_image_writes();
         println!(
             "{kind}: {:.1} MiB in {:?}, now {:.1} MiB",
             megabytes(bytes as u64),

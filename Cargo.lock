@@ -3259,6 +3259,7 @@ dependencies = [
  "crossterm",
  "directories",
  "iroh",
+ "postcard",
  "rclinc-client",
  "rclinc-clipboard",
  "rclinc-core",

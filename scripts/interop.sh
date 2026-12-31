@@ -193,4 +193,10 @@ round=
 for founder in $founders; do
     if [ "$founder" = old ]; then try old new; else try new old; fi
 done
+
+# The program here has no simulated clipboard, so images need a test.
+echo "images between two new versions, together with the old one"
+RCLINC_OLD_PROGRAM=$work/bin/old cargo test --quiet --locked -p rclinc-daemon --test interop \
+    -- --ignored --exact images_pass_by_an_older_version_without_disturbing_it ||
+    fail "images"
 echo "interop with $tag: ok"

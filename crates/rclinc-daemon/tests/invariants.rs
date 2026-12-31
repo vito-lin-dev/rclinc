@@ -8,6 +8,7 @@ mod support;
 
 use std::{
     fs,
+    hash::{Hash, Hasher},
     io::{self, Write},
     path::Path,
     sync::{Arc, Mutex, OnceLock},
@@ -231,6 +232,40 @@ fn traces(name: &str, png: &ImageData) -> Vec<(String, Vec<u8>)> {
     traces
 }
 
+/// The two numbers that make up the fingerprint of an image, in several notations. Its type gives
+/// them to nobody but a hasher.
+fn traces_of_fingerprint(png: &ImageData) -> Vec<(String, Vec<u8>)> {
+    #[derive(Default)]
+    struct Collector(Vec<u8>);
+    impl Hasher for Collector {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend(bytes);
+        }
+        fn finish(&self) -> u64 {
+            0
+        }
+    }
+    let mut collector = Collector::default();
+    let checked = rclinc_image::check(png.as_bytes()).unwrap();
+    checked.fingerprint.hash(&mut collector);
+    // Before them, there may be the length of the array.
+    let numbers = &collector.0[collector.0.len() - 16..];
+    let mut traces = Vec::new();
+    for number in numbers.as_chunks::<8>().0 {
+        let number = u64::from_ne_bytes(*number);
+        assert_ne!(number, 0);
+        for trace in [
+            number.to_be_bytes().to_vec(),
+            number.to_le_bytes().to_vec(),
+            number.to_string().into_bytes(),
+            format!("{number:x}").into_bytes(),
+        ] {
+            traces.push(("the fingerprint".to_owned(), trace));
+        }
+    }
+    traces
+}
+
 /// Sends an image along every path it can take.
 #[tokio::test]
 async fn invariant_s26_nothing_of_an_image_is_on_disk_or_in_logs() {
@@ -282,6 +317,7 @@ async fn invariant_s26_nothing_of_an_image_is_on_disk_or_in_logs() {
 
     let mut traces = [traces("the image", &png), traces("the thumbnail", &small)].concat();
     traces.push(("the marker".to_owned(), MARKER.into()));
+    traces.extend(traces_of_fingerprint(&png));
     let logs = logs.0.lock().unwrap();
     assert!(contains(&logs, b"writing an image to the clipboard"));
     for (what, trace) in &traces {

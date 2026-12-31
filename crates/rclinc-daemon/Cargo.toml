@@ -41,6 +41,7 @@ zeroize.workspace = true
 
 [dev-dependencies]
 iroh.workspace = true
+postcard.workspace = true
 rclinc-ui-model.workspace = true
 rclinc-update = { workspace = true, features = ["fake"] }
 tokio = { workspace = true, features = ["process"] }

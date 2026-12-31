@@ -95,6 +95,12 @@ impl MockClipboard {
         lock(&self.0.image_writes).clone()
     }
 
+    /// Forgets what the daemon wrote so far, for tests that measure memory. No real clipboard
+    /// keeps more than the last image.
+    pub fn forget_image_writes(&self) {
+        lock(&self.0.image_writes).clear();
+    }
+
     /// Waits until the clipboard contains this image.
     pub async fn wait_for_image(&self, hash: ContentHash) {
         let mut image = self.0.image.subscribe();

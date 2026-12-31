@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use node::Node;
 use rclinc_client::{AboutReport, Client, EventKind, THUMBNAIL_SIDE, Topic};
 use rclinc_core::{
-    Command, ContentHash, DeviceName, Direction, Image, ImageData, Input, Pause, PeerAddr,
-    Selection, Sensitivity,
+    Command, ContentHash, DeviceName, Direction, HISTORY_LEN, Image, ImageData, Input, Pause,
+    PeerAddr, Selection, Sensitivity,
 };
 use rclinc_daemon::control::{HistoryReport, ImageState, Request, Response};
 use rclinc_net::MemoryLookup;
@@ -434,4 +434,143 @@ async fn a_thumbnail_is_a_small_picture_of_a_valid_image() {
         .request(Request::Thumbnail(Selection::Number(4)))
         .await;
     assert!(matches!(missing, Response::Failed(_)));
+}
+
+/// Three devices that are all connected to each other.
+async fn three(lookup: &MemoryLookup) -> [Device; 3] {
+    let (a, b, c) = tokio::join!(device(lookup), device(lookup), device(lookup));
+    a.command(Command::Init { name: None }).await;
+    pair_manually(&a, &b, "b").await;
+    pair_manually(&a, &c, "c").await;
+    for device in [&a, &b, &c] {
+        device.wait_for_status(|status| status.online == 2).await;
+    }
+    [a, b, c]
+}
+
+/// What is in the history, without where it is.
+async fn hashes(device: &Device) -> Vec<String> {
+    let entries = device.history().await.into_iter();
+    entries.map(|entry| entry.hash).collect()
+}
+
+#[tokio::test]
+async fn a_device_that_was_away_gets_the_images_of_the_others() {
+    let lookup = MemoryLookup::new();
+    let [mut a, b, mut c] = three(&lookup).await;
+    let first = png(50, 40, 1, false);
+    a.clipboard.copy_image(first.clone(), OPEN);
+    for device in [&b, &c] {
+        let arrived = device.clipboard.wait_for_image(hash(&first));
+        timeout(PATIENCE, arrived).await.unwrap();
+    }
+    c.stop().await;
+    let pictures = [png(50, 40, 2, false), png(50, 40, 3, false)];
+    for picture in &pictures {
+        a.clipboard.copy_image(picture.clone(), OPEN);
+        let arrived = b.clipboard.wait_for_image(hash(picture));
+        timeout(PATIENCE, arrived).await.unwrap();
+    }
+    b.clipboard.copy("in between", OPEN);
+    a.wait_for_text("in between").await;
+
+    c.start().await;
+    eventually(async || hashes(&c).await.len() == 4).await;
+    let expected = hashes(&a).await;
+    assert_eq!(hashes(&b).await, expected);
+    assert_eq!(hashes(&c).await, expected);
+    // Also from the one that has got it from somebody else, once the first one is gone.
+    c.wait_for_status(|status| status.online == 2).await;
+    a.stop().await;
+    c.wait_for_status(|status| status.online == 1).await;
+    for (number, picture) in [(3, &pictures[0]), (3, &pictures[1])] {
+        let selection = Selection::Number(number);
+        let copied = c.request(Request::Command(Command::Copy(selection))).await;
+        assert!(matches!(copied, Response::Fetching { .. }), "{copied:?}");
+        let arrived = c.clipboard.wait_for_image(hash(picture));
+        timeout(PATIENCE, arrived).await.unwrap();
+        assert_eq!(c.clipboard.image().unwrap().data(), picture);
+    }
+    eventually(async || hashes(&b).await == hashes(&c).await).await;
+}
+
+#[tokio::test]
+async fn images_copied_at_the_same_time_lead_to_the_same_result() {
+    let lookup = MemoryLookup::new();
+    let [a, b, c] = three(&lookup).await;
+    for round in 0..5 {
+        let (one, other) = (
+            png(50, 40, 10 + round, false),
+            png(50, 40, 20 + round, false),
+        );
+        a.clipboard.copy_image(one.clone(), OPEN);
+        b.clipboard.copy_image(other.clone(), OPEN);
+        let count = 2 * (usize::from(round) + 1);
+        for device in [&a, &b, &c] {
+            eventually(async || hashes(device).await.len() == count).await;
+        }
+        let expected = hashes(&a).await;
+        let newest = [one, other]
+            .into_iter()
+            .find(|png| hash(png).short() == expected[0]);
+        let newest = newest.unwrap();
+        for device in [&a, &b, &c] {
+            assert_eq!(hashes(device).await, expected);
+            let arrived = device.clipboard.wait_for_image(hash(&newest));
+            timeout(PATIENCE, arrived).await.unwrap();
+        }
+    }
+    // If two devices sent something back and forth, it would come before this.
+    a.clipboard.copy("a", OPEN);
+    b.wait_for_text("a").await;
+    b.clipboard.copy("b", OPEN);
+    a.wait_for_text("b").await;
+    c.wait_for_text("b").await;
+    let expected = hashes(&a).await;
+    assert_eq!(expected.len(), HISTORY_LEN);
+    for device in [&a, &b, &c] {
+        let history = device.history().await;
+        assert_eq!(texts(&history)[..3], [Some("b"), Some("a"), None]);
+        assert_eq!(hashes(device).await, expected);
+    }
+    // Each of the first two has written at most what the other one has copied.
+    for device in [&a, &b] {
+        assert!(device.clipboard.image_writes().len() <= 5);
+    }
+    assert!(c.clipboard.image_writes().len() <= 10);
+}
+
+/// Everything that the graphical interface can ask for, as it travels through the channel.
+#[tokio::test]
+async fn invariant_s29_clients_only_get_the_thumbnail() {
+    let lookup = MemoryLookup::new();
+    let device = device(&lookup).await;
+    device.command(Command::Init { name: None }).await;
+    let picture = png(600, 400, 77, false);
+    device.clipboard.copy_image(picture.clone(), OPEN);
+    eventually(async || device.history().await.len() == 1).await;
+    let middle = picture.len() / 2;
+    let trace = &picture.as_bytes()[middle..middle + 24];
+    for request in [
+        Request::Status,
+        Request::Peers,
+        Request::History { show: true },
+        Request::Events,
+        Request::Diagnose,
+        Request::Thumbnail(Selection::Number(1)),
+        Request::Command(Command::Copy(Selection::Number(1))),
+    ] {
+        let is_thumbnail = matches!(request, Request::Thumbnail(_));
+        let answer = device.request(request).await;
+        if is_thumbnail {
+            let Response::Thumbnail(Some(small)) = &answer else {
+                panic!("{answer:?}");
+            };
+            let (width, height) = rclinc_image::size(small.0.as_bytes()).unwrap();
+            assert!(width.max(height) == THUMBNAIL_SIDE);
+        }
+        let bytes = postcard::to_stdvec(&answer).unwrap();
+        let has_trace = bytes.windows(trace.len()).any(|window| window == trace);
+        assert!(!has_trace, "{answer:?}");
+    }
 }
