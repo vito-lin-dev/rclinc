@@ -767,9 +767,12 @@ runs on the CI, still expected the complete log.
   image copied by another program is, each time with the same fingerprint.
 - Tests of that run: Linux 574 passed and 12 ignored, Windows 556 and 16, and 38 and 13 for the
   graphical interface on both. macOS on the development machine: 579 and 14. Nothing failed.
-- **Not run:** the full tests and the clipboard on `macos-latest`. GitHub had no such machine when
-  this was written. The earlier runs of this phase were cancelled for the same reason, because a newer
-  commit replaced them; their jobs for macOS do not count as passed.
+- `macos-latest` (Apple silicon) had no machine for that run, but for the next one, 52756616360, commit
+  `cb07bbd`, which only changes documents: 579 passed and 14 ignored, the four tests with the real
+  clipboard passed, and 38 and 13 for the graphical interface. The only job of that run without a
+  machine was "build / binary (macos-latest)".
+- The earlier runs of this phase were cancelled because a newer commit replaced them. Their jobs that
+  had not ended do not count as passed.
 - Unconfirmed: which types a screenshot has on macOS, and whether common programs can paste what
   rclinc writes. The tests only know the two scripting languages.
 
