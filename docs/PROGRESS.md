@@ -834,7 +834,8 @@ I0 to I9 are done. Nothing was left out. The results are in `docs/REPORT-phase7.
 
 Known problems:
 
-- **No person has copied and pasted an image yet.** It is unconfirmed which formats a screenshot on
+- The owner accepted the phase on 2026-12-31, with `memmap2` and with a candidate of `0.2.0`, but there
+  are no notes about images copied and pasted by hand. It is unconfirmed which formats a screenshot on
   macOS has, and which common programs can paste what rclinc writes.
 - `rclinc --version` only names `rclinc/sync/1`, because an existing test fixes these lines.
 - If two images arrive one after the other and the user then copies the first one again, nothing

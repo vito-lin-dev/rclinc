@@ -14,7 +14,7 @@ to `0.2`, but not with the third.
   `state.format-<number>.backup` next to it. An older version refuses to start with a
   newer file and leaves it as it is.
 
-## 0.2.0 (not released yet)
+## 0.2.0 (2026-12-31)
 
 **Images.** Copy an image or take a screenshot on one computer, and paste it on another.
 
