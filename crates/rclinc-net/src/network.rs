@@ -32,7 +32,7 @@ use crate::{
     config::start_mdns,
     connection::{self, End},
     gate::{Gate, GateHook},
-    images,
+    images::{self, Progress},
     pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
     path::{PathKind, PeerPath},
     registry::{Events, Outgoing, Registry},
@@ -308,18 +308,20 @@ impl Network {
     }
 
     /// Fetches the image with this hash and length from a device with a connection of the second
-    /// version. Nobody has checked yet that the bytes are what the hash says. Runs independently of
-    /// `self`, and stops when it is dropped.
+    /// version. Nobody has checked yet that the bytes are what the hash says. `progress` tells how
+    /// far it is. Runs independently of `self`, and stops when it is dropped.
     pub fn fetch_image(
         &self,
         from: DeviceId,
         hash: ContentHash,
         length: u32,
+        progress: &Progress,
     ) -> impl Future<Output = Result<ImageData, FetchError>> + Send + use<> {
+        let progress = progress.clone();
         let connection = self.registry.second_version(from);
         async move {
             let connection = connection.ok_or(FetchError::Interrupted)?;
-            images::fetch(connection, hash, length).await
+            images::fetch(connection, hash, length, progress).await
         }
     }
 

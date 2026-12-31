@@ -8,7 +8,7 @@ use rclinc_core::{
     Action, Command, ContentHash, DeviceKey, DeviceName, Engine, Event, FetchError, GroupStatus,
     Image, ImageData, Input, PersistentState,
 };
-use rclinc_net::{Events, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers};
+use rclinc_net::{Events, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, Progress};
 use tokio::{
     task::{AbortHandle, JoinSet},
     time::timeout,
@@ -88,7 +88,9 @@ impl Node {
                     hash,
                     info,
                 } => {
-                    let fetch = self.network.fetch_image(from, hash, info.bytes);
+                    let fetch =
+                        self.network
+                            .fetch_image(from, hash, info.bytes, &Progress::default());
                     let work = async move {
                         let data = fetch.await?;
                         // The sizes are not looked at here.

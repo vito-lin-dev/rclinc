@@ -9,7 +9,7 @@ use rclinc_core::{
     ClipText, Command, ContentHash, Event, FetchError, Image, ImageData, Input, MAX_IMAGE_BYTES,
     Sensitivity, v2,
 };
-use rclinc_net::{MemoryLookup, NetEvent};
+use rclinc_net::{MemoryLookup, NetEvent, Progress};
 use support::{Node, PATIENCE, drive, join, key};
 use tokio::time::timeout;
 
@@ -44,7 +44,7 @@ async fn an_image_arrives_and_can_be_passed_on() {
     let fetch = |from: &Node, to: &Node| {
         let length = image.info().bytes;
         from.network
-            .fetch_image(to.engine.id(), image.hash(), length)
+            .fetch_image(to.engine.id(), image.hash(), length, &Progress::default())
     };
     for fetch in [fetch(&a, &b), fetch(&b, &a)] {
         let data = timeout(PATIENCE, fetch).await.unwrap().unwrap();
@@ -59,7 +59,9 @@ async fn an_image_arrives_and_can_be_passed_on() {
     }
     // Someone without a connection has nothing.
     let hash = ContentHash::of("");
-    let fetch = a.network.fetch_image(key(9).id(), hash, 1);
+    let fetch = a
+        .network
+        .fetch_image(key(9).id(), hash, 1, &Progress::default());
     assert_eq!(fetch.await, Err(FetchError::Interrupted));
 }
 
@@ -72,7 +74,8 @@ async fn texts_stay_quick_beside_a_large_image() {
     let started = Instant::now();
     let length = image.info().bytes;
     let id = a.engine.id();
-    let mut fetch = std::pin::pin!(b.network.fetch_image(id, image.hash(), length));
+    let progress = Progress::default();
+    let mut fetch = std::pin::pin!(b.network.fetch_image(id, image.hash(), length, &progress));
 
     // Messages go back and forth as fast as they can until the image is there.
     let (mut a_events, mut b_events) = (a.events, b.events);

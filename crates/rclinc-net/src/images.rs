@@ -5,7 +5,10 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, PoisonError, RwLock},
+    sync::{
+        Arc, PoisonError, RwLock,
+        atomic::{AtomicU32, Ordering},
+    },
     time::Duration,
 };
 
@@ -46,6 +49,22 @@ impl Offer {
     fn get(&self, hash: ContentHash) -> Option<ImageData> {
         let images = self.0.read().unwrap_or_else(PoisonError::into_inner);
         images.get(&hash).cloned()
+    }
+}
+
+/// How much of an image has arrived. Clones tell the same.
+#[derive(Debug, Clone, Default)]
+pub struct Progress(Arc<AtomicU32>);
+
+impl Progress {
+    /// Bytes so far.
+    pub fn bytes(&self) -> u32 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, bytes: usize) {
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        self.0.store(bytes, Ordering::Relaxed);
     }
 }
 
@@ -115,8 +134,9 @@ pub(crate) async fn fetch(
     connection: Connection,
     hash: ContentHash,
     length: u32,
+    progress: Progress,
 ) -> Result<ImageData, FetchError> {
-    let image = receive(connection, hash, length, PATIENCE);
+    let image = receive(connection, hash, length, &progress, PATIENCE);
     let image = timeout(LIMIT, image).await;
     image.unwrap_or(Err(FetchError::TimedOut))
 }
@@ -125,6 +145,7 @@ async fn receive(
     connection: Connection,
     hash: ContentHash,
     length: u32,
+    progress: &Progress,
     patience: Duration,
 ) -> Result<ImageData, FetchError> {
     let streams = timeout(patience, connection.open_bi()).await;
@@ -156,7 +177,10 @@ async fn receive(
             .map_err(|_| FetchError::TimedOut)?
             .map_err(|_| FetchError::Interrupted)?;
         match piece {
-            Some(piece) if image.len() + piece.len() <= length => image.extend_from_slice(&piece),
+            Some(piece) if image.len() + piece.len() <= length => {
+                image.extend_from_slice(&piece);
+                progress.set(image.len());
+            }
             None if image.len() == length => return Ok(ImageData::new(std::mem::take(&mut image))),
             _ => return Err(FetchError::Invalid("it has another length than announced")),
         }
@@ -208,6 +232,7 @@ mod tests {
     /// then ends the stream or falls silent.
     async fn answered(answer: &[u8], ends: bool) -> Result<ImageData, FetchError> {
         let (_endpoints, here, there) = connected().await;
+        let progress = Progress::default();
         let patience = Duration::from_millis(if ends { 20_000 } else { 300 });
         let hash = ContentHash::of_bytes(&[1, 2, 3]);
         let other = async {
@@ -221,7 +246,7 @@ mod tests {
             std::future::pending::<()>().await;
         };
         tokio::select! {
-            result = receive(here, hash, 3, patience) => result,
+            result = receive(here, hash, 3, &progress, patience) => result,
             () = other => unreachable!("it waits forever"),
         }
     }
@@ -259,6 +284,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_interrupted_transfer_leaves_nothing_behind() {
+        let progress = Progress::default();
         let (_endpoints, here, there) = connected().await;
         let hash = ContentHash::of_bytes(&[1, 2, 3]);
         let other = async {
@@ -266,12 +292,14 @@ mod tests {
             send.write_all(&[0, 0, 0, 0, 3, 1]).await.unwrap();
             there.close(0_u32.into(), b"");
         };
-        let (result, ()) = tokio::join!(receive(here, hash, 3, TEST_PATIENCE), other);
+        let (result, ()) = tokio::join!(receive(here, hash, 3, &progress, TEST_PATIENCE), other);
         assert_eq!(result, Err(FetchError::Interrupted));
+        assert!(progress.bytes() < 3);
     }
 
     #[tokio::test]
     async fn images_are_served_as_long_as_they_are_offered() {
+        let progress = Progress::default();
         let (_endpoints, here, there) = connected().await;
         let offer = Offer::default();
         let image = data(3 * PIECE + 5);
@@ -279,7 +307,7 @@ mod tests {
         let length = u32::try_from(image.len()).unwrap();
         offer.set(BTreeMap::from([(hash, image.clone())]));
         let work = async {
-            let get = || fetch(here.clone(), hash, length);
+            let get = || fetch(here.clone(), hash, length, progress.clone());
             // More than one after the other are possible, and some at the same time.
             for _ in 0..5 {
                 let (a, b, c) = tokio::join!(get(), get(), get());
@@ -292,6 +320,7 @@ mod tests {
                 let _ = timeout(Duration::from_millis(1), get()).await;
             }
             assert_eq!(get().await.as_ref(), Ok(&image));
+            assert_eq!(progress.bytes(), length);
             offer.set(BTreeMap::new());
             assert_eq!(get().await, Err(FetchError::NotThere));
         };

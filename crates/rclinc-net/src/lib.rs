@@ -23,6 +23,7 @@ mod relay_test;
 extern crate self as rclinc_net;
 
 pub use config::{NetConfig, NetError, RelayChoice};
+pub use images::Progress;
 pub use iroh::{EndpointAddr, RelayUrl, address_lookup::memory::MemoryLookup};
 pub use network::{NetEvent, Network, Peers, generate_key};
 pub use pairing::JoinError;
