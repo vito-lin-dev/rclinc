@@ -88,7 +88,6 @@ impl CopiedImage {
     }
 
     /// The report about it.
-    #[cfg(any(target_os = "macos", windows))]
     fn into_change(self) -> ClipboardChange {
         ClipboardChange {
             text: ClipText::new(""),

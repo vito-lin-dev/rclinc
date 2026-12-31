@@ -14,7 +14,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rclinc_clipboard::{
@@ -35,6 +35,11 @@ const EXPECTED: &str = if cfg!(target_os = "macos") {
     "x11"
 };
 
+/// The other desktops that Linux can have say so, see `scripts/on-desktop.sh`.
+fn expected() -> String {
+    std::env::var("RCLINC_EXPECTED_BACKEND").unwrap_or_else(|_| EXPECTED.to_owned())
+}
+
 struct Clipboard {
     backend: Box<dyn ClipboardBackend>,
     reports: Receiver<ClipboardChange>,
@@ -54,10 +59,20 @@ fn real_clipboard() -> Option<Clipboard> {
     let on_change: OnChange = Arc::new(move |change: ClipboardChange| {
         let _ = sender.send(change);
     });
-    let backend = open(&BackendOptions::default(), &on_change);
-    let status = backend.status();
+    // On GNOME, the name on the bus may still belong to the backend of the test before.
+    let give_up = Instant::now() + PATIENCE;
+    let (backend, status) = loop {
+        let backend = open(&BackendOptions::default(), &on_change);
+        let status = backend.status();
+        if status.health == Health::Good || Instant::now() >= give_up {
+            break (backend, status);
+        }
+    };
     println!("backend: {status:?}");
-    assert_eq!((status.name, status.health), (EXPECTED, Health::Good));
+    assert_eq!(
+        (status.name, status.health),
+        (expected().as_str(), Health::Good)
+    );
     Some(Clipboard {
         backend,
         reports,

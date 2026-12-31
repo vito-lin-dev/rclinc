@@ -17,26 +17,36 @@ pub enum Marking {
 pub enum ImageKind {
     /// A PNG file.
     Png,
-    /// What programs of the system prefer: TIFF on macOS and a bitmap on Windows.
+    /// What programs of the system prefer: TIFF on macOS and a bitmap on Windows. On Linux,
+    /// that is a PNG file too.
     Native,
 }
 
 /// Puts a PNG file into the real clipboard the way another program would, together with a text if
 /// there is one. **This replaces the user's clipboard.**
-#[cfg(any(target_os = "macos", windows))]
 pub fn copy_image(
     png: &[u8],
     kind: ImageKind,
     marking: Marking,
     text: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Copied, String> {
+    #[cfg(target_os = "linux")]
+    return crate::linux::testing::copy(text, Some(png), marking).map(|owner| {
+        let _ = kind;
+        Copied { _owner: owner }
+    });
     #[cfg(target_os = "macos")]
-    return crate::macos::copy_image_like_others(png, kind, marking, text);
+    return crate::macos::copy_image_like_others(png, kind, marking, text).map(|()| Copied {});
     #[cfg(windows)]
-    return crate::windows::copy_image_like_others(png, kind, marking, text);
+    return crate::windows::copy_image_like_others(png, kind, marking, text).map(|()| Copied {});
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    return Err(format!(
+        "no clipboard here for {} bytes, {kind:?}, {marking:?}, {text:?}",
+        png.len()
+    ));
 }
 
-/// The text of another program in the clipboard. On X11 it is gone once this is
+/// The content of another program in the clipboard. On X11 it is gone once this is
 /// dropped.
 #[must_use]
 pub struct Copied {
@@ -48,7 +58,8 @@ pub struct Copied {
 /// using the backend. **This replaces the user's clipboard.**
 pub fn copy(text: &str, marking: Marking) -> Result<Copied, String> {
     #[cfg(target_os = "linux")]
-    return crate::linux::testing::copy(text, marking).map(|owner| Copied { _owner: owner });
+    return crate::linux::testing::copy(Some(text), None, marking)
+        .map(|owner| Copied { _owner: owner });
     #[cfg(target_os = "macos")]
     return crate::macos::copy_like_others(text, marking).map(|()| Copied {});
     #[cfg(windows)]

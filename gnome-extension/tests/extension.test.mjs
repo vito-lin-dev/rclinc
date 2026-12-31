@@ -30,11 +30,34 @@ registerHooks({
     },
 });
 
+class FakeVariant {
+    constructor(signature, value) {
+        Object.assign(this, {signature, value});
+    }
+
+    static new_from_bytes(type, bytes, trusted) {
+        assert.ok(trusted);
+        return new FakeVariant(type.signature, bytes);
+    }
+
+    static new_tuple(children) {
+        const signatures = children.map(child => child.signature);
+        return new FakeVariant(`(${signatures.join('')})`,
+            children.map(child => child.value));
+    }
+}
+
+// Stands for GLib.Bytes.
+function image(size, name = 'png') {
+    return {name, get_size: () => size};
+}
+
 globalThis.fakes = {
     GLib: {
-        Variant: class {
-            constructor(signature, value) {
-                Object.assign(this, {signature, value});
+        Variant: FakeVariant,
+        VariantType: class {
+            constructor(signature) {
+                this.signature = signature;
             }
         },
     },
@@ -45,12 +68,29 @@ globalThis.fakes = {
             get_default: () => ({
                 get_text: (type, callback) => shell.reads.push({type, callback}),
                 set_text: (type, text) => shell.written.push({type, text}),
+                // Mutter tells about the new owner before this returns.
+                set_content: (type, mime, bytes) => {
+                    shell.written.push({type, mime, bytes});
+                    shell.formats = [mime];
+                    shell.ownerChanged(null, fakes.Meta.SelectionType.SELECTION_CLIPBOARD);
+                },
             }),
         },
     },
     Gio: {
         BusNameWatcherFlags: {NONE: 0},
         DBusCallFlags: {NO_AUTO_START: 1},
+        MemoryOutputStream: {
+            new_resizable: () => ({
+                close() {
+                    this.closed = true;
+                },
+                steal_as_bytes() {
+                    assert.ok(this.closed);
+                    return this.bytes;
+                },
+            }),
+        },
         DBusExportedObject: {
             wrapJSObject: (xml, object) => ({
                 export: (_bus, path) => {
@@ -89,6 +129,8 @@ globalThis.global = {
                 shell.ownerChanged = null;
             },
             get_mimetypes: () => shell.formats,
+            transfer_async: (type, mime, size, stream, _cancellable, callback) =>
+                shell.transfers.push({type, mime, size, stream, callback}),
         }),
     },
 };
@@ -114,9 +156,26 @@ function copy(text, formats = ['text/plain']) {
     return () => shell.reads.shift().callback(null, text);
 }
 
-function invocation(sender) {
+// Copies an image. The result hands it over.
+function copyImage(bytes, formats = ['image/png']) {
+    shell.formats = formats;
+    shell.ownerChanged(null, SELECTION_CLIPBOARD);
+    return () => {
+        const {stream, callback} = shell.transfers.shift();
+        stream.bytes = bytes;
+        callback({transfer_finish: () => true}, null);
+    };
+}
+
+function invocation(sender, argument) {
     return {
         get_sender: () => sender,
+        get_parameters: () => ({
+            get_child_value: index => {
+                assert.equal(index, 0);
+                return {get_data_as_bytes: () => argument};
+            },
+        }),
         return_value() {
             this.result = 'ok';
         },
@@ -127,7 +186,7 @@ function invocation(sender) {
 }
 
 beforeEach(() => {
-    shell = {reads: [], written: [], calls: [], formats: []};
+    shell = {reads: [], transfers: [], written: [], calls: [], formats: []};
     extension = new RclincExtension();
     extension.enable();
 });
@@ -226,7 +285,7 @@ test('the exported interface cannot read the clipboard', () => {
     assert.equal(object, extension);
     assert.equal(path, '/org/gnome/Shell/Extensions/Rclinc');
     assert.deepEqual([...xml.matchAll(/<method name="(\w+)"/g)].map(m => m[1]),
-        ['WriteText']);
+        ['WriteText', 'WriteImage', 'ReportImages']);
     assert.doesNotMatch(xml, /direction="out"|<signal|<property/);
 });
 
@@ -245,6 +304,142 @@ test('disabling undoes everything, also for a read that is under way', () => {
     startDaemon();
     copy('again')();
     assert.deepEqual(reports(), [['again', false]]);
+});
+
+function wantImages() {
+    startDaemon();
+    const call = invocation(DAEMON);
+    extension.ReportImagesAsync([true], call);
+    assert.equal(call.result, 'ok');
+    shell.calls = [];
+}
+
+function methods() {
+    return shell.calls.map(call => call[3]);
+}
+
+test('an image goes to the daemon in one piece', () => {
+    wantImages();
+    const bytes = image(5);
+    const finish = copyImage(bytes, ['image/png', 'image/bmp', 'text/html']);
+    const {type, mime, size} = shell.transfers[0];
+    assert.deepEqual([type, mime], [SELECTION_CLIPBOARD, 'image/png']);
+    // One byte more than allowed shows that it is too large.
+    assert.equal(size, 16 * 1024 * 1024 + 1);
+    finish();
+    assert.deepEqual(methods(), ['ClipboardChanging', 'ImageChanged']);
+    const {signature, value} = shell.calls[1][4];
+    assert.equal(signature, '(ay)');
+    assert.equal(value[0], bytes);
+    assert.equal(shell.reads.length, 0);
+});
+
+test('images are left alone until the daemon wants them', () => {
+    startDaemon();
+    copyImage(image(5));
+    assert.equal(shell.transfers.length, 0);
+    assert.ok(!methods().includes('ImageChanged'));
+});
+
+test('a daemon that starts anew has to ask again', () => {
+    wantImages();
+    shell.watch.vanished();
+    startDaemon();
+    copy(null)();
+    assert.equal(shell.transfers.length, 0);
+});
+
+test('a text goes before an image, and files are neither', () => {
+    wantImages();
+    copy('text', ['image/png', 'text/plain;charset=utf-8'])();
+    assert.deepEqual(reports(), [['text', false]]);
+    shell.calls = [];
+    for (const formats of [
+        ['image/png', 'text/uri-list'],
+        ['x-special/gnome-copied-files', 'text/uri-list', 'text/plain'],
+        ['application/x-kde-cutselection', 'text/plain'],
+    ])
+        copy('a file', formats);
+    assert.equal(shell.reads.length + shell.transfers.length, 0);
+    assert.deepEqual(new Set(methods()), new Set(['ClipboardChanging']));
+});
+
+test('sensitive, large and overtaken images are not passed on', () => {
+    wantImages();
+    copyImage(image(5), ['image/png', 'x-kde-passwordManagerHint']);
+    assert.equal(shell.transfers.length, 0);
+    assert.deepEqual(reports(), [['', true]]);
+
+    shell.calls = [];
+    copyImage(image(16 * 1024 * 1024 + 1))();
+    copyImage(image(16 * 1024 * 1024))();
+    assert.deepEqual(methods(),
+        ['ClipboardChanging', 'ImageTooLarge', 'ClipboardChanging', 'ImageChanged']);
+
+    shell.calls = [];
+    const late = copyImage(image(5));
+    copy('newer')();
+    late();
+    copyImage(image(0))();
+    assert.ok(!methods().includes('ImageChanged'));
+});
+
+test('invariant S28: an image from the daemon does not come back', () => {
+    wantImages();
+    const bytes = image(5);
+    const early = copyImage(image(5, 'older'));
+    shell.calls = [];
+    for (let round = 0; round < 3; round++) {
+        const call = invocation(DAEMON, bytes);
+        extension.WriteImageAsync([], call);
+        assert.equal(call.result, 'ok');
+    }
+    const {CLIPBOARD} = fakes.St.ClipboardType;
+    assert.deepEqual(shell.written.at(-1), {type: CLIPBOARD, mime: 'image/png', bytes});
+    assert.equal(shell.written.length, 3);
+    // What was being read when it came belongs to the past.
+    early();
+    assert.deepEqual(shell.calls, []);
+    // The same image from somebody else counts.
+    copyImage(bytes)();
+    assert.deepEqual(methods(), ['ClipboardChanging', 'ImageChanged']);
+});
+
+test('invariant S28: a failed write does not make the extension deaf', () => {
+    wantImages();
+    const {ownerChanged} = shell;
+    shell.ownerChanged = () => {
+        throw new Error('no memory');
+    };
+    assert.throws(() => extension.WriteImageAsync([], invocation(DAEMON, image(5))));
+    shell.ownerChanged = ownerChanged;
+    copy('text')();
+    assert.deepEqual(reports(), [['text', false]]);
+});
+
+test('only the daemon can write images or ask for them', () => {
+    startDaemon();
+    for (const method of ['WriteImageAsync', 'ReportImagesAsync']) {
+        const stranger = invocation(':1.43', image(5));
+        extension[method]([true], stranger);
+        assert.match(stranger.result, /AccessDenied$/);
+    }
+    assert.deepEqual(shell.written, []);
+    copy(null)();
+    assert.equal(shell.transfers.length, 0);
+});
+
+test('an image that cannot be read is no news', t => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    wantImages();
+    copyImage(image(5));
+    shell.transfers[0].callback({
+        transfer_finish() {
+            throw new Error('it is gone');
+        },
+    }, null);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.deepEqual(methods(), ['ClipboardChanging']);
 });
 
 test('errors of the daemon are logged without the text', t => {

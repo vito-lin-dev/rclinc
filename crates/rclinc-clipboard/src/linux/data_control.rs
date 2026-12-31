@@ -11,26 +11,19 @@ use std::{
 };
 
 use arboard::Clipboard;
-use rclinc_core::{ClipText, MAX_TEXT_BYTES, Sensitivity};
+use rclinc_core::{ClipText, Image, ImageData, MAX_IMAGE_BYTES, MAX_TEXT_BYTES, Sensitivity};
+use rclinc_image::ImageError;
 use wl_clipboard_rs::{
+    copy::{MimeSource, MimeType, Options, Source},
     paste::Seat,
     watch::{CancelHandle, ClipboardEvent, ClipboardType, Offer, Watcher},
 };
 
-use super::SENSITIVE_MIME;
+use super::{Content, PNG_MIME, SENSITIVE_MIME, TEXT_MIMES, judge};
 use crate::{
-    BackendStatus, ClipboardBackend, ClipboardChange, Done, Health, OnChange, WriteError,
-    reports::Reports,
+    BackendStatus, ClipboardBackend, ClipboardChange, CopiedImage, Done, Health, OnChange,
+    WriteError, reports::Reports,
 };
-
-/// Text formats in order of preference.
-const TEXT_MIMES: [&str; 5] = [
-    "text/plain;charset=utf-8",
-    "UTF8_STRING",
-    "text/plain",
-    "STRING",
-    "TEXT",
-];
 
 struct DataControl {
     /// Must stay alive: it answers paste requests for the text we wrote.
@@ -38,9 +31,15 @@ struct DataControl {
     health: Arc<Mutex<Health>>,
     reports: Arc<Reports>,
     watcher: CancelHandle,
+    images: bool,
 }
 
-pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, String> {
+/// Offered next to our images, so that we recognise them. Only the name matters.
+fn own_mime() -> String {
+    format!("application/x-rclinc-{}", std::process::id())
+}
+
+pub(crate) fn open(on_change: OnChange, images: bool) -> Result<Box<dyn ClipboardBackend>, String> {
     let health = Arc::new(Mutex::new(Health::Good));
     let shared_health = health.clone();
     let reports = Arc::new(Reports::new(on_change));
@@ -57,7 +56,7 @@ pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, Str
             }
         };
         let _ = opened.send(Ok(watcher.cancel_handle()));
-        if let Err(problem) = watch(&mut watcher, &shared_reports) {
+        if let Err(problem) = watch(&mut watcher, &shared_reports, images) {
             let problem = format!("lost the Wayland compositor: {problem}");
             *shared_health.lock().unwrap_or_else(PoisonError::into_inner) =
                 Health::Degraded(problem);
@@ -77,11 +76,12 @@ pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, Str
         health,
         reports,
         watcher,
+        images,
     }))
 }
 
 /// Reports changes until cancelled.
-fn watch(watcher: &mut Watcher, reports: &Arc<Reports>) -> Result<(), String> {
+fn watch(watcher: &mut Watcher, reports: &Arc<Reports>, images: bool) -> Result<(), String> {
     // The first event describes the content present at the start.
     let mut is_baseline = true;
     while let Some(event) = watcher.next_event().map_err(|error| error.to_string())? {
@@ -94,14 +94,18 @@ fn watch(watcher: &mut Watcher, reports: &Arc<Reports>) -> Result<(), String> {
             ..
         } = event
         {
-            report(&mime_types, &mut offer, reports);
+            report(&mime_types, &mut offer, reports, images);
         }
     }
     Ok(())
 }
 
-fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>) {
+fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>, images: bool) {
+    // Whatever was on its way has been replaced, also by an image of our own.
     let ticket = reports.begin();
+    if images && mime_types.contains(&own_mime()) {
+        return;
+    }
     let offers = |mime: &&str| mime_types.iter().any(|offered| offered == mime);
     if offers(&SENSITIVE_MIME) {
         let change = ClipboardChange {
@@ -112,7 +116,17 @@ fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>) 
         reports.finish(ticket, change);
         return;
     }
-    let Some(mime) = TEXT_MIMES.into_iter().find(offers) else {
+    let content = if images {
+        judge(mime_types)
+    } else {
+        Content::Text
+    };
+    let mime = match content {
+        Content::Text => TEXT_MIMES.into_iter().find(offers),
+        Content::Image => Some(PNG_MIME),
+        Content::Nothing => None,
+    };
+    let Some(mime) = mime else {
         return;
     };
     let Ok(pipe) = offer.receive(mime) else {
@@ -122,16 +136,17 @@ fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>) 
     // newer changes, hence a thread of its own.
     let reports = reports.clone();
     let read = move || {
-        if let Some(text) = read(pipe) {
-            let sensitivity = Sensitivity::NotSensitive;
-            reports.finish(
-                ticket,
-                ClipboardChange {
-                    text,
-                    image: None,
-                    sensitivity,
-                },
-            );
+        let change = if content == Content::Image {
+            read_image(pipe).map(CopiedImage::into_change)
+        } else {
+            read(pipe).map(|text| ClipboardChange {
+                text,
+                image: None,
+                sensitivity: Sensitivity::NotSensitive,
+            })
+        };
+        if let Some(change) = change {
+            reports.finish(ticket, change);
         }
     };
     // Without a thread this change is lost, like any other that cannot be read.
@@ -150,6 +165,18 @@ fn read(pipe: impl Read) -> Option<ClipText> {
     Some(ClipText::new(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+fn read_image(pipe: impl Read) -> Option<CopiedImage> {
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(MAX_IMAGE_BYTES).ok()? + 1;
+    let read = pipe.take(limit).read_to_end(&mut bytes);
+    let data = ImageData::new(bytes);
+    read.ok()?;
+    if data.len() > MAX_IMAGE_BYTES {
+        return CopiedImage::from_result(Err(ImageError::TooLarge));
+    }
+    CopiedImage::from_png(data)
+}
+
 impl ClipboardBackend for DataControl {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
         let mut clipboard = self
@@ -158,6 +185,26 @@ impl ClipboardBackend for DataControl {
             .unwrap_or_else(PoisonError::into_inner);
         clipboard
             .set_text(text.as_str())
+            .map_err(|error| WriteError(error.to_string()))
+    }
+
+    fn handles_images(&self) -> bool {
+        self.images
+    }
+
+    /// Without arboard, which only takes pixels. The library keeps the bytes in memory and
+    /// answers other programs on a thread that ends when somebody copies something else.
+    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+        let source = |bytes: &[u8], mime: String| MimeSource {
+            source: Source::Bytes(bytes.into()),
+            mime_type: MimeType::Specific(mime),
+        };
+        let sources = vec![
+            source(image.data().as_bytes(), PNG_MIME.to_owned()),
+            source(b"", own_mime()),
+        ];
+        Options::new()
+            .copy_multi(sources)
             .map_err(|error| WriteError(error.to_string()))
     }
 

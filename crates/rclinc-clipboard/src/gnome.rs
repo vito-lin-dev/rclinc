@@ -2,17 +2,22 @@
 //!
 //! Mutter does not let programs watch the clipboard in the background, so the
 //! extension in `gnome-extension/` does it inside the shell and passes changes
-//! on over D-Bus. In the other direction it accepts texts to put into the
-//! clipboard. Neither side has a method that reads the clipboard, and each
+//! on over D-Bus. In the other direction it accepts texts and images to put into
+//! the clipboard. Neither side has a method that reads the clipboard, and each
 //! accepts calls only from the other one.
+//!
+//! An image is an argument like a text: 16 MiB are far below the 128 MiB that a D-Bus
+//! message may have, and nothing of it is ever in a file.
 
 use std::{
     cmp::Ordering,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread,
     time::Duration,
 };
 
-use rclinc_core::{ClipText, Sensitivity};
+use rclinc_core::{ClipText, Image, ImageData, Sensitivity};
+use rclinc_image::ImageError;
 use tokio::{
     sync::mpsc::{UnboundedReceiver, WeakUnboundedSender},
     time::timeout,
@@ -20,7 +25,7 @@ use tokio::{
 use zbus::{fdo, message::Header};
 
 use crate::{
-    ClipboardChange, Extension, Health,
+    ClipboardChange, CopiedImage, Extension, Health,
     reports::{Reports, Ticket},
 };
 
@@ -32,11 +37,22 @@ use crate::{
 )]
 trait Extension {
     fn write_text(&self, text: &str) -> zbus::Result<()>;
+    fn write_image(&self, png: &[u8]) -> zbus::Result<()>;
+    /// Whether to report images. The extension does not until it is asked to, so one that is
+    /// newer than the daemon does no harm.
+    fn report_images(&self, wanted: bool) -> zbus::Result<()>;
 }
 
 /// The version of the interface between this program and the extension. Both go up
 /// together whenever either has to know something new.
-const EXTENSION_VERSION: u32 = 1;
+const EXTENSION_VERSION: u32 = 2;
+
+/// The first one that knows images.
+const VERSION_WITH_IMAGES: u32 = 2;
+
+/// Shown if images are wanted and the extension is too old for them.
+const NEEDS_UPDATE: &str = "the GNOME Shell extension needs an update before it can handle \
+                            images; afterwards, log out and in again";
 
 /// The name of the annotation with the version of the extension.
 const VERSION_ANNOTATION: &str = "\"org.rclinc.Version\"";
@@ -61,18 +77,37 @@ fn compare(version: Option<u32>) -> Extension {
     }
 }
 
+/// What goes into the clipboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Content {
+    Text(ClipText),
+    Image(Image),
+}
+
+/// What the writer has to do.
+#[derive(Debug, PartialEq, Eq)]
+enum Job {
+    Write(Content),
+    /// The extension has just been loaded and knows nothing yet.
+    Greet,
+}
+
 /// State shared by the D-Bus service, the writer and the backend handle.
 struct Shared {
     reports: Reports,
     /// The change whose text the extension is reading.
     changing: Mutex<Option<Ticket>>,
     health: Mutex<Health>,
+    /// The health while nothing fails.
+    usual_health: Mutex<Health>,
+    /// Whether images are wanted and the extension knows them.
+    images: Mutex<bool>,
     /// Bus address of GNOME Shell, the only one whose calls are accepted.
     shell: Mutex<Option<String>>,
-    /// The last text, if the extension did not take it. The shell unloads
+    /// The last content, if the extension did not take it. The shell unloads
     /// extensions while the screen is locked, for example.
-    missed_write: Mutex<Option<ClipText>>,
-    writes: WeakUnboundedSender<ClipText>,
+    missed_write: Mutex<Option<Content>>,
+    jobs: WeakUnboundedSender<Job>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -96,6 +131,27 @@ impl Shared {
     fn settle(&self) {
         self.reports.settle();
         lock(&self.missed_write).take();
+    }
+
+    /// The ticket of the change that is being reported.
+    fn ticket(&self) -> Ticket {
+        // The clipboard has moved on; an older content must not come back.
+        lock(&self.missed_write).take();
+        // Older versions of the extension do not tell when they begin.
+        let ticket = lock(&self.changing).take();
+        ticket.unwrap_or_else(|| self.reports.begin())
+    }
+
+    /// Compares the extension with this program, before anybody calls.
+    fn meet(&self, version: Option<u32>, wants_images: bool) -> Extension {
+        let knows_images = version.unwrap_or(0) >= VERSION_WITH_IMAGES;
+        *lock(&self.images) = wants_images && knows_images;
+        if wants_images && !knows_images {
+            let health = Health::Degraded(NEEDS_UPDATE.to_owned());
+            *lock(&self.usual_health) = health.clone();
+            *lock(&self.health) = health;
+        }
+        compare(version)
     }
 }
 
@@ -131,61 +187,111 @@ impl Service {
     ) -> fdo::Result<()> {
         let text = ClipText::new(text);
         self.check_caller(&header)?;
-        // The clipboard has moved on; an older text must not come back.
-        lock(&self.0.missed_write).take();
         let sensitivity = if sensitive {
             Sensitivity::Sensitive
         } else {
             Sensitivity::NotSensitive
         };
-        // Older versions of the extension do not tell when they begin.
-        let ticket = lock(&self.0.changing).take();
-        let ticket = ticket.unwrap_or_else(|| self.0.reports.begin());
         let change = ClipboardChange {
             text,
             image: None,
             sensitivity,
         };
-        self.0.reports.finish(ticket, change);
+        self.0.reports.finish(self.0.ticket(), change);
+        Ok(())
+    }
+
+    /// The clipboard has a new image.
+    fn image_changed(&self, #[zbus(header)] header: Header<'_>, png: Vec<u8>) -> fdo::Result<()> {
+        let png = ImageData::new(png);
+        self.check_caller(&header)?;
+        let ticket = self.0.ticket();
+        if !*lock(&self.0.images) {
+            return Ok(());
+        }
+        // It takes a while to look at a large image, and the next call must not wait.
+        let shared = self.0.clone();
+        let check = move || {
+            if let Some(image) = CopiedImage::from_png(png) {
+                shared.reports.finish(ticket, image.into_change());
+            }
+        };
+        // Without a thread this change is lost, like any other that cannot be read.
+        let _ = thread::Builder::new()
+            .name("clipboard-read".to_owned())
+            .spawn(check);
+        Ok(())
+    }
+
+    /// There is a new image, which the extension has not read to the end.
+    fn image_too_large(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
+        self.check_caller(&header)?;
+        let ticket = self.0.ticket();
+        let image = CopiedImage::from_result(Err(ImageError::TooLarge));
+        if let Some(image) = image.filter(|_| *lock(&self.0.images)) {
+            self.0.reports.finish(ticket, image.into_change());
+        }
         Ok(())
     }
 
     /// The extension was loaded, or it noticed that we are running.
     fn extension_ready(&self, #[zbus(header)] header: Header<'_>) -> fdo::Result<()> {
         self.check_caller(&header)?;
-        if let (Some(text), Some(writes)) =
-            (lock(&self.0.missed_write).take(), self.0.writes.upgrade())
-        {
-            let _ = writes.send(text);
+        if let Some(jobs) = self.0.jobs.upgrade() {
+            let _ = jobs.send(Job::Greet);
+            if let Some(missed) = lock(&self.0.missed_write).take() {
+                let _ = jobs.send(Job::Write(missed));
+            }
         }
         Ok(())
     }
 }
 
-/// Hands texts to the extension until the backend is dropped.
-async fn write_texts(
+/// Hands texts and images to the extension until the backend is dropped.
+async fn write_contents(
     extension: ExtensionProxy<'_>,
-    mut writes: UnboundedReceiver<ClipText>,
+    mut jobs: UnboundedReceiver<Job>,
     shared: &Shared,
     patience: Duration,
 ) {
-    while let Some(mut text) = writes.recv().await {
-        // Only the newest text matters.
-        while let Ok(newer) = writes.try_recv() {
-            text = newer;
+    while let Some(job) = jobs.recv().await {
+        let mut greets = false;
+        let mut write = None;
+        let mut next = Some(job);
+        while let Some(job) = next {
+            match job {
+                Job::Greet => greets = true,
+                // Only the newest content matters.
+                Job::Write(content) => write = Some(content),
+            }
+            next = jobs.try_recv().ok();
+        }
+        greets &= *lock(&shared.images);
+        if !greets && write.is_none() {
+            continue;
         }
         let before = shared.reports.current();
-        let problem = match timeout(patience, extension.write_text(text.as_str())).await {
+        let calls = async {
+            if greets {
+                extension.report_images(true).await?;
+            }
+            match &write {
+                Some(Content::Text(text)) => extension.write_text(text.as_str()).await,
+                Some(Content::Image(image)) => extension.write_image(image.data().as_bytes()).await,
+                None => Ok(()),
+            }
+        };
+        let problem = match timeout(patience, calls).await {
             Ok(Ok(())) => None,
             Ok(Err(error)) => Some(format!("the GNOME Shell extension failed: {error}")),
             Err(_) => Some("the GNOME Shell extension does not answer".to_owned()),
         };
         *lock(&shared.health) = match problem {
-            None => Health::Good,
+            None => lock(&shared.usual_health).clone(),
             Some(problem) => {
                 // Not if the clipboard has moved on or a pause has begun.
-                if shared.reports.current() == before {
-                    *lock(&shared.missed_write) = Some(text);
+                if write.is_some() && shared.reports.current() == before {
+                    *lock(&shared.missed_write) = write;
                 }
                 Health::Degraded(problem)
             }
@@ -200,7 +306,7 @@ pub(crate) use session::open;
 mod session {
     //! Life on the session bus.
 
-    use std::{thread, time::Duration};
+    use std::time::Duration;
 
     use tokio::{
         sync::mpsc::{UnboundedSender, unbounded_channel},
@@ -220,16 +326,30 @@ mod session {
     const SHELL_NAME: &str = "org.gnome.Shell";
 
     struct Gnome {
-        writes: UnboundedSender<ClipText>,
+        jobs: UnboundedSender<Job>,
         shared: Arc<Shared>,
         extension: Extension,
     }
 
+    impl Gnome {
+        fn write(&self, content: Content) -> Result<(), WriteError> {
+            self.jobs
+                .send(Job::Write(content))
+                .map_err(|_| WriteError("the D-Bus thread has ended".to_owned()))
+        }
+    }
+
     impl ClipboardBackend for Gnome {
         fn write(&self, text: &ClipText) -> Result<(), WriteError> {
-            self.writes
-                .send(text.clone())
-                .map_err(|_| WriteError("the D-Bus thread has ended".to_owned()))
+            self.write(Content::Text(text.clone()))
+        }
+
+        fn handles_images(&self) -> bool {
+            *lock(&self.shared.images)
+        }
+
+        fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+            self.write(Content::Image(image.clone()))
         }
 
         fn settle(&self, done: Done) {
@@ -247,15 +367,20 @@ mod session {
     }
 
     /// Fails if the extension does not show up within a few seconds.
-    pub(crate) fn open(on_change: OnChange) -> Result<Box<dyn ClipboardBackend>, String> {
-        let (writes, incoming) = unbounded_channel();
+    pub(crate) fn open(
+        on_change: OnChange,
+        images: bool,
+    ) -> Result<Box<dyn ClipboardBackend>, String> {
+        let (jobs, incoming) = unbounded_channel();
         let shared = Arc::new(Shared {
             reports: Reports::new(on_change),
             changing: Mutex::default(),
             health: Mutex::new(Health::Good),
+            usual_health: Mutex::new(Health::Good),
+            images: Mutex::default(),
             shell: Mutex::default(),
             missed_write: Mutex::default(),
-            writes: writes.downgrade(),
+            jobs: jobs.downgrade(),
         });
         let of_backend = shared.clone();
         let (opened, result) = std::sync::mpsc::channel();
@@ -271,11 +396,11 @@ mod session {
                 }
             };
             runtime.block_on(async {
-                match connect(shared.clone()).await {
+                match connect(shared.clone(), images).await {
                     Ok((connection, extension, fits)) => {
                         let _ = opened.send(Ok(fits));
                         tokio::select! {
-                            () = write_texts(extension, incoming, &shared, PATIENCE) => {}
+                            () = write_contents(extension, incoming, &shared, PATIENCE) => {}
                             () = follow_shell(&connection, &shared) => {
                                 *lock(&shared.health) =
                                     Health::Degraded("lost the session bus".to_owned());
@@ -297,7 +422,7 @@ mod session {
             .unwrap_or_else(|_| Err("the D-Bus thread crashed".to_owned()))
             .map_err(|problem| format!("gnome: {problem}"))?;
         Ok(Box::new(Gnome {
-            writes,
+            jobs,
             shared: of_backend,
             extension,
         }))
@@ -305,6 +430,7 @@ mod session {
 
     async fn connect(
         shared: Arc<Shared>,
+        images: bool,
     ) -> Result<(zbus::Connection, ExtensionProxy<'static>, Extension), String> {
         let connect = async {
             let connection = zbus::connection::Builder::session()
@@ -318,7 +444,7 @@ mod session {
             .await
             .map_err(|error| format!("cannot use the session bus: {error}"))?;
         let description = wait_for_extension(&extension).await?;
-        let fits = compare(extension_version(&description));
+        let fits = shared.meet(extension_version(&description), images);
         *lock(&shared.shell) = shell_address(&connection).await;
         // Only now, so that the extension does not call us before we know it.
         connection
@@ -387,7 +513,7 @@ mod tests {
     const INTERFACE: &str = "org.rclinc.Daemon1";
     const SHELL: &str = ":1.7";
 
-    fn shared(writes: WeakUnboundedSender<ClipText>) -> (Arc<Shared>, Receiver<ClipboardChange>) {
+    fn shared(jobs: WeakUnboundedSender<Job>) -> (Arc<Shared>, Receiver<ClipboardChange>) {
         let (sender, changes) = channel();
         let shared = Shared {
             reports: Reports::new(Arc::new(move |change| {
@@ -395,9 +521,11 @@ mod tests {
             })),
             changing: Mutex::default(),
             health: Mutex::new(Health::Good),
+            usual_health: Mutex::new(Health::Good),
+            images: Mutex::new(true),
             shell: Mutex::new(Some(SHELL.to_owned())),
             missed_write: Mutex::default(),
-            writes,
+            jobs,
         };
         (Arc::new(shared), changes)
     }
@@ -463,7 +591,7 @@ mod tests {
     async fn invariant_s10_calls_from_others_are_refused() {
         let (writes, mut written) = unbounded_channel();
         let (shared, changes) = shared(writes.downgrade());
-        *lock(&shared.missed_write) = Some(ClipText::new("missed"));
+        *lock(&shared.missed_write) = Some(Content::Text(ClipText::new("missed")));
         let (_server, client) = connected(PATH, Service(shared)).await;
         for sender in [None, Some(":1.8")] {
             let error = call(&client, sender, "ClipboardChanged", &("text", false)).await;
@@ -471,7 +599,9 @@ mod tests {
                 error.as_deref(),
                 Some("org.freedesktop.DBus.Error.AccessDenied")
             );
-            for method in ["ClipboardChanging", "ExtensionReady"] {
+            let error = call(&client, sender, "ImageChanged", &(vec![1_u8],)).await;
+            assert!(error.unwrap().ends_with("AccessDenied"));
+            for method in ["ClipboardChanging", "ImageTooLarge", "ExtensionReady"] {
                 assert!(call(&client, sender, method, &()).await.is_some());
             }
         }
@@ -498,7 +628,13 @@ mod tests {
             .skip(1)
             .map(|method| method.split('"').next().unwrap())
             .collect();
-        let expected = ["ClipboardChanging", "ClipboardChanged", "ExtensionReady"];
+        let expected = [
+            "ClipboardChanging",
+            "ClipboardChanged",
+            "ImageChanged",
+            "ImageTooLarge",
+            "ExtensionReady",
+        ];
         assert_eq!(methods, expected);
         for forbidden in ["direction=\"out\"", "<signal", "<property"] {
             assert!(!ours.contains(forbidden), "{ours}");
@@ -510,8 +646,14 @@ mod tests {
     fn invariant_s10_the_extension_offers_nothing_but_writing() {
         let source = include_str!("../../../gnome-extension/extension.js");
         let methods: Vec<_> = source.split("<method name=\"").skip(1).collect();
-        assert_eq!(methods.len(), 1);
-        assert!(methods[0].starts_with("WriteText\""));
+        // The last one only turns the reports about images on and off.
+        assert_eq!(methods.len(), 3);
+        for (method, name) in methods
+            .iter()
+            .zip(["WriteText", "WriteImage", "ReportImages"])
+        {
+            assert!(method.starts_with(&format!("{name}\"")));
+        }
         for forbidden in ["direction=\"out\"", "<signal", "<property"] {
             assert!(!source.contains(forbidden), "{forbidden}");
         }
@@ -581,18 +723,49 @@ mod tests {
 
     /// Stands in for the extension.
     struct FakeExtension {
-        written: tokio::sync::mpsc::UnboundedSender<String>,
+        written: tokio::sync::mpsc::UnboundedSender<Written>,
         answers: Arc<Mutex<bool>>,
+    }
+
+    /// The calls it has got.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Written {
+        Text(String),
+        Image(Vec<u8>),
+        ReportImages(bool),
+    }
+
+    impl FakeExtension {
+        async fn take(&self, call: Written) {
+            if !*lock(&self.answers) {
+                std::future::pending::<()>().await;
+            }
+            let _ = self.written.send(call);
+        }
     }
 
     #[zbus::interface(name = "org.gnome.Shell.Extensions.Rclinc")]
     impl FakeExtension {
         async fn write_text(&self, text: String) {
-            if !*lock(&self.answers) {
-                std::future::pending::<()>().await;
-            }
-            let _ = self.written.send(text);
+            self.take(Written::Text(text)).await;
         }
+
+        async fn write_image(&self, png: Vec<u8>) {
+            self.take(Written::Image(png)).await;
+        }
+
+        async fn report_images(&self, wanted: bool) {
+            self.take(Written::ReportImages(wanted)).await;
+        }
+    }
+
+    fn text(text: &str) -> Content {
+        Content::Text(ClipText::new(text))
+    }
+
+    fn image() -> Image {
+        let png = rclinc_image::encode(3, 2, false, |_, _| Ok(())).unwrap();
+        Image::png(3, 2, png)
     }
 
     #[tokio::test]
@@ -611,9 +784,9 @@ mod tests {
         let (shared, _changes) = shared(writes.downgrade());
         let writer = shared.clone();
         let task = tokio::spawn(async move {
-            write_texts(proxy, incoming, &writer, Duration::from_millis(200)).await;
+            write_contents(proxy, incoming, &writer, Duration::from_millis(200)).await;
         });
-        writes.send(ClipText::new("hello")).unwrap();
+        writes.send(Job::Write(text("hello"))).unwrap();
         let degraded = async {
             while *lock(&shared.health) == Health::Good {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -625,8 +798,20 @@ mod tests {
         *lock(&answers) = true;
         let (_service, shell) = connected(PATH, Service(shared.clone())).await;
         assert_eq!(call(&shell, Some(SHELL), "ExtensionReady", &()).await, None);
-        let text = timeout(Duration::from_secs(10), arrived.recv());
-        assert_eq!(text.await.unwrap().as_deref(), Some("hello"));
+        let mut next = async || {
+            let call = timeout(Duration::from_secs(10), arrived.recv());
+            call.await.unwrap().unwrap()
+        };
+        assert_eq!(next().await, Written::ReportImages(true));
+        assert_eq!(next().await, Written::Text("hello".to_owned()));
+
+        // An image goes the same way, and comes back if it was missed.
+        let image = image();
+        *lock(&shared.missed_write) = Some(Content::Image(image.clone()));
+        call(&shell, Some(SHELL), "ExtensionReady", &()).await;
+        assert_eq!(next().await, Written::ReportImages(true));
+        let bytes = image.data().as_bytes().to_vec();
+        assert_eq!(next().await, Written::Image(bytes));
 
         // Dropping the backend ends the writer.
         drop(writes);
@@ -644,13 +829,14 @@ mod tests {
         let (shared, changes) = shared(writes.downgrade());
         let (_server, client) = connected(PATH, Service(shared.clone())).await;
         let shell = Some(SHELL);
-        *lock(&shared.missed_write) = Some(ClipText::new("from before the pause"));
+        *lock(&shared.missed_write) = Some(text("from before the pause"));
         call(&client, shell, "ClipboardChanging", &()).await;
         shared.settle();
         let body = ("private", false);
         assert_eq!(call(&client, shell, "ClipboardChanged", &body).await, None);
         assert!(changes.try_recv().is_err());
         call(&client, shell, "ExtensionReady", &()).await;
+        assert_eq!(written.try_recv().unwrap(), Job::Greet);
         assert!(written.try_recv().is_err());
 
         call(&client, shell, "ClipboardChanging", &()).await;
@@ -663,11 +849,84 @@ mod tests {
     async fn a_newer_copy_replaces_a_missed_write() {
         let (writes, mut written) = unbounded_channel();
         let (shared, _changes) = shared(writes.downgrade());
-        *lock(&shared.missed_write) = Some(ClipText::new("old"));
+        *lock(&shared.missed_write) = Some(text("old"));
         let (_server, client) = connected(PATH, Service(shared)).await;
         let body = ("new", false);
         call(&client, Some(SHELL), "ClipboardChanged", &body).await;
         call(&client, Some(SHELL), "ExtensionReady", &()).await;
+        assert_eq!(written.try_recv().unwrap(), Job::Greet);
         assert!(written.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn images_are_checked_before_they_are_reported() {
+        let (writes, _) = unbounded_channel();
+        let (shared, changes) = shared(writes.downgrade());
+        let (_server, client) = connected(PATH, Service(shared.clone())).await;
+        let shell = Some(SHELL);
+        let copy = async |png: &[u8]| {
+            call(&client, shell, "ClipboardChanging", &()).await;
+            let body = (png.to_vec(),);
+            assert_eq!(call(&client, shell, "ImageChanged", &body).await, None);
+        };
+        let next = || changes.recv_timeout(Duration::from_secs(10)).unwrap();
+
+        let image = image();
+        copy(image.data().as_bytes()).await;
+        let change = next();
+        assert_eq!(change.sensitivity, Sensitivity::NotSensitive);
+        assert!(
+            matches!(change.image, Some(CopiedImage::Read { image: read, .. }) if read == image)
+        );
+
+        // Not an image at all. The next one does not wait for it.
+        copy(b"RCLINC_TEST_MARKER").await;
+        assert_eq!(call(&client, shell, "ImageTooLarge", &()).await, None);
+        assert_eq!(next().image, Some(CopiedImage::TooLarge));
+
+        // Read before a pause ended, or while images are turned off.
+        call(&client, shell, "ClipboardChanging", &()).await;
+        shared.settle();
+        call(&client, shell, "ImageTooLarge", &()).await;
+        *lock(&shared.images) = false;
+        copy(image.data().as_bytes()).await;
+        call(&client, shell, "ImageTooLarge", &()).await;
+        call(&client, shell, "ClipboardChanged", &("text", false)).await;
+        assert_eq!(next().text.as_str(), "text");
+    }
+
+    #[tokio::test]
+    async fn an_older_extension_still_takes_texts() {
+        let (written, mut arrived) = unbounded_channel();
+        let extension = FakeExtension {
+            written,
+            answers: Arc::new(Mutex::new(true)),
+        };
+        let path = "/org/gnome/Shell/Extensions/Rclinc";
+        let (_server, client) = connected(path, extension).await;
+        let proxy = ExtensionProxy::new(&client).await.unwrap();
+        let (jobs, incoming) = unbounded_channel();
+        let (shared, _changes) = shared(jobs.downgrade());
+
+        assert_eq!(shared.meet(Some(1), false), Extension::Older);
+        assert_eq!(*lock(&shared.health), Health::Good, "nobody wants images");
+        assert_eq!(shared.meet(Some(1), true), Extension::Older);
+        assert!(!*lock(&shared.images));
+        jobs.send(Job::Greet).unwrap();
+        jobs.send(Job::Write(text("still works"))).unwrap();
+        drop(jobs);
+        write_contents(proxy, incoming, &shared, Duration::from_secs(10)).await;
+        // It has not been asked for images, which would be an error.
+        assert_eq!(
+            arrived.recv().await,
+            Some(Written::Text("still works".to_owned()))
+        );
+        assert!(arrived.try_recv().is_err());
+        let needs_update = Health::Degraded(NEEDS_UPDATE.to_owned());
+        assert_eq!(*lock(&shared.health), needs_update);
+        for version in [2, 9] {
+            shared.meet(Some(version), true);
+            assert!(*lock(&shared.images), "{version}");
+        }
     }
 }

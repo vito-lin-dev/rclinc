@@ -1,0 +1,50 @@
+# The clipboards of the desktops with Wayland. X11 is a part of the other workflow.
+name: Desktops
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  clipboard:
+    name: clipboard (${{ matrix.desktop }})
+    # It has GNOME 46, the version the extension is made for.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - desktop: sway
+            packages: sway wl-clipboard
+          - desktop: gnome
+            packages: gnome-shell xwayland xclip libglib2.0-bin
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends dbus ${{ matrix.packages }}
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build
+        run: cargo test -p rclinc-clipboard --test real_clipboard --test real_images --locked --no-run
+      - name: Real clipboard
+        env:
+          RCLINC_REAL_CLIPBOARD: 1
+        run: >
+          scripts/on-desktop.sh ${{ matrix.desktop }}
+          cargo test -p rclinc-clipboard --test real_images --locked -- --ignored --nocapture
+      # Only programs with X11 can keep their formats to themselves.
+      - name: Texts
+        if: ${{ !cancelled() }}
+        env:
+          RCLINC_REAL_CLIPBOARD: 1
+        run: >
+          scripts/on-desktop.sh ${{ matrix.desktop }}
+          cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
+          --skip formats_stay_hidden

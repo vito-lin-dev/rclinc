@@ -137,11 +137,13 @@ fn open_one(
     match kind {
         BackendKind::None => Ok(Box::new(NoClipboard)),
         #[cfg(target_os = "linux")]
-        BackendKind::X11 => crate::linux::x11::open(on_change.clone()),
+        BackendKind::X11 => crate::linux::x11::open(on_change.clone(), options.images),
         #[cfg(target_os = "linux")]
-        BackendKind::DataControl => crate::linux::data_control::open(on_change.clone()),
+        BackendKind::DataControl => {
+            crate::linux::data_control::open(on_change.clone(), options.images)
+        }
         #[cfg(target_os = "linux")]
-        BackendKind::Gnome => crate::gnome::open(on_change.clone()),
+        BackendKind::Gnome => crate::gnome::open(on_change.clone(), options.images),
         #[cfg(target_os = "macos")]
         BackendKind::Macos => crate::macos::open(on_change.clone(), options.images),
         #[cfg(windows)]
