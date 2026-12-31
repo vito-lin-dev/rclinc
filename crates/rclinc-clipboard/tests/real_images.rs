@@ -12,6 +12,7 @@
 #![allow(clippy::unwrap_used)] // test helpers; clippy only exempts #[test] functions
 
 use std::{
+    cell::RefCell,
     path::Path,
     process::Command,
     sync::{
@@ -23,7 +24,7 @@ use std::{
 
 use rclinc_clipboard::{
     BackendOptions, ClipboardBackend, ClipboardChange, CopiedImage, Health, OnChange, open,
-    testing::{ImageKind, Marking, copy, copy_image},
+    testing::{Copied, ImageKind, Marking, copy, copy_image},
 };
 use rclinc_core::{Image, ImageData, MAX_IMAGE_BYTES, Sensitivity};
 use rclinc_image::Fingerprint;
@@ -33,6 +34,9 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Clipboard {
     backend: Box<dyn ClipboardBackend>,
     reports: Receiver<ClipboardChange>,
+    /// The other programs, which go on running like those of a user. If one ends in the moment in
+    /// which another one copies something, GNOME may put back what the first one had copied.
+    programs: RefCell<Vec<Copied>>,
     /// There is one clipboard for all tests.
     _turn: MutexGuard<'static, ()>,
 }
@@ -59,6 +63,7 @@ fn real_clipboard() -> Option<Clipboard> {
     let clipboard = Clipboard {
         backend,
         reports,
+        programs: RefCell::default(),
         _turn: turn,
     };
     if cfg!(target_os = "linux") {
@@ -90,7 +95,7 @@ impl Clipboard {
         let give_up = Instant::now() + PATIENCE;
         let png = picture(255);
         loop {
-            let _copied = copy_image(png.as_bytes(), ImageKind::Png, Marking::None, None).unwrap();
+            self.copy_image(&png, ImageKind::Png, Marking::None, None);
             let report = self.reports.recv_timeout(Duration::from_secs(1));
             if report.is_ok_and(|change| change.image.is_some()) {
                 break;
@@ -99,6 +104,18 @@ impl Clipboard {
         }
         self.settle();
         self.reports.try_iter().count();
+    }
+
+    /// Another program copies a text.
+    fn copy(&self, text: &str) {
+        let copied = copy(text, Marking::None).unwrap();
+        self.programs.borrow_mut().push(copied);
+    }
+
+    /// Another program copies an image, together with a text if there is one.
+    fn copy_image(&self, png: &ImageData, kind: ImageKind, marking: Marking, text: Option<&str>) {
+        let copied = copy_image(png.as_bytes(), kind, marking, text).unwrap();
+        self.programs.borrow_mut().push(copied);
     }
 
     /// Writes an image and waits until others get it.
@@ -121,7 +138,16 @@ impl Clipboard {
 
     fn next(&self) -> ClipboardChange {
         let report = self.reports.recv_timeout(PATIENCE);
-        report.unwrap_or_else(|_| panic!("no report; {:?}", self.backend.status()))
+        report.unwrap_or_else(|_| {
+            // Whether it is not there, or is there and nobody has told us.
+            #[cfg(target_os = "linux")]
+            if !is_plain_wayland() {
+                let mut xclip = Command::new("xclip");
+                xclip.args(["-selection", "clipboard", "-t", "TARGETS", "-o"]);
+                println!("in the clipboard: {:?}", xclip.output());
+            }
+            panic!("no report; {:?}", self.backend.status())
+        })
     }
 
     /// The next report has to be about an image that could be read.
@@ -139,7 +165,7 @@ impl Clipboard {
     /// Copies a text, which has to be the next thing that is reported.
     fn nothing_until(&self, text: &str) {
         self.settle();
-        let _copied = copy(text, Marking::None).unwrap();
+        self.copy(text);
         let change = self.next();
         assert_eq!((change.text.as_str(), change.image), (text, None));
     }
@@ -332,7 +358,7 @@ fn invariant_s28_our_own_image_is_not_reported_but_that_of_others_is() {
 
     // Now somebody else copies the same picture. It is recognised by what it looks like.
     for kind in [ImageKind::Png, ImageKind::Native] {
-        let _copied = copy_image(png.as_bytes(), kind, Marking::None, None).unwrap();
+        clipboard.copy_image(&png, kind, Marking::None, None);
         let (image, looks) = clipboard.next_image();
         assert_eq!(looks, fingerprint(&png), "{kind:?}");
         assert_eq!((image.info().width, image.info().height), (61, 43));
@@ -379,7 +405,7 @@ fn a_text_goes_before_an_image_and_files_are_neither() {
     let png = picture(4);
     for kind in [ImageKind::Png, ImageKind::Native] {
         let text = format!("RCLINC_TEST_MARKER_with a picture {kind:?}");
-        let _copied = copy_image(png.as_bytes(), kind, Marking::None, Some(&text)).unwrap();
+        clipboard.copy_image(&png, kind, Marking::None, Some(&text));
         let change = clipboard.next();
         assert_eq!((change.text.as_str(), change.image), (text.as_str(), None));
     }
@@ -399,7 +425,7 @@ fn sensitive_and_large_images_are_not_read() {
     };
     let png = picture(5);
     for kind in [ImageKind::Png, ImageKind::Native] {
-        let _copied = copy_image(png.as_bytes(), kind, Marking::Sensitive, None).unwrap();
+        clipboard.copy_image(&png, kind, Marking::Sensitive, None);
         let change = clipboard.next();
         assert_eq!(change.sensitivity, Sensitivity::Sensitive);
         assert_eq!((change.text.as_str(), change.image), ("", None));
@@ -412,12 +438,17 @@ fn sensitive_and_large_images_are_not_read() {
         std::fs::write(&file, &large).unwrap();
         other_program_copies(&file);
     } else {
-        let _copied = copy_image(&large, ImageKind::Png, Marking::None, None).unwrap();
+        clipboard.copy_image(&ImageData::new(large), ImageKind::Png, Marking::None, None);
     }
     assert_eq!(clipboard.next().image, Some(CopiedImage::TooLarge));
 
     // Without the option, images are as if they were not there.
-    let Clipboard { backend, _turn, .. } = clipboard;
+    let Clipboard {
+        backend,
+        programs,
+        _turn,
+        ..
+    } = clipboard;
     drop(backend);
     let (sender, reports) = channel();
     let on_change: OnChange = Arc::new(move |change: ClipboardChange| {
@@ -428,9 +459,10 @@ fn sensitive_and_large_images_are_not_read() {
     let clipboard = Clipboard {
         backend,
         reports,
+        programs,
         _turn,
     };
-    let _copied = copy_image(png.as_bytes(), ImageKind::Native, Marking::None, None).unwrap();
+    clipboard.copy_image(&png, ImageKind::Native, Marking::None, None);
     clipboard.nothing_until("RCLINC_TEST_MARKER_texts only");
 }
 
@@ -461,7 +493,7 @@ fn images_of_many_megabytes_arrive_as_they_are() {
     other_program_copies(&file);
     assert_eq!(clipboard.next_image().1, fingerprint(&png));
 
-    let _copied = copy("RCLINC_TEST_MARKER_in between", Marking::None).unwrap();
+    clipboard.copy("RCLINC_TEST_MARKER_in between");
     clipboard.next();
     clipboard.write(&png);
     let file = directory.path().join("pasted.png");
