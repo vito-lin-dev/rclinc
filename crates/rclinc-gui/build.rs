@@ -2,7 +2,7 @@ use tauri_build::{AppManifest, Attributes, WindowsAttributes, try_build};
 
 /// Everything the page can call (S22). Each needs a permission of its own in
 /// `capabilities/main.json`.
-const COMMANDS: &[&str] = &["next_view", "act", "report"];
+const COMMANDS: &[&str] = &["next_view", "picture", "act", "report"];
 
 fn main() {
     let mut attributes = Attributes::new().app_manifest(AppManifest::new().commands(COMMANDS));

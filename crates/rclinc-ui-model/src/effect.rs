@@ -59,7 +59,7 @@ pub enum Action {
 
     /// Put a recent copy into the clipboard again, named by the beginning of its hash.
     Copy(String),
-    /// Show the text of a recent copy.
+    /// Show the text or the picture of a recent copy.
     Reveal(String),
     /// Only show some recent copies.
     Search,
@@ -92,7 +92,9 @@ pub enum Action {
     SetHide(bool),
     /// Show notifications.
     SetNotify(bool),
-    /// Which way texts travel.
+    /// Share images as well.
+    SetImages(bool),
+    /// Which way copies travel.
     SetDirection(Direction),
     /// Use no public servers.
     SetLocalOnly(bool),
@@ -340,6 +342,8 @@ pub enum Purpose {
     Copy,
     /// To show a recent copy, named by the beginning of its hash.
     Reveal(String),
+    /// To show what an image looks like, named in the same way.
+    Thumbnail(String),
     /// To clear all recent copies.
     Clear,
     /// To pause or go on.
@@ -388,6 +392,8 @@ pub struct Surroundings {
     pub program: Option<String>,
     /// Whether that will still be there after the next login.
     pub lasting: bool,
+    /// Whether the window is there from the beginning.
+    pub is_open: bool,
     /// Whether the user has been told that closing the window does not end the program.
     pub knows_closing: bool,
     /// Whether rclinc has never run on this computer. The system may ask something when the

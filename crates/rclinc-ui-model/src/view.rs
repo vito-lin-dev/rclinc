@@ -1,6 +1,9 @@
 //! What the window and the icon look like. The page draws this and decides nothing.
 
-use rclinc_core::display::{fit, harmless};
+use rclinc_core::{
+    ImageData,
+    display::{fit, harmless},
+};
 use serde::Serialize;
 
 use crate::effect::Action;
@@ -48,6 +51,19 @@ pub struct View {
     pub tabs: Vec<Button>,
     /// From top to bottom.
     pub blocks: Vec<Block>,
+}
+
+impl View {
+    /// The thumbnail with this name, if it is on the page.
+    pub fn picture(&self, id: &str) -> Option<&ImageData> {
+        let lists = self.blocks.iter().filter_map(|block| match block {
+            Block::List { items, .. } => Some(items),
+            _ => None,
+        });
+        let mut pictures = lists.flatten().filter_map(|item| item.picture.as_ref());
+        let picture = pictures.find(|picture| picture.id == id);
+        picture.map(|picture| &picture.data)
+    }
 }
 
 /// One thing in the window.
@@ -215,6 +231,8 @@ pub enum Style {
 pub struct Item {
     /// Decides about a sign in front of it.
     pub mood: Option<Mood>,
+    /// What it looks like.
+    pub picture: Option<Picture>,
     /// The most important line.
     pub title: Line,
     /// More about it.
@@ -225,6 +243,17 @@ pub struct Item {
     pub buttons: Vec<Button>,
     /// What is only shown on request.
     pub details: Option<Details>,
+}
+
+/// A small picture of an image. The page gets its name and asks for the rest when it draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Picture {
+    /// The beginning of the hash of the image.
+    pub id: String,
+    /// The thumbnail that the background service has made, a PNG file. It never makes one that is
+    /// larger, and nobody else has the image itself (S29).
+    #[serde(skip)]
+    pub data: ImageData,
 }
 
 /// Hidden until somebody asks for it. Only here may words of the program appear.

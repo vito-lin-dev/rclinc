@@ -17,7 +17,9 @@ pub struct Settings {
     pub hide_previews: bool,
     /// Whether to tell about new and removed devices.
     pub notify: bool,
-    /// Which way texts travel.
+    /// Whether images are shared as well.
+    pub images: bool,
+    /// Which way copies travel.
     pub direction: Direction,
     /// Whether no public servers are used.
     pub local_only: bool,
@@ -31,6 +33,7 @@ impl Default for Settings {
             language: None,
             hide_previews: false,
             notify: true,
+            images: true,
             direction: Direction::Both,
             local_only: false,
             check_updates: true,
@@ -47,6 +50,8 @@ pub enum Change {
     HidePreviews(bool),
     /// See [`Settings::notify`].
     Notify(bool),
+    /// See [`Settings::images`].
+    Images(bool),
     /// See [`Settings::direction`].
     Direction(Direction),
     /// See [`Settings::local_only`].
@@ -60,7 +65,7 @@ impl Change {
     pub fn needs_restart(self) -> bool {
         match self {
             Self::Language(_) | Self::HidePreviews(_) | Self::CheckUpdates(_) => false,
-            Self::Notify(_) | Self::Direction(_) | Self::LocalOnly(_) => true,
+            Self::Notify(_) | Self::Images(_) | Self::Direction(_) | Self::LocalOnly(_) => true,
         }
     }
 }
@@ -115,6 +120,7 @@ impl Settings {
             language: word("gui", "language").and_then(Language::from_code),
             hide_previews: switch("gui", "hide_previews", false)?,
             notify: switch("notify", "enabled", true)?,
+            images: switch("sync", "images", true)?,
             direction: match word("sync", "direction") {
                 Some("send-only") => Direction::SendOnly,
                 Some("receive-only") => Direction::ReceiveOnly,
@@ -150,6 +156,13 @@ impl Settings {
             }
             Change::Notify(on) => {
                 section(&mut document, "notify")?.insert("enabled", value(on));
+            }
+            // The same as for updates: no version before 0.2.0 knows this name.
+            Change::Images(false) => {
+                section(&mut document, "sync")?.insert("images", value(false));
+            }
+            Change::Images(true) => {
+                section(&mut document, "sync")?.remove("images");
             }
             Change::Direction(direction) => {
                 let word = match direction {
@@ -201,6 +214,7 @@ mod tests {
             Change::Language(Some(Language::Chinese)),
             Change::HidePreviews(true),
             Change::Notify(false),
+            Change::Images(false),
             Change::Direction(Direction::SendOnly),
             Change::LocalOnly(true),
             Change::CheckUpdates(false),
@@ -211,6 +225,7 @@ mod tests {
             language: Some(Language::Chinese),
             hide_previews: true,
             notify: false,
+            images: false,
             direction: Direction::SendOnly,
             local_only: true,
             check_updates: false,
@@ -221,6 +236,7 @@ mod tests {
             Change::Language(None),
             Change::HidePreviews(false),
             Change::Notify(true),
+            Change::Images(true),
             Change::Direction(Direction::Both),
             Change::LocalOnly(false),
             Change::CheckUpdates(true),
@@ -247,6 +263,18 @@ mod tests {
         );
         let written = Settings::read("[gui]\ncheck_updates = true").unwrap();
         assert!(written.check_updates);
+    }
+
+    /// Neither does any version before 0.2.0 know this one.
+    #[test]
+    fn sharing_images_leaves_no_trace_if_it_is_as_usual() {
+        let text = "[sync]\ndirection = \"send-only\" # mine\n";
+        let off = Settings::change(text, Change::Images(false)).unwrap();
+        assert_eq!(off, text.to_owned() + "images = false\n");
+        for before in [&off, text] {
+            let on = Settings::change(before, Change::Images(true)).unwrap();
+            assert_eq!(on, text);
+        }
     }
 
     #[test]

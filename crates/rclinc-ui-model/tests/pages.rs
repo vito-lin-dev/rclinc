@@ -6,9 +6,9 @@ use std::time::Duration;
 use rclinc_client::{Response, StatusReport};
 use rclinc_core::{DeviceId, DeviceName};
 use rclinc_ui_model::{
-    Action, Block, Button, Fields, Icon, Input, Language, Model, Mood, Platform, Purpose, Step,
-    Text, Trouble, View, blocked,
-    samples::{NOW, Samples, device},
+    Action, Block, Button, Fields, Icon, Input, Item, Language, Model, Mood, Platform, Purpose,
+    Step, Text, Trouble, View, blocked,
+    samples::{NOW, Samples, device, picture},
 };
 use serde_json::Value;
 
@@ -129,6 +129,16 @@ fn every_state_says_what_it_should() {
         ("nothing found", vec![RecentNoMatch]),
         ("copied", vec![EntryCopied]),
         ("hidden", vec![EntryHidden, EntryShow]),
+        (
+            "images",
+            vec![EntryImage, EntryArriving, EntryElsewhere, EntryNowhere],
+        ),
+        ("images hidden", vec![EntryImage, EntryShow, EntryNowhere]),
+        ("image coming", vec![EntryComing]),
+        (
+            "devices with and without images",
+            vec![DeviceNoImages, Download, DeviceImagesOff, DeviceVersion],
+        ),
         (
             "setup Welcome",
             vec![
@@ -314,6 +324,8 @@ fn every_state_says_what_it_should() {
                 SettingsUpdates,
                 SettingsUpdatesHint,
                 SettingsNotify,
+                SettingsImages,
+                SettingsImagesHint,
                 SettingsDirection,
                 SettingsLocal,
                 SettingsRestart,
@@ -415,6 +427,8 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
         ("exhausted", Exhausted),
         ("clipboard", Clipboard),
         ("copy gone", EntryGone),
+        ("image gone", ImageGone),
+        ("old extension", OldExtension),
         ("no browser", NoBrowser),
         ("update Offline", UpdateOffline),
         ("update TooSlow", UpdateSlow),
@@ -801,6 +815,141 @@ fn hidden_copies_only_show_where_they_come_from() {
         let shown = serde_json::to_string(&model.view(NOW)).unwrap();
         assert!(!shown.contains("secret"), "{shown}");
     }
+}
+
+/// The entries of the only list on the page.
+fn items(view: &View) -> &[Item] {
+    let mut lists = view.blocks.iter().filter_map(|block| match block {
+        Block::List { items, .. } => Some(items),
+        _ => None,
+    });
+    let items = lists.next().unwrap();
+    assert_eq!(lists.count(), 0);
+    items
+}
+
+#[test]
+fn an_image_shows_what_it_looks_like_and_where_it_is() {
+    let [(_, view), (_, chinese)] = both("images");
+    let texts = |item: &Item| {
+        let lines = item.lines.iter().map(|line| line.as_str().to_owned());
+        let title = [item.title.as_str().to_owned()].into_iter();
+        title.chain(lines).collect::<Vec<_>>()
+    };
+    let detail = |view: &View, number: usize| texts(&items(view)[number])[1].clone();
+    assert_eq!(texts(&items(&view)[0])[0], "Image, 1920 × 1080");
+    assert!(detail(&view, 0).ends_with(", 5 KB"));
+    assert!(detail(&view, 1).ends_with(", 1.3 MB"));
+    assert!(detail(&view, 2).ends_with(", 16.0 MB"));
+    let states: Vec<_> = items(&view)[..4]
+        .iter()
+        .map(|item| texts(item).get(2).cloned())
+        .collect();
+    let expected = [
+        None,
+        Some("On its way: 45%"),
+        Some("Click to get it"),
+        Some("This image is no longer available"),
+    ];
+    assert_eq!(states, expected.map(|text| text.map(str::to_owned)));
+    let states = items(&chinese)[..4]
+        .iter()
+        .map(|item| texts(item).get(2).cloned());
+    let states: Vec<_> = states.flatten().collect();
+    assert_eq!(
+        states,
+        ["正在取得：45%", "按一下以取得", "這張圖片已經無法取得"]
+    );
+
+    // The picture is only there where there is one, and the last image cannot be copied.
+    for item in items(&view) {
+        let is_first = item.title.as_str() == "Image, 1920 × 1080";
+        let shown = item.picture.as_ref();
+        assert_eq!(
+            shown.map(|shown| &shown.data),
+            is_first.then(picture).as_ref()
+        );
+        let is_gone = item.title.as_str() == "Image, 1920 × 1083";
+        assert_eq!(item.open.is_none(), is_gone, "{item:#?}");
+    }
+    let name = items(&view)[2]
+        .open
+        .as_ref()
+        .unwrap()
+        .name
+        .as_ref()
+        .unwrap();
+    assert!(
+        name.as_str()
+            .starts_with("Copy again: Image, 1920 × 1082, ")
+    );
+    assert!(name.as_str().ends_with(", 16.0 MB, Click to get it"));
+}
+
+#[test]
+fn a_hidden_image_has_no_picture_until_it_is_asked_for() {
+    for (_, view) in both("images hidden") {
+        assert!(items(&view).iter().all(|item| item.picture.is_none()));
+        let asking = items(&view).iter().map(|item| item.buttons.len());
+        assert_eq!(asking.collect::<Vec<_>>(), [1, 0, 0, 0]);
+    }
+    for (_, view) in both("images revealed") {
+        let first = &items(&view)[0];
+        assert!(first.picture.is_some() && first.buttons.is_empty());
+    }
+}
+
+/// The page only gets the name. Everything else is a command that needs one.
+#[test]
+fn invariant_s29_the_bytes_of_a_picture_are_not_part_of_the_page() {
+    let [(_, view), _] = both("images");
+    let id = &items(&view)[0].picture.as_ref().unwrap().id;
+    let page = serde_json::to_value(&view).unwrap();
+    let list = page["blocks"].as_array().unwrap().iter();
+    let list: Vec<_> = list.filter(|block| block["kind"] == "list").collect();
+    assert_eq!(
+        list[0]["items"][0]["picture"],
+        serde_json::json!({ "id": id })
+    );
+    assert_eq!(view.picture(id), Some(&picture()));
+    assert_eq!(view.picture("0123456789abcdef"), None);
+    assert!(!format!("{view:?}").contains("137, 80, 78, 71"));
+}
+
+#[test]
+fn an_image_that_is_too_large_is_explained() {
+    for (language, text) in [
+        (
+            Language::English,
+            "The image is too large. It stays on this computer.",
+        ),
+        (Language::Chinese, "圖片太大，沒有同步。"),
+    ] {
+        let views = both("Check").into_iter();
+        let view = views
+            .filter(|(other, _)| *other == language)
+            .map(|(_, view)| view);
+        let texts: Vec<_> = view.flat_map(|view| texts(&view)).collect();
+        assert!(texts.iter().any(|shown| shown == text), "{texts:#?}");
+    }
+}
+
+#[test]
+fn only_devices_that_get_no_images_are_explained() {
+    let [(_, view), _] = both("devices with and without images");
+    let has = |number: usize, text| {
+        let lines = &items(&view)[number].lines;
+        lines
+            .iter()
+            .any(|line| line.as_str() == Language::English.text(text))
+    };
+    assert!(has(1, Text::DeviceNoImages) && !has(1, Text::DeviceImagesOff));
+    assert!(!has(2, Text::DeviceNoImages) && has(2, Text::DeviceImagesOff));
+    for number in [0, 3, 4] {
+        assert!(!has(number, Text::DeviceNoImages) && !has(number, Text::DeviceImagesOff));
+    }
+    let details = items(&view)[3].details.as_ref().unwrap();
+    assert_eq!(details.lines[0].as_str(), "Version: 0.2.0");
 }
 
 #[test]

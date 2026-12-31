@@ -29,5 +29,6 @@ pub use settings::{Change, Settings, SettingsError};
 pub use text::{Language, Text, Trouble};
 pub use updates::Updates;
 pub use view::{
-    Block, Button, Details, Icon, Item, Line, Mood, Style, Tray, TrayItem, View, WINDOW_TITLE,
+    Block, Button, Details, Icon, Item, Line, Mood, Picture, Style, Tray, TrayItem, View,
+    WINDOW_TITLE,
 };

@@ -2,15 +2,18 @@
 
 mod moving;
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use rclinc_client::{
-    Diagnosis, GroupReport, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport,
-    Request, Response, StatusReport, Topic,
+    Diagnosis, GroupReport, HistoryReport, ImageState, JoinProblem, LoggedEvent, PairingReport,
+    PeerReport, Request, Response, StatusReport, Topic,
 };
 use rclinc_core::{
-    ClipText, Command, DeviceId, DeviceName, HashPrefix, Limiter, PAIRING_WINDOW, PairingCode,
-    Pause, PeerAddr, Selection,
+    ClipText, Command, DeviceId, DeviceName, HashPrefix, ImageData, Limiter, PAIRING_WINDOW,
+    PairingCode, Pause, PeerAddr, Selection,
 };
 
 use crate::{
@@ -121,6 +124,17 @@ pub struct Model {
     pub(crate) search: String,
     /// Hidden texts the user wanted to see, by the beginning of their hash.
     pub(crate) revealed: BTreeMap<String, ClipText>,
+    /// The same for images.
+    revealed_images: BTreeSet<String>,
+    /// Small pictures of the images among the recent copies, or that there is none.
+    thumbnails: BTreeMap<String, Option<ImageData>>,
+    /// The one that the background service is making now.
+    awaited: Option<String>,
+    /// Whether the last thing that the user wanted to copy again was an image.
+    chose_image: bool,
+    /// The image that is fetched for the user.
+    fetching: Option<String>,
+    is_open: bool,
     pub(crate) report: Option<CheckReport>,
     /// The last search for a new version, as far as it matters to the user.
     pub(crate) searching: Option<Search>,
@@ -144,6 +158,7 @@ impl Model {
         let model = Self {
             name: around.computer.clone(),
             plan_login: around.lasting,
+            is_open: around.is_open,
             around,
             settings,
             unreadable,
@@ -174,6 +189,11 @@ impl Model {
             offer: None,
             search: String::new(),
             revealed: BTreeMap::new(),
+            revealed_images: BTreeSet::new(),
+            thumbnails: BTreeMap::new(),
+            awaited: None,
+            chose_image: false,
+            fetching: None,
             report: None,
             searching: None,
             next_event: 0,
@@ -254,9 +274,79 @@ impl Model {
 
     /// Takes note of what has happened and says what to do.
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Effect> {
-        let effects = self.follow(input, now);
+        let mut effects = self.follow(input, now);
         self.forget_moving();
+        for effect in &effects {
+            match effect {
+                Effect::ShowWindow => self.is_open = true,
+                Effect::HideWindow => self.is_open = false,
+                _ => {}
+            }
+        }
+        effects.extend(self.ask_thumbnail());
         effects
+    }
+
+    /// Whether nothing speaks against showing the image.
+    pub(crate) fn may_show(&self, hash: &str) -> bool {
+        !self.settings.hide_previews || self.revealed_images.contains(hash)
+    }
+
+    /// What an image looks like, if that is known and may be shown.
+    pub(crate) fn thumbnail(&self, hash: &str) -> Option<&ImageData> {
+        let thumbnail = self.thumbnails.get(hash).filter(|_| self.may_show(hash));
+        thumbnail.and_then(Option::as_ref)
+    }
+
+    /// Asks for the next picture that is missing on the page. One after the other, because
+    /// making one takes a moment.
+    fn ask_thumbnail(&mut self) -> Option<Effect> {
+        let is_visible = self.is_open && self.page == Page::Tab(Tab::Recent);
+        if !is_visible || self.link != Link::Up || self.awaited.is_some() {
+            return None;
+        }
+        let missing = self.copies.iter().find(|copy| {
+            is_here(copy) && self.may_show(&copy.hash) && !self.thumbnails.contains_key(&copy.hash)
+        });
+        let hash = missing?.hash.clone();
+        let selection = Selection::Hash(hash.parse().ok()?);
+        self.awaited = Some(hash.clone());
+        let purpose = Purpose::Thumbnail(hash);
+        Some(Effect::Ask(purpose, Request::Thumbnail(selection)))
+    }
+
+    /// Takes new entries, and looks what has become of the image that the user wants.
+    fn take_copies(&mut self, copies: Vec<HistoryReport>, now: Duration) {
+        self.copies = copies;
+        let copies = &self.copies;
+        self.thumbnails.retain(|hash, thumbnail| {
+            let copy = copies.iter().find(|copy| copy.hash == *hash);
+            copy.is_some_and(|copy| thumbnail.is_some() || is_here(copy))
+        });
+        let Some(hash) = self.fetching.take() else {
+            return;
+        };
+        let copy = self.copies.iter().find(|copy| copy.hash == hash);
+        match copy.and_then(|copy| copy.image).map(|image| image.state) {
+            Some(ImageState::Here) => {
+                self.say(self.language().text(Text::EntryCopied).to_owned(), now);
+            }
+            Some(ImageState::Fetching { .. }) => self.fetching = Some(hash),
+            Some(ImageState::Available | ImageState::Unavailable) => {
+                self.problem = Some(Trouble::ImageGone.into());
+            }
+            // Somebody has cleared everything.
+            None => {}
+        }
+    }
+
+    /// Hides again what was only shown on request.
+    fn hide_revealed(&mut self) {
+        self.revealed.clear();
+        self.revealed_images.clear();
+        if self.settings.hide_previews {
+            self.thumbnails.clear();
+        }
     }
 
     fn follow(&mut self, input: Input, now: Duration) -> Vec<Effect> {
@@ -270,6 +360,8 @@ impl Model {
                 self.seen = seen;
                 (self.was_connected, self.started, self.since) = (true, false, None);
                 (self.next_event, self.is_mute) = (events, false);
+                (self.awaited, self.fetching) = (None, None);
+                self.thumbnails.retain(|_, thumbnail| thumbnail.is_some());
                 if std::mem::take(&mut self.has_new_settings) {
                     return self.restart(now);
                 }
@@ -372,7 +464,14 @@ impl Model {
         let requests = match topic {
             Topic::History => vec![Request::Status, self.ask_history()],
             Topic::Devices => vec![Request::Status, Request::Peers],
-            Topic::Sync | Topic::Clipboard => vec![Request::Status],
+            Topic::Clipboard => {
+                // What is wrong with it may be the extension.
+                return vec![
+                    Effect::Ask(Purpose::Refresh, Request::Status),
+                    Effect::Ask(Purpose::Program, Request::Diagnose),
+                ];
+            }
+            Topic::Sync => vec![Request::Status],
             Topic::Events => vec![Request::Events],
             Topic::Pairing if self.offer.is_some() => {
                 return vec![Effect::Ask(Purpose::CodeState, Request::PairStatus)];
@@ -456,7 +555,7 @@ impl Model {
         self.unreadable = None;
         if let Change::HidePreviews(_) = change {
             self.copies.iter_mut().for_each(|copy| copy.text = None);
-            self.revealed.clear();
+            self.hide_revealed();
             return vec![Effect::Ask(Purpose::Refresh, self.ask_history())];
         }
         if !change.needs_restart() {
@@ -498,6 +597,9 @@ impl Model {
         self.copies.clear();
         self.events.clear();
         self.revealed.clear();
+        self.revealed_images.clear();
+        self.thumbnails.clear();
+        self.fetching = None;
         self.diagnosis = None;
         self.report = None;
         self.offer = None;
@@ -511,7 +613,7 @@ impl Model {
             (Purpose::Refresh, Response::History(copies)) => {
                 // The settings may have changed in between.
                 if !self.settings.hide_previews || copies.iter().all(|copy| copy.text.is_none()) {
-                    self.copies = copies;
+                    self.take_copies(copies, now);
                 }
             }
             (Purpose::Refresh, Response::Events(events)) => return self.take_events(events, now),
@@ -525,6 +627,20 @@ impl Model {
                 } else {
                     self.problem = Some(Trouble::EntryGone.into());
                 }
+            }
+            (Purpose::Thumbnail(hash), Response::Thumbnail(thumbnail))
+                if self.awaited.as_ref() == Some(&hash) =>
+            {
+                self.awaited = None;
+                if self.may_show(&hash) {
+                    let thumbnail = thumbnail.map(|thumbnail| thumbnail.0);
+                    self.thumbnails.insert(hash, thumbnail);
+                }
+            }
+            (Purpose::Copy, Response::Fetching { hash, .. }) => {
+                self.fetching = Some(hash);
+                let text = self.language().text(Text::EntryComing);
+                self.say(text.to_owned(), now);
             }
             (Purpose::Copy, _) => {
                 let text = self.language().text(Text::EntryCopied);
@@ -595,6 +711,12 @@ impl Model {
                 }
                 return vec![Effect::Ask(Purpose::JoinProblem, Request::JoinProblem)];
             }
+            Purpose::Thumbnail(hash) if self.awaited.as_ref() == Some(&hash) => {
+                self.awaited = None;
+                self.thumbnails.insert(hash, None);
+            }
+            Purpose::Thumbnail(_) => {}
+            Purpose::Copy if self.chose_image => self.fail(Trouble::ImageGone, reason),
             Purpose::Copy | Purpose::Reveal(_) => self.fail(Trouble::EntryGone, reason),
             Purpose::Clear
             | Purpose::Pause
@@ -675,7 +797,7 @@ impl Model {
     }
 
     fn close(&mut self) -> Vec<Effect> {
-        self.revealed.clear();
+        self.hide_revealed();
         if self.around.knows_closing || self.page == Page::Closing {
             let mut effects = self.dismiss();
             if !effects.contains(&Effect::HideWindow) {
@@ -747,7 +869,7 @@ impl Model {
         let command = |purpose, command| vec![Effect::Ask(purpose, Request::Command(command))];
         match action {
             Action::Go(tab) => {
-                self.revealed.clear();
+                self.hide_revealed();
                 self.behind.clear();
                 self.page = Page::Tab(tab);
                 if !matches!(self.searching, Some(Search::Running { .. })) {
@@ -831,9 +953,14 @@ impl Model {
             Action::Remove(_) => {}
 
             Action::Copy(hash) => {
+                self.fetching = None;
+                self.chose_image = self.is_image(&hash);
                 if let Ok(hash) = hash.parse::<HashPrefix>() {
                     return command(Purpose::Copy, Command::Copy(Selection::Hash(hash)));
                 }
+            }
+            Action::Reveal(hash) if self.is_image(&hash) => {
+                self.revealed_images.insert(hash);
             }
             Action::Reveal(hash) => {
                 let request = Request::History { show: true };
@@ -879,6 +1006,7 @@ impl Model {
             Action::SetLogin(on) => return self.set_login(on, now),
             Action::SetHide(on) => return vec![Effect::Save(Change::HidePreviews(on))],
             Action::SetNotify(on) => return vec![Effect::Save(Change::Notify(on))],
+            Action::SetImages(on) => return vec![Effect::Save(Change::Images(on))],
             Action::SetDirection(direction) => {
                 return vec![Effect::Save(Change::Direction(direction))];
             }
@@ -915,6 +1043,11 @@ impl Model {
             Action::Quit => return vec![Effect::Quit],
         }
         Vec::new()
+    }
+
+    fn is_image(&self, hash: &str) -> bool {
+        let mut copies = self.copies.iter();
+        copies.any(|copy| copy.hash == hash && copy.image.is_some())
     }
 
     fn set_login(&mut self, on: bool, now: Duration) -> Vec<Effect> {
@@ -969,6 +1102,11 @@ impl Model {
         self.busy = Some(Text::JoinRunning);
         vec![Effect::Ask(Purpose::Join, request)]
     }
+}
+
+fn is_here(copy: &HistoryReport) -> bool {
+    copy.image
+        .is_some_and(|image| image.state == ImageState::Here)
 }
 
 pub(crate) fn milliseconds(time: Duration) -> u64 {

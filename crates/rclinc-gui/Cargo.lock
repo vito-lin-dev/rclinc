@@ -2956,6 +2956,7 @@ version = "0.2.0"
 dependencies = [
  "rclinc-client",
  "rclinc-core",
+ "rclinc-image",
  "rclinc-update",
  "serde",
  "toml_edit 0.23.10+spec-1.0.0",

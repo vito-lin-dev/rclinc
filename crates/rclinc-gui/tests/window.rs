@@ -114,6 +114,14 @@ fn search_patiently(directory: &Path, needles: &[&[u8]]) -> usize {
     }
 }
 
+/// Bytes in the middle of the picture on one of the screens.
+fn trace_of_picture() -> Vec<u8> {
+    let picture = rclinc_ui_model::samples::picture();
+    let middle = picture.len() / 2;
+    picture.as_bytes()[middle..middle + 16].to_vec()
+}
+
+/// Also S26: nothing of a picture is kept either.
 #[test]
 #[ignore = "needs a screen"]
 fn invariant_s20_s21_the_window_shows_text_as_it_is_and_keeps_none() {
@@ -128,7 +136,10 @@ fn invariant_s20_s21_the_window_shows_text_as_it_is_and_keeps_none() {
 
     assert!(!said.contains(MARKER) && !errors.contains(MARKER));
     let wide: Vec<u8> = MARKER.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let count = search_patiently(home.path(), &[MARKER.as_bytes(), &wide]);
+    let count = search_patiently(
+        home.path(),
+        &[MARKER.as_bytes(), &wide, &trace_of_picture()],
+    );
     println!("looked into {count} files");
     assert!(count > 0);
 }

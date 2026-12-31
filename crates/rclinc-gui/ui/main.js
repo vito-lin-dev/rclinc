@@ -11,6 +11,8 @@ const origins = new WeakMap();
 const typed = new WeakMap();
 /** What an element does. */
 const actions = new WeakMap();
+/** When a picture will be there. */
+const drawn = new WeakMap();
 
 window.addEventListener("error", (event) => problems.push(event.message));
 window.addEventListener("unhandledrejection", (event) => problems.push(String(event.reason)));
@@ -112,8 +114,29 @@ function toggle({ label, hint, on, fixed, action }) {
   return make("div", { kind: "switch" }, [row, paragraph(hint, "hint")]);
 }
 
-function item({ mood, title, lines, open, buttons: list, details: more }) {
+/**
+ * A small picture. Its bytes never get an address that something else could use, so the
+ * policy does not have to allow any.
+ */
+function picture({ id }) {
+  // The title says what there is to say about it.
+  const canvas = make("canvas", { kind: "picture", width: 0, height: 0, "aria-hidden": true });
+  const draw = async () => {
+    const bytes = await invoke("picture", { id });
+    const file = new Blob([new Uint8Array(bytes)], { type: "image/png" });
+    const image = await createImageBitmap(file);
+    [canvas.width, canvas.height] = [image.width, image.height];
+    canvas.getContext("2d").drawImage(image, 0, 0);
+    image.close();
+  };
+  // Without it, everything else still works.
+  drawn.set(canvas, draw().catch((error) => problems.push(`no picture: ${error}`)));
+  return canvas;
+}
+
+function item({ mood, picture: look, title, lines, open, buttons: list, details: more }) {
   const text = [
+    look && picture(look),
     make("span", { text: title, kind: "title" }),
     ...lines.map((line) => make("span", { text: line, kind: "line" })),
   ];
@@ -280,12 +303,28 @@ function show(view) {
   }
 }
 
+/** The size of a picture and the colour in the middle of it. */
+function describe({ width, height }, context) {
+  if (width === 0) {
+    return "(no picture)";
+  }
+  const [x, y] = [Math.floor(width / 2), Math.floor(height / 2)];
+  const middle = Array.from(context.getImageData(x, y, 1, 1).data).slice(0, 3);
+  const digits = middle.map((part) => part.toString(16).padStart(2, "0"));
+  return `(picture ${width}x${height} #${digits.join("")})`;
+}
+
 /** Tells a test what can be read on the page. */
-function report(revision) {
+async function report(revision) {
   const texts = [];
   const done = [];
   const elements = Array.from(page.querySelectorAll("*"));
+  await Promise.all(elements.map((element) => drawn.get(element)));
   for (const element of elements) {
+    if (drawn.has(element)) {
+      texts.push(describe(element, element.getContext("2d")));
+      continue;
+    }
     const isLeaf = element.childElementCount === 0;
     texts.push(element.getAttribute("aria-label"));
     if (element.getAttribute("aria-pressed") === "true") {

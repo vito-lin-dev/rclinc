@@ -177,10 +177,16 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EntryAgain => "Copy again: {text}",
         Text::EntryHidden => "Hidden text",
         Text::EntryShow => "Show",
+        Text::EntryImage => "Image, {width} × {height}",
+        Text::EntryArriving => "On its way: {percent}%",
+        Text::EntryElsewhere => "Click to get it",
+        Text::EntryNowhere => "This image is no longer available",
         Text::SizeOne => "1 byte",
         Text::SizeBytes => "{count} bytes",
         Text::SizeKilobytes => "{count} KB",
+        Text::SizeMegabytes => "{count} MB",
         Text::EntryCopied => "Copied. You can paste it now.",
+        Text::EntryComing => "The image is on its way. You can paste it as soon as it is here.",
         Text::NotSharedOne => {
             "1 copy was not shared, because it was marked as confidential or is too large."
         }
@@ -201,7 +207,10 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::DeviceOtherProgram => {
             "If the version is the same, another program answers at the address that was set for this device."
         }
+        Text::DeviceNoImages => "This device has an older version of rclinc and gets no images.",
+        Text::DeviceImagesOff => "Images are turned off on this device.",
         Text::DeviceMore => "More about {name}",
+        Text::DeviceVersion => "Version: {version}",
         Text::DeviceId => "ID: {id}",
         Text::DeviceFirst => "This was the first device.",
         Text::DeviceAddedBy => "Added by {device}",
@@ -369,9 +378,13 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::SettingsNotify => "Notifications",
         Text::SettingsNotifyHint => "Tells you when a device is added or removed.",
-        Text::SettingsHide => "Hide copied texts",
+        Text::SettingsHide => "Hide what was copied",
         Text::SettingsHideHint => {
-            "\"Recent copies\" then only shows where a text comes from and how long it is, until you ask for it."
+            "\"Recent copies\" then only shows where something comes from and how large it is, until you ask for it."
+        }
+        Text::SettingsImages => "Share images",
+        Text::SettingsImagesHint => {
+            "Images that you copy are shared as well, up to 16 MB each. Devices with an older version of rclinc get none."
         }
         Text::SettingsDirection => "What this computer shares",
         Text::DirectionBoth => "Send and receive",
@@ -382,7 +395,7 @@ pub(super) fn text(text: Text) -> &'static str {
             "Turns off the public servers that help devices in different networks find each other. While this is on, devices in different networks cannot share anything."
         }
         Text::SettingsRestart => {
-            "Changes of the last three settings restart the background service for a moment."
+            "Changes of the last four settings restart the background service for a moment."
         }
         Text::StartOver => "Start over on this computer",
         Text::StartOverHint => {
@@ -608,9 +621,19 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "Get a new code and enter it on the new computer.",
         ],
         Trouble::EntryGone => [
-            "This text cannot be copied again",
+            "This cannot be copied again",
             "It is no longer among the recent copies.",
             "Choose another one.",
+        ],
+        Trouble::ImageGone => [
+            "The image could not be fetched",
+            "None of the devices that are connected now could send it.",
+            "Try again, or turn on the computer where it was copied.",
+        ],
+        Trouble::OldExtension => [
+            "Images cannot be shared from this computer yet",
+            "The GNOME extension in use is from an older version of rclinc. Texts are shared as usual.",
+            "Log out and log in again. If this does not go away, install the extension that comes with this version.",
         ],
         Trouble::RequestFailed => [
             "This did not work",

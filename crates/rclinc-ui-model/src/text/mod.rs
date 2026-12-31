@@ -136,6 +136,7 @@ mod tests {
         // Names, units and punctuation.
         let same = [
             Text::SizeKilobytes,
+            Text::SizeMegabytes,
             Text::EntryDetail,
             Text::LanguageEnglish,
             Text::LanguageChinese,

@@ -29,9 +29,9 @@ const HOSTILE: [&str; 5] = [
 ];
 
 /// All elements the page needs.
-const ELEMENTS: [&str; 17] = [
-    "button", "details", "div", "fieldset", "h1", "h2", "input", "label", "legend", "li", "nav",
-    "p", "section", "span", "summary", "textarea", "ul",
+const ELEMENTS: [&str; 18] = [
+    "button", "canvas", "details", "div", "fieldset", "h1", "h2", "input", "label", "legend", "li",
+    "nav", "p", "section", "span", "summary", "textarea", "ul",
 ];
 
 /// The screens that are still to be shown.
@@ -243,6 +243,10 @@ impl Expected {
                     if let Some(open) = &item.open {
                         self.text(open.name.as_ref().unwrap_or(&open.label));
                         self.action(&open.action);
+                    }
+                    if item.picture.is_some() {
+                        let (width, height, colour) = samples::PICTURE;
+                        self.state(&format!("picture {width}x{height} {colour}"));
                     }
                     self.text(&item.title);
                     item.lines.iter().for_each(|line| self.text(line));

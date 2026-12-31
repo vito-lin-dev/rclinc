@@ -1,5 +1,6 @@
 //! What the page shows.
 
+use rclinc_core::ImageData;
 use rclinc_ui_model::View;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,6 +64,11 @@ impl Screen {
             std::future::pending::<()>().await;
         }
         shown.borrow().clone()
+    }
+
+    /// The thumbnail with this name, if it is in the present view.
+    pub(crate) fn picture(&self, id: &str) -> Option<ImageData> {
+        self.0.borrow().view.picture(id).cloned()
     }
 
     pub(crate) fn revision(&self) -> u64 {

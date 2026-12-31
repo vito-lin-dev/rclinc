@@ -4,12 +4,13 @@
 use std::time::Duration;
 
 use rclinc_client::{
-    ClipboardReport, DeviceLabel, Diagnosis, EventKind, GroupReport, HistoryReport, JoinProblem,
-    LoggedEvent, NotifyReport, PairingReport, PathReport, PeerReport, Response, StatusReport,
+    AboutReport, ClipboardReport, DeviceLabel, Diagnosis, EventKind, ExtensionReport, GroupReport,
+    HistoryReport, ImageReport, ImageState, JoinProblem, LoggedEvent, NotifyReport, PairingReport,
+    PathReport, PeerReport, Response, StatusReport, Thumbnail,
 };
 use rclinc_core::{
-    ClipText, ContentHash, DeviceId, DeviceName, Direction, LamportTs, PairingCode, Pause,
-    VersionGap,
+    ClipText, ContentHash, DeviceId, DeviceName, Direction, ImageData, LamportTs, PairingCode,
+    Pause, VersionGap,
 };
 use rclinc_update::Problem as NoAnswer;
 
@@ -20,6 +21,26 @@ use crate::{
 
 /// The time in all samples.
 pub const NOW: Duration = Duration::from_secs(1_800_000_000);
+
+/// Width, height and the colour in the middle of [`picture`].
+pub const PICTURE: (u32, u32, &str) = (64, 48, "#ff0000");
+
+/// A thumbnail. Its bytes are not like those of any other file.
+pub fn picture() -> ImageData {
+    let (width, height, _) = PICTURE;
+    let png = rclinc_image::encode(width, height, false, |y, row| {
+        for (x, pixel) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let is_middle = (24..40).contains(&x) && (16..32).contains(&y);
+            *pixel = match is_middle {
+                true => [255, 0, 0],
+                false => [x as u8 * 3, y as u8 * 5, (x as u8).wrapping_mul(y as u8)],
+            };
+        }
+        Ok(())
+    });
+    // Never fails with this size.
+    png.unwrap_or_else(|_| ImageData::new(Vec::new()))
+}
 
 /// What the samples are made of.
 #[derive(Debug, Clone)]
@@ -79,6 +100,7 @@ impl Samples {
             program: Some(OWN_PROGRAM.to_owned()),
             lasting: true,
             in_image: false,
+            is_open: true,
             knows_closing: false,
             is_new: false,
             updates: Updates::default(),
@@ -174,6 +196,37 @@ impl Samples {
                 hash: ContentHash::of(text).short(),
                 text: show.then(|| ClipText::new(text.as_str())),
                 image: None,
+            })
+            .collect()
+    }
+
+    /// An image in each state, the first one here.
+    pub fn images(&self) -> Vec<HistoryReport> {
+        let states = [
+            ImageState::Here,
+            ImageState::Fetching { percent: 45 },
+            ImageState::Available,
+            ImageState::Unavailable,
+        ];
+        let images = states
+            .into_iter()
+            .zip([5_000, 1_300_000, 16 * 1024 * 1024, 900]);
+        let images = images.zip(0_u8..);
+        images
+            .map(|((state, length), number)| HistoryReport {
+                ts: LamportTs {
+                    counter: 200 - u64::from(number),
+                    device: device(2),
+                },
+                origin: self.name.as_str().to_owned(),
+                length,
+                hash: ContentHash::of_bytes(&[number]).short(),
+                text: None,
+                image: Some(ImageReport {
+                    width: 1920,
+                    height: 1080 + u32::from(number),
+                    state,
+                }),
             })
             .collect()
     }
@@ -530,6 +583,7 @@ impl Samples {
         let search = Input::Act(Action::Search, text("search", "\u{1f50d} nothing"));
         all.push(("nothing found".into(), Self::after(model.clone(), [search])));
         all.push(("hidden".into(), self.hidden()));
+        self.with_images(&model, all);
 
         for tab in [Tab::Devices, Tab::Check, Tab::Settings] {
             let model = Self::acting(model.clone(), [Action::Go(tab)]);
@@ -634,6 +688,65 @@ impl Samples {
         all.push(("quitting".into(), Self::acting(model, [Action::AskQuit])));
         let own = self.connected(self.status(), BY_INTERFACE);
         all.push(("quitting own".into(), Self::acting(own, [Action::AskQuit])));
+    }
+
+    /// Everything about images.
+    fn with_images(&self, model: &Model, all: &mut Vec<(String, Model)>) {
+        let history = |copies| Input::Answered(Purpose::Refresh, Ok(Response::History(copies)));
+        let images = self.images();
+        let hash = images[0].hash.clone();
+        let picture = Response::Thumbnail(Some(Thumbnail(picture())));
+        let picture = Input::Answered(Purpose::Thumbnail(hash.clone()), Ok(picture));
+        let mut copies = images.clone();
+        copies.extend(self.copies(true));
+        let shown = Self::after(model.clone(), [history(copies), picture.clone()]);
+        all.push(("images".into(), shown.clone()));
+
+        let hidden = Self::after(self.hidden(), [history(images.clone())]);
+        all.push(("images hidden".into(), hidden.clone()));
+        let revealed = Self::acting(hidden, [Action::Reveal(hash)]);
+        let revealed = Self::after(revealed, [picture]);
+        all.push(("images revealed".into(), revealed));
+
+        let there = &images[2];
+        let coming = Response::Fetching {
+            length: there.length,
+            hash: there.hash.clone(),
+        };
+        let coming = Input::Answered(Purpose::Copy, Ok(coming));
+        let coming = Self::after(shown.clone(), [coming]);
+        all.push(("image coming".into(), coming.clone()));
+        let failed = Self::after(coming, [history(images)]);
+        all.push(("image gone".into(), failed));
+
+        let mut devices = self.devices();
+        let about = |protocol, images| AboutReport {
+            protocol,
+            version: (protocol > 1).then(|| "0.2.0".to_owned()),
+            images,
+        };
+        let abouts = [about(1, false), about(2, false), about(2, true)];
+        for (device, about) in devices.iter_mut().skip(1).zip(abouts) {
+            device.about = Some(about);
+        }
+        let devices = Input::Answered(Purpose::Refresh, Ok(Response::Peers(devices)));
+        let devices = Self::after(model.clone(), [devices]);
+        let devices = Self::acting(devices, [Action::Go(Tab::Devices)]);
+        all.push(("devices with and without images".into(), devices));
+
+        let old = self.with(|status| {
+            status.clipboard = Some(ClipboardReport {
+                backend: "gnome".to_owned(),
+                degraded: Some(self.reason.clone()),
+            });
+        });
+        let diagnosis = Diagnosis {
+            extension: Some(ExtensionReport::Older),
+            ..self.diagnosis(OWN_PROGRAM)
+        };
+        let diagnosis = Response::Diagnosis(Box::new(diagnosis));
+        let diagnosis = Input::Answered(Purpose::Program, Ok(diagnosis));
+        all.push(("old extension".into(), Self::after(old, [diagnosis])));
     }
 
     /// Everything about new versions of rclinc.

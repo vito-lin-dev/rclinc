@@ -3310,6 +3310,7 @@ version = "0.2.0"
 dependencies = [
  "rclinc-client",
  "rclinc-core",
+ "rclinc-image",
  "rclinc-update",
  "serde",
  "serde_json",

@@ -5,11 +5,11 @@
 use std::{fs, path::Path, sync::Arc};
 
 use rclinc_gui::{Screen, WINDOW, build, channel};
-use rclinc_ui_model::View;
+use rclinc_ui_model::{Block, Item, Line, Picture, View, samples};
 use serde_json::{Value, json};
 use tauri::{
     WebviewWindow, WebviewWindowBuilder,
-    ipc::{CallbackFn, InvokeBody},
+    ipc::{CallbackFn, InvokeBody, InvokeResponseBody},
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder},
     webview::InvokeRequest,
 };
@@ -131,7 +131,7 @@ fn invariant_s21_the_page_keeps_nothing() {
 }
 
 /// Everything the page can call.
-const COMMANDS: [&str; 3] = ["next_view", "act", "report"];
+const COMMANDS: [&str; 4] = ["next_view", "picture", "act", "report"];
 
 #[test]
 fn invariant_s22_the_page_can_only_call_the_listed_commands() {
@@ -162,6 +162,14 @@ fn invariant_s22_no_plugin_offers_files_programs_or_the_network() {
 }
 
 fn call(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Result<Value, Value> {
+    call_raw(window, command, body).map(|body| body.deserialize().unwrap())
+}
+
+fn call_raw(
+    window: &WebviewWindow<MockRuntime>,
+    command: &str,
+    body: Value,
+) -> Result<InvokeResponseBody, Value> {
     let url = if cfg!(windows) {
         "http://tauri.localhost"
     } else {
@@ -176,7 +184,54 @@ fn call(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Resu
         headers: Default::default(),
         invoke_key: INVOKE_KEY.to_owned(),
     };
-    get_ipc_response(window, request).map(|body| body.deserialize().unwrap())
+    get_ipc_response(window, request)
+}
+
+/// The page gets a thumbnail by its name, and only as long as it is to be shown.
+#[test]
+fn invariant_s29_the_page_only_gets_the_thumbnails_it_shows() {
+    let screen = Arc::new(Screen::default());
+    let with = |id: &str| {
+        let picture = Picture {
+            id: id.to_owned(),
+            data: samples::picture(),
+        };
+        let item = Item {
+            picture: Some(picture),
+            ..Item::default()
+        };
+        let label = Line::new("copies");
+        let items = vec![item];
+        View {
+            blocks: vec![Block::List { label, items }],
+            ..View::default()
+        }
+    };
+    screen.show(with("0123abcd"), false);
+    let (inputs, _inbox) = channel();
+    let app = build(mock_builder(), Arc::clone(&screen), inputs, None).unwrap();
+    let window = WebviewWindowBuilder::new(&app, WINDOW, Default::default());
+    let window = window.build().unwrap();
+    let get = |id: Value| call_raw(&window, "picture", json!({ "id": id }));
+
+    let shown = call(&window, "next_view", json!({ "seen": 0 })).unwrap();
+    let item = &shown["view"]["blocks"][0]["items"][0];
+    assert_eq!(item["picture"], json!({ "id": "0123abcd" }));
+    match get(json!("0123abcd")).unwrap() {
+        InvokeResponseBody::Raw(bytes) => assert_eq!(bytes, samples::picture().as_bytes()),
+        InvokeResponseBody::Json(text) => panic!("{text}"),
+    }
+    for other in [
+        json!("0123abce"),
+        json!(""),
+        json!("../state"),
+        json!(1),
+        json!(null),
+    ] {
+        assert!(get(other).is_err());
+    }
+    screen.show(with("another"), false);
+    assert!(get(json!("0123abcd")).is_err());
 }
 
 #[test]

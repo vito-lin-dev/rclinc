@@ -117,7 +117,8 @@ pub fn main() -> anyhow::Result<()> {
         window.show()?;
     }
     let program = system::program()?;
-    let surroundings = system::surroundings(&data_dir, &program, &directory);
+    let is_open = !arguments.background;
+    let surroundings = system::surroundings(&data_dir, &program, &directory, is_open);
     let keeper = Keeper::new(&data_dir, is_special, program, open_at_login);
     let keeper = Arc::new(keeper);
     let stage = Arc::new(window::Real::new(app.handle(), screen));
@@ -252,7 +253,7 @@ pub fn build<R: Runtime>(
         .manage(screen)
         .manage(inputs)
         .manage(self_test)
-        .invoke_handler(tauri::generate_handler![next_view, act, report]);
+        .invoke_handler(tauri::generate_handler![next_view, picture, act, report]);
     Ok(builder.build(tauri::generate_context!())?)
 }
 
@@ -266,6 +267,14 @@ async fn next_view(
     // Not longer, because a system may give up a request that takes too long.
     let next = tokio::time::timeout(Duration::from_secs(20), screen.next(seen));
     Ok(next.await.ok())
+}
+
+/// The thumbnail with this name, a PNG file. Only one that is on the page at the moment, and never
+/// the image itself, which does not even come into this process (S29).
+#[tauri::command]
+fn picture(id: &str, screen: tauri::State<'_, Arc<Screen>>) -> Result<tauri::ipc::Response, ()> {
+    let picture = screen.picture(id).ok_or(())?;
+    Ok(tauri::ipc::Response::new(picture.as_bytes().to_vec()))
 }
 
 /// The user did something on the page.

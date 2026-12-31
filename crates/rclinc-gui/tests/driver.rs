@@ -137,6 +137,7 @@ impl Interface {
             program: Some(program.display().to_string()),
             lasting: true,
             in_image: false,
+            is_open: true,
             knows_closing: false,
             is_new: false,
             updates: updates(&data_dir.join("gui")),

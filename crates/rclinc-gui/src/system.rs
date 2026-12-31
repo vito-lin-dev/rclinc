@@ -57,7 +57,12 @@ pub(crate) fn language() -> Language {
 }
 
 /// What the model has to know about this computer. `directory` is that of the interface.
-pub(crate) fn surroundings(data_dir: &Path, program: &Path, directory: &Path) -> Surroundings {
+pub(crate) fn surroundings(
+    data_dir: &Path,
+    program: &Path,
+    directory: &Path,
+    is_open: bool,
+) -> Surroundings {
     let is_app_image = env::var_os("APPIMAGE").is_some();
     Surroundings {
         platform: PLATFORM,
@@ -67,6 +72,7 @@ pub(crate) fn surroundings(data_dir: &Path, program: &Path, directory: &Path) ->
         program: Some(program.display().to_string()),
         lasting: !is_app_image && is_lasting(program),
         in_image: PLATFORM == Platform::Mac && is_in_image(program),
+        is_open,
         knows_closing: knows_closing(directory),
         updates: updates(directory),
         // Either would be there after the first start of the background service.
@@ -224,7 +230,7 @@ mod tests {
             assert_eq!(is_in_image(program), in_image, "{program:?}");
             // Only macOS has these places, and the note only makes sense there.
             let own = tempfile::tempdir().unwrap();
-            let around = surroundings(own.path(), program, own.path());
+            let around = surroundings(own.path(), program, own.path(), true);
             assert_eq!(around.in_image, in_image && cfg!(target_os = "macos"));
         }
     }
@@ -233,7 +239,7 @@ mod tests {
     fn the_computer_is_known() {
         let directory = tempfile::tempdir().unwrap();
         let own = directory.path();
-        let read = || surroundings(own, Path::new("/usr/bin/rclinc"), own);
+        let read = || surroundings(own, Path::new("/usr/bin/rclinc"), own, true);
         assert!(!read().knows_closing);
         std::fs::write(own.join("knows-closing"), "").unwrap();
         assert!(!read().computer.is_empty());

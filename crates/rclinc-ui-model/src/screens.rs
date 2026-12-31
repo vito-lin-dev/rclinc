@@ -5,7 +5,10 @@ use std::{
     time::Duration,
 };
 
-use rclinc_client::{GroupReport, HistoryReport, PairingReport, PeerReport, StatusReport};
+use rclinc_client::{
+    ExtensionReport, GroupReport, HistoryReport, ImageReport, ImageState, PairingReport,
+    PeerReport, StatusReport,
+};
 use rclinc_core::{DeviceId, Direction, VersionGap};
 
 use crate::{
@@ -14,7 +17,7 @@ use crate::{
     notes,
     text::{Language, Text, Trouble},
     updates::Search,
-    view::{Block, Button, Details, Icon, Item, Line, Mood, Style, Tray, TrayItem, View},
+    view::{Block, Button, Details, Icon, Item, Line, Mood, Picture, Style, Tray, TrayItem, View},
 };
 
 /// How much of a recent copy is shown, in columns.
@@ -349,7 +352,7 @@ impl Model {
             Trouble::Exhausted | Trouble::Refused => {
                 vec![(Text::StartOver, Action::AskStartOver)]
             }
-            Trouble::Clipboard => vec![(Text::FixCheck, Action::Check)],
+            Trouble::Clipboard | Trouble::OldExtension => vec![(Text::FixCheck, Action::Check)],
             Trouble::NobodyFound => vec![
                 (Text::TryAgain, Action::JoinAgain),
                 (Text::FixOther, Action::OtherNetwork(true)),
@@ -486,8 +489,13 @@ impl Model {
             return;
         }
         if let Some(reason) = self.clipboard_problem().filter(|_| status.is_some()) {
+            let extension = self.diagnosis.as_ref();
+            let extension = extension.and_then(|diagnosis| diagnosis.extension);
             blocks.push(self.problem_block(&Problem {
-                trouble: Trouble::Clipboard,
+                trouble: match extension {
+                    Some(ExtensionReport::Older) => Trouble::OldExtension,
+                    _ => Trouble::Clipboard,
+                },
                 details: Some(reason.clone()),
             }));
         }
@@ -550,13 +558,20 @@ impl Model {
         });
         let wanted = self.search.to_lowercase();
         let matches = |copy: &&HistoryReport| {
-            let text = self.text_of(copy).unwrap_or_default();
+            let text = match copy.image {
+                Some(image) => self.image_title(image),
+                None => self.text_of(copy).unwrap_or_default().to_owned(),
+            };
             wanted.is_empty()
                 || text.to_lowercase().contains(&wanted)
                 || copy.origin.to_lowercase().contains(&wanted)
         };
         let copies = self.copies.iter().filter(matches);
-        let items: Vec<_> = copies.map(|copy| self.copy_item(copy)).collect();
+        let items = copies.map(|copy| match copy.image {
+            Some(image) => self.image_item(copy, image),
+            None => self.copy_item(copy),
+        });
+        let items: Vec<_> = items.collect();
         if items.is_empty() {
             blocks.push(text(self.say_text(Text::RecentNoMatch)));
             return;
@@ -574,12 +589,67 @@ impl Model {
         shown.map(|text| text.as_str())
     }
 
-    fn copy_item(&self, copy: &HistoryReport) -> Item {
+    fn image_title(&self, image: ImageReport) -> String {
+        let (width, height) = (image.width.to_string(), image.height.to_string());
+        self.language()
+            .fill(Text::EntryImage, &[("width", &width), ("height", &height)])
+    }
+
+    /// Where a copy comes from, and its size.
+    fn detail(&self, copy: &HistoryReport) -> String {
         let size = self.size(copy.length);
-        let detail = self.language().fill(
+        self.language().fill(
             Text::EntryDetail,
             &[("device", &copy.origin), ("size", &size)],
-        );
+        )
+    }
+
+    fn image_item(&self, copy: &HistoryReport, image: ImageReport) -> Item {
+        let (title, detail) = (self.image_title(image), self.detail(copy));
+        let state = match image.state {
+            ImageState::Here => None,
+            ImageState::Fetching { percent } => {
+                let percent = [("percent", &*percent.to_string())];
+                Some(self.language().fill(Text::EntryArriving, &percent))
+            }
+            ImageState::Available => Some(self.say_text(Text::EntryElsewhere).to_owned()),
+            ImageState::Unavailable => Some(self.say_text(Text::EntryNowhere).to_owned()),
+        };
+        let lines: Vec<_> = [Some(detail.clone()), state]
+            .into_iter()
+            .flatten()
+            .collect();
+        let text = format!("{title}, {}", lines.join(", "));
+        let name = self.language().fill(Text::EntryAgain, &[("text", &text)]);
+        let open = Button {
+            name: Some(line(name)),
+            ..button(&title, Action::Copy(copy.hash.clone()))
+        };
+        let picture = self.thumbnail(&copy.hash).map(|data| Picture {
+            id: copy.hash.clone(),
+            data: data.clone(),
+        });
+        let mut buttons = Vec::new();
+        if image.state == ImageState::Here && !self.may_show(&copy.hash) {
+            let label = self.say_text(Text::EntryShow);
+            buttons.push(Button {
+                name: Some(line(format!("{label}: {title}, {detail}"))),
+                ..button(label, Action::Reveal(copy.hash.clone()))
+            });
+        }
+        Item {
+            mood: matches!(image.state, ImageState::Fetching { .. }).then_some(Mood::Busy),
+            picture,
+            title: line(title),
+            lines: lines.iter().map(line).collect(),
+            open: (image.state != ImageState::Unavailable).then_some(open),
+            buttons,
+            details: None,
+        }
+    }
+
+    fn copy_item(&self, copy: &HistoryReport) -> Item {
+        let detail = self.detail(copy);
         let preview = self.text_of(copy).map(|text| {
             let first = text.lines().find(|line| !line.trim().is_empty());
             Line::cut(first.unwrap_or(text).trim(), PREVIEW)
@@ -614,7 +684,13 @@ impl Model {
         match bytes {
             1 => self.say_text(Text::SizeOne).to_owned(),
             0..1024 => self.count(Text::SizeBytes, bytes as u64),
-            _ => self.count(Text::SizeKilobytes, (bytes as u64).div_ceil(1024)),
+            1024..0x10_0000 => self.count(Text::SizeKilobytes, (bytes as u64).div_ceil(1024)),
+            _ => {
+                let tenths = (bytes as u64 * 10).div_ceil(0x10_0000);
+                let size = format!("{}.{}", tenths / 10, tenths % 10);
+                self.language()
+                    .fill(Text::SizeMegabytes, &[("count", &size)])
+            }
         }
     }
 
@@ -682,6 +758,26 @@ impl Model {
             }
             buttons.push(button(self.say_text(Text::Download), Action::Download));
         }
+        // Whoever shares no images does not miss any on another device.
+        let has_images = self.status.as_ref().and_then(|status| status.images) == Some(true);
+        match &device.about {
+            Some(about) if has_images && about.protocol == 1 => {
+                lines.push(line(self.say_text(Text::DeviceNoImages)));
+                buttons.push(button(self.say_text(Text::Download), Action::Download));
+            }
+            Some(about) if has_images && !about.images => {
+                lines.push(line(self.say_text(Text::DeviceImagesOff)));
+            }
+            _ => {}
+        }
+        let version = device
+            .about
+            .as_ref()
+            .and_then(|about| about.version.as_ref());
+        let version = version.map(|version| {
+            let version = [("version", version.as_str())];
+            line(self.language().fill(Text::DeviceVersion, &version))
+        });
         let introducer = self.name_of(device.introducer);
         let introducer = notes::device(device.introducer, introducer.as_deref());
         let origin = if device.introducer == device.id {
@@ -709,13 +805,17 @@ impl Model {
         }
         Item {
             mood,
+            picture: None,
             title: line(&shown),
             lines,
             open: None,
             buttons,
             details: Some(Details {
                 label: about(Text::DeviceMore),
-                lines: vec![line(origin), line(id)],
+                lines: version
+                    .into_iter()
+                    .chain([line(origin), line(id)])
+                    .collect(),
             }),
         }
     }
@@ -1174,6 +1274,12 @@ impl Model {
             Text::SettingsNotifyHint,
             settings.notify,
             Action::SetNotify(!settings.notify),
+        ));
+        blocks.push(switch(
+            Text::SettingsImages,
+            Text::SettingsImagesHint,
+            settings.images,
+            Action::SetImages(!settings.images),
         ));
         let directions = [
             (Direction::Both, Text::DirectionBoth),

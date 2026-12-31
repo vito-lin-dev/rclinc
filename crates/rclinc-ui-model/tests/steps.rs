@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use rclinc_client::{
-    DeviceLabel, EventKind, GroupReport, JoinProblem, LoggedEvent, PairingReport, Request,
-    Response, StatusReport, Topic,
+    DeviceLabel, EventKind, GroupReport, HistoryReport, ImageState, JoinProblem, LoggedEvent,
+    PairingReport, Request, Response, StatusReport, Thumbnail, Topic,
 };
 use rclinc_core::{
     Command, DeviceName, Direction, PairingCode, Pause, PeerAddr, Selection, VersionGap,
@@ -13,7 +13,7 @@ use rclinc_core::{
 use rclinc_ui_model::{
     Action, Block, Change, Effect, Failure, Fields, Input, Language, Loss, Model, Owner, Page,
     Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Text, Trouble, Updates,
-    samples::{NOW, Samples, device},
+    samples::{self, NOW, Samples, device},
 };
 use rclinc_update::{Problem as NoAnswer, Version};
 
@@ -1716,4 +1716,147 @@ fn invariant_s21_only_times_and_versions_are_remembered() {
         "told": "1.2.4",
     });
     assert_eq!(serde_json::to_value(updates).unwrap(), expected);
+}
+
+fn thumbnail_of(hash: &str) -> Effect {
+    let selection = Selection::Hash(hash.parse().unwrap());
+    Effect::Ask(
+        Purpose::Thumbnail(hash.to_owned()),
+        Request::Thumbnail(selection),
+    )
+}
+
+fn thumbnails(effects: &[Effect]) -> Vec<&Effect> {
+    let is_one = |effect: &&Effect| matches!(effect, Effect::Ask(Purpose::Thumbnail(_), _));
+    effects.iter().filter(is_one).collect()
+}
+
+fn picture() -> Response {
+    Response::Thumbnail(Some(Thumbnail(samples::picture())))
+}
+
+/// Images that are all here.
+fn images() -> Vec<HistoryReport> {
+    let mut images = samples().images();
+    for copy in &mut images {
+        copy.image.as_mut().unwrap().state = ImageState::Here;
+    }
+    images
+}
+
+#[test]
+fn pictures_are_asked_for_one_after_the_other_and_only_when_they_are_shown() {
+    let mut app = App::running(service());
+    let images = images();
+    let effects = app.answer(Purpose::Refresh, Response::History(images.clone()));
+    assert_eq!(effects, [thumbnail_of(&images[0].hash)]);
+    // Not again, whatever else happens.
+    assert!(thumbnails(&app.handle(Input::Tick)).is_empty());
+    let effects = app.answer(Purpose::Thumbnail(images[0].hash.clone()), picture());
+    assert_eq!(effects, [thumbnail_of(&images[1].hash)]);
+
+    // Another page needs none, and a window that is closed neither.
+    app.act(Action::Go(Tab::Devices));
+    let next = Purpose::Thumbnail(images[1].hash.clone());
+    assert_eq!(app.answer(next, picture()), []);
+    app.act(Action::Dismiss);
+    let effects = app.act(Action::Go(Tab::Recent));
+    assert_eq!(effects, [thumbnail_of(&images[2].hash)]);
+    app.handle(Input::Closed);
+    app.act(Action::Dismiss);
+    // One that cannot be made is not asked for again.
+    let refused = Purpose::Thumbnail(images[2].hash.clone());
+    assert_eq!(app.refuse(refused), []);
+    let effects = app.act(Action::Open);
+    assert_eq!(effects, [Effect::ShowWindow, thumbnail_of(&images[3].hash)]);
+    let effects = app.answer(Purpose::Thumbnail(images[3].hash.clone()), picture());
+    assert_eq!(effects, []);
+
+    let view = app.model.view(app.now);
+    let shown = images.iter().map(|copy| view.picture(&copy.hash).is_some());
+    assert_eq!(shown.collect::<Vec<_>>(), [true, true, false, true]);
+}
+
+#[test]
+fn nothing_shows_a_hidden_image_before_the_user_asks_for_it() {
+    let mut app = App::running(service());
+    let images = images();
+    app.answer(Purpose::Refresh, Response::History(images.clone()));
+    let settings = Settings {
+        hide_previews: true,
+        ..Settings::default()
+    };
+    let saved = Input::Saved(Change::HidePreviews(true), Ok(settings));
+    assert!(thumbnails(&app.handle(saved)).is_empty());
+    // This one was on its way.
+    let first = Purpose::Thumbnail(images[0].hash.clone());
+    assert_eq!(app.answer(first.clone(), picture()), []);
+    let has_picture = |app: &App| app.model.view(app.now).picture(&images[0].hash).is_some();
+    assert!(!has_picture(&app));
+
+    let effects = app.act(Action::Reveal(images[0].hash.clone()));
+    assert_eq!(effects, [thumbnail_of(&images[0].hash)]);
+    assert_eq!(app.answer(first, picture()), []);
+    assert!(has_picture(&app));
+    app.act(Action::Go(Tab::Recent));
+    assert!(!has_picture(&app));
+}
+
+#[test]
+fn an_image_on_another_device_is_copied_as_soon_as_it_is_here() {
+    for (outcome, message, trouble) in [
+        (ImageState::Here, Some(Text::EntryCopied), None),
+        (ImageState::Available, None, Some(Trouble::ImageGone)),
+        (ImageState::Unavailable, None, Some(Trouble::ImageGone)),
+    ] {
+        let mut app = App::running(service());
+        let mut images = samples().images();
+        app.answer(Purpose::Refresh, Response::History(images.clone()));
+        let hash = images[2].hash.clone();
+        let selection = Selection::Hash(hash.parse().unwrap());
+        let effects = app.act(Action::Copy(hash.clone()));
+        assert_eq!(effects, command(Purpose::Copy, Command::Copy(selection)));
+        // An older answer still says that it is somewhere else.
+        app.answer(Purpose::Refresh, Response::History(images.clone()));
+        let length = images[2].length;
+        app.answer(Purpose::Copy, Response::Fetching { length, hash });
+        assert!(app.says(Text::EntryComing) && app.troubles().is_empty());
+        images[2].image.as_mut().unwrap().state = ImageState::Fetching { percent: 50 };
+        app.answer(Purpose::Refresh, Response::History(images.clone()));
+        assert!(app.says(Text::EntryComing) && !app.says(Text::EntryCopied));
+
+        images[2].image.as_mut().unwrap().state = outcome;
+        app.answer(Purpose::Refresh, Response::History(images.clone()));
+        assert_eq!(app.says(Text::EntryCopied), message.is_some());
+        assert_eq!(app.troubles(), trouble.into_iter().collect::<Vec<_>>());
+        // Only once.
+        app.act(Action::Dismiss);
+        app.answer(Purpose::Refresh, Response::History(images));
+        assert!(app.troubles().is_empty() && !app.says(Text::EntryCopied));
+    }
+}
+
+#[test]
+fn an_image_that_nobody_has_is_not_confused_with_a_text() {
+    let mut app = App::running(service());
+    let copies = [samples().images(), samples().copies(true)].concat();
+    app.answer(Purpose::Refresh, Response::History(copies.clone()));
+    for (number, trouble) in [(2, Trouble::ImageGone), (4, Trouble::EntryGone)] {
+        app.act(Action::Copy(copies[number].hash.clone()));
+        app.refuse(Purpose::Copy);
+        assert_eq!(app.troubles(), [trouble]);
+    }
+}
+
+#[test]
+fn the_switch_for_images_restarts_the_background_service() {
+    let mut app = App::running(service());
+    let effects = app.act(Action::SetImages(false));
+    assert_eq!(effects, [Effect::Save(Change::Images(false))]);
+    let settings = Settings {
+        images: false,
+        ..Settings::default()
+    };
+    let effects = app.handle(Input::Saved(Change::Images(false), Ok(settings)));
+    assert_eq!(effects, [Effect::Restart(Owner::System)]);
 }

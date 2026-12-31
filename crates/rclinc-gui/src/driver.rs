@@ -184,7 +184,8 @@ impl Driver {
         match effect {
             Effect::Connect { later } => self.connect(later),
             // Takes as long as the user needs to look for the other device.
-            Effect::Ask(purpose @ Purpose::Join, request) => {
+            // And nobody should have to wait until a picture has been made.
+            Effect::Ask(purpose @ (Purpose::Join | Purpose::Thumbnail(_)), request) => {
                 let client = self.client.clone();
                 self.start(async move { ask(&client, purpose, &request).await });
             }

@@ -141,7 +141,7 @@ pub(super) fn text(text: Text) -> &'static str {
         // Recent copies
         Text::RecentTitle => "最近複製的內容",
         Text::RecentHint => "點選一項，就能再次複製。",
-        Text::RecentEmpty => "之後複製的文字會出現在這裡。",
+        Text::RecentEmpty => "之後複製的內容會出現在這裡。",
         Text::RecentNoMatch => "沒有符合搜尋的內容。",
         Text::RecentSearch => "搜尋",
         Text::ClearAll => "清除全部",
@@ -155,10 +155,16 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EntryAgain => "再次複製：{text}",
         Text::EntryHidden => "隱藏的文字",
         Text::EntryShow => "顯示",
+        Text::EntryImage => "圖片，{width} × {height}",
+        Text::EntryArriving => "正在取得：{percent}%",
+        Text::EntryElsewhere => "按一下以取得",
+        Text::EntryNowhere => "這張圖片已經無法取得",
         Text::SizeOne => "1 位元組",
         Text::SizeBytes => "{count} 位元組",
         Text::SizeKilobytes => "{count} KB",
+        Text::SizeMegabytes => "{count} MB",
         Text::EntryCopied => "已複製，現在可以貼上。",
+        Text::EntryComing => "正在取得這張圖片，完成後就可以貼上。",
         Text::NotSharedOne => "有 1 次複製沒有分享，因為內容被標記為機密，或是太大。",
         Text::NotSharedMany => "有 {count} 次複製沒有分享，因為內容被標記為機密，或是太大。",
         // Devices
@@ -171,7 +177,10 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::DeviceOffline => "未連線",
         Text::DeviceOtherVersion => "這台裝置使用不同版本的 rclinc，請把所有裝置更新到最新版。",
         Text::DeviceOtherProgram => "如果版本相同，表示為這台裝置設定的位址上是另一個程式。",
+        Text::DeviceNoImages => "這台裝置的 rclinc 版本較舊，不會收到圖片。",
+        Text::DeviceImagesOff => "這台裝置關閉了圖片同步。",
         Text::DeviceMore => "關於 {name}",
+        Text::DeviceVersion => "版本：{version}",
         Text::DeviceId => "裝置 ID：{id}",
         Text::DeviceFirst => "這是第一台裝置。",
         Text::DeviceAddedBy => "由 {device} 加入",
@@ -204,7 +213,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::EventMisbehaved => "{device} 送來無法理解的資料，已經忽略。",
         Text::EventExhausted => "這台電腦無法再分享任何內容，請在這台電腦上重新開始。",
         Text::EventLargeImage => "圖片太大，沒有同步。",
-        Text::EventNoImage => "沒有其他裝置能傳送這張圖片，您可以再試一次。",
+        Text::EventNoImage => "沒有其他裝置能傳送這張圖片，你可以再試一次。",
         Text::AgoNow => "剛剛",
         Text::AgoMinutes => "{count} 分鐘前",
         Text::AgoHours => "{count} 小時前",
@@ -303,8 +312,12 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::SettingsNotify => "通知",
         Text::SettingsNotifyHint => "有裝置加入或移除時通知你。",
-        Text::SettingsHide => "隱藏複製的文字",
-        Text::SettingsHideHint => "「最近複製的內容」只會顯示來源與長度，需要時再顯示文字。",
+        Text::SettingsHide => "隱藏複製的內容",
+        Text::SettingsHideHint => "「最近複製的內容」只會顯示來源與大小，需要時再顯示內容。",
+        Text::SettingsImages => "同步圖片",
+        Text::SettingsImagesHint => {
+            "複製的圖片也會分享，每張最多 16 MB。使用舊版 rclinc 的裝置不會收到圖片。"
+        }
         Text::SettingsDirection => "這台電腦的分享方式",
         Text::DirectionBoth => "傳送與接收",
         Text::DirectionSend => "只傳送",
@@ -313,7 +326,7 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::SettingsLocalHint => {
             "關閉協助不同網路的裝置找到彼此的公用伺服器。開啟之後，不同網路的裝置之間無法同步。"
         }
-        Text::SettingsRestart => "更改最後三項設定時，背景服務會短暫重新啟動。",
+        Text::SettingsRestart => "更改最後四項設定時，背景服務會短暫重新啟動。",
         Text::StartOver => "在這台電腦上重新開始",
         Text::StartOverHint => {
             "這台電腦會像剛安裝時一樣重新設定。如果只是要連接其他裝置，請在「裝置」頁選「把這台連接到我的其他裝置」。"
@@ -528,9 +541,19 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "請取得新的配對碼，並在新的電腦上輸入。",
         ],
         Trouble::EntryGone => [
-            "無法再次複製這段文字",
+            "無法再次複製這個項目",
             "它已經不在最近複製的內容中。",
             "請選擇其他項目。",
+        ],
+        Trouble::ImageGone => [
+            "無法取得這張圖片",
+            "目前連線的裝置都無法傳送它。",
+            "請再試一次，或開啟當初複製它的電腦。",
+        ],
+        Trouble::OldExtension => [
+            "這台電腦還無法同步圖片",
+            "目前使用的 GNOME 擴充套件來自舊版的 rclinc。文字的同步不受影響。",
+            "請登出再重新登入。如果沒有改善，請安裝這個版本附帶的擴充套件。",
         ],
         Trouble::RequestFailed => [
             "沒有成功",
