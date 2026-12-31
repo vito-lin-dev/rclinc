@@ -26,7 +26,7 @@ pub(super) fn text(text: Text) -> &'static str {
         // First setup
         Text::WelcomeTitle => "歡迎使用 rclinc",
         Text::WelcomeWhat => {
-            "在一台電腦複製文字，就能在另一台貼上。rclinc 讓你自己的電腦共用複製的文字。"
+            "在一台電腦複製文字或圖片，就能在另一台貼上。rclinc 讓你自己的電腦共用複製的內容。"
         }
         Text::WelcomePrivacy => {
             "複製的內容只會送到你自己的裝置，傳送時全程加密，也不需要註冊帳號。預設會使用公用伺服器，協助不同網路的裝置找到彼此。這些伺服器看得到裝置 ID 與 IP 位址，但看不到內容。"

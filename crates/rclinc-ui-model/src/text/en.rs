@@ -26,7 +26,7 @@ pub(super) fn text(text: Text) -> &'static str {
         // First setup
         Text::WelcomeTitle => "Welcome to rclinc",
         Text::WelcomeWhat => {
-            "Copy a text on one computer and paste it on another. rclinc shares the text you copy between your own computers."
+            "Copy a text or an image on one computer and paste it on another. rclinc shares what you copy between your own computers."
         }
         Text::WelcomePrivacy => {
             "What you copy only goes to your own devices, and it is encrypted on the way. No account is needed. By default, public servers help devices in different networks find each other. They can see the ID and IP address of your devices, but not what you copy."
