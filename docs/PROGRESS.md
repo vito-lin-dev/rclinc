@@ -769,8 +769,8 @@ runs on the CI, still expected the complete log.
   graphical interface on both. macOS on the development machine: 579 and 14. Nothing failed.
 - `macos-latest` (Apple silicon) had no machine for that run, but for the next one, 52756616360, commit
   `cb07bbd`, which only changes documents: 579 passed and 14 ignored, the four tests with the real
-  clipboard passed, and 38 and 13 for the graphical interface. The only job of that run without a
-  machine was "build / binary (macos-latest)".
+  clipboard passed, and 38 and 13 for the graphical interface. "build / binary (macos-latest)" only
+  got a machine when it was run again; all jobs of that run have passed now.
 - The earlier runs of this phase were cancelled because a newer commit replaced them. Their jobs that
   had not ended do not count as passed.
 - Unconfirmed: which types a screenshot has on macOS, and whether common programs can paste what

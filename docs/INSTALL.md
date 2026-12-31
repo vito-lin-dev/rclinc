@@ -8,7 +8,7 @@ back, and removing everything.
 of a release yet; the CI builds them and runs `rclinc --version` in them. Windows support is
 experimental: it has only been tried in a virtual machine.
 
-(*) **Homebrew:** the CI has installed 0.1.0 with the commands below on macOS with Apple silicon.
+(*) **Homebrew:** the CI has installed 0.1.1 with the commands below on macOS with Apple silicon.
 Nobody has tried it on a computer in use, on Linux or on a Mac with Intel.
 
 | | macOS | Linux | Windows |
