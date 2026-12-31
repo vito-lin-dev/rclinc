@@ -15,7 +15,7 @@ use rclinc_daemon::{
 };
 use rclinc_net::{MemoryLookup, NetConfig};
 use tempfile::TempDir;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 pub const MARKER: &str = "RCLINC_TEST_MARKER_";
 
@@ -55,7 +55,7 @@ impl Device {
     pub async fn start(&mut self) {
         let clipboard = self.clipboard.clone();
         let setup = DaemonSetup {
-            data_dir: DataDir::open(self.path()).unwrap().unwrap(),
+            data_dir: self.open_data_dir().await,
             clipboard: Box::new(move |on_change| clipboard.backend(on_change)),
             network: self.network.clone(),
             direction: self.direction,
@@ -67,6 +67,20 @@ impl Device {
             lookup.set_endpoint_info(daemon.address());
         }
         self.daemon = Some(daemon);
+    }
+
+    /// A program that another test is starting right now can have the lock of the daemon before
+    /// for a moment, because it begins as a copy of this process.
+    async fn open_data_dir(&self) -> DataDir {
+        let open = async {
+            loop {
+                if let Ok(data_dir) = DataDir::open(self.path()).unwrap() {
+                    return data_dir;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        timeout(PATIENCE, open).await.unwrap()
     }
 
     pub async fn stop(&mut self) {

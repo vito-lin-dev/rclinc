@@ -21,7 +21,8 @@ use crate::{
     connection::{Connection, ConnectionError, HELLO_BYTES, MAGIC},
     protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic},
     report::{
-        Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport, StatusReport,
+        Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport,
+        StatusReport, Thumbnail,
     },
 };
 
@@ -32,8 +33,8 @@ const MAX_TOPIC_BYTES: usize = 16;
 /// control channel. It was the request with the number 11 in all of them.
 const STOP_WITHOUT_VERSION: [u8; HEADER_BYTES + 1] = [0, 0, 0, 1, 11];
 
-/// The same for version 1, that of rclinc 0.1.0, where it has the number 12.
-const STOP_VERSION_1: [u8; HEADER_BYTES + 1] = [0, 0, 0, 1, 12];
+/// The same for versions 1 and 2, those of rclinc 0.1, where it has the number 12.
+const STOP_VERSION_1_AND_2: [u8; HEADER_BYTES + 1] = [0, 0, 0, 1, 12];
 
 /// Why there is no answer.
 #[derive(Debug, Error)]
@@ -113,10 +114,9 @@ requests! {
     events() = Request::Events, Response::Events(events) => events, Vec<LoggedEvent>;
     /// Changes something. For [`Command::Copy`], see [`Client::copy`].
     execute(command: Command) = Request::Command(command), Response::Done => (), ();
-    /// Puts a text from the history into the clipboard again. Returns its length in bytes
-    /// and the beginning of its hash.
-    copy(selection: Selection) = Request::Command(Command::Copy(selection)),
-        Response::Copied { length, hash } => (length, hash), (usize, String);
+    /// A small picture of an image in the history, if there is an image and it is on this device.
+    thumbnail(selection: Selection) = Request::Thumbnail(selection),
+        Response::Thumbnail(thumbnail) => thumbnail, Option<Thumbnail>;
     /// Lets one new device in with the returned code.
     pair_start() = Request::PairStart, Response::PairingCode(code) => code, PairingCode;
     /// How that is going.
@@ -138,7 +138,34 @@ requests! {
     diagnose() = Request::Diagnose, Response::Diagnosis(diagnosis) => *diagnosis, Diagnosis;
 }
 
+/// What has become of a [`Client::copy`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// The length in bytes.
+    pub length: usize,
+    /// The beginning of the hash.
+    pub hash: String,
+    /// It is an image that first has to come from another device.
+    pub is_fetched: bool,
+}
+
 impl Client {
+    /// Puts something from the history into the clipboard again.
+    pub async fn copy(&self, selection: Selection) -> Result<Copied, ClientError> {
+        let request = Request::Command(Command::Copy(selection));
+        let (length, hash, is_fetched) = match self.request(&request).await? {
+            Response::Copied { length, hash } => (length, hash, false),
+            Response::Fetching { length, hash } => (length, hash, true),
+            Response::Failed(reason) => return Err(ClientError::Refused(reason)),
+            _ => return Err(ClientError::Unexpected),
+        };
+        Ok(Copied {
+            length,
+            hash,
+            is_fetched,
+        })
+    }
+
     /// For the daemon that uses `data_dir`, whether it is running or not.
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         Self {
@@ -184,7 +211,7 @@ impl Client {
     pub async fn stop_older(&self, other: Option<u16>) -> io::Result<()> {
         let stop = match other {
             None => STOP_WITHOUT_VERSION,
-            Some(1) => STOP_VERSION_1,
+            Some(1 | 2) => STOP_VERSION_1_AND_2,
             Some(_) => return Ok(()),
         };
         let exchange = async {

@@ -1,12 +1,18 @@
 //! Collects what the daemon tells about itself.
 
 use rclinc_client::{
-    ClipboardReport, DeviceLabel, EventKind, ExtensionReport, GroupReport, HistoryReport,
-    JoinProblem, NotifyReport, PathReport, PeerReport, StatusReport,
+    AboutReport, ClipboardReport, DeviceLabel, EventKind, ExtensionReport, GroupReport,
+    HistoryReport, ImageReport, ImageState, JoinProblem, NotifyReport, PathReport, PeerReport,
+    StatusReport,
 };
 use rclinc_clipboard::{Extension, notify::NotifyStatus};
-use rclinc_core::{DeviceId, Engine, Event, GroupStatus, PairingError, v2};
+use rclinc_core::{
+    About, DeviceId, Engine, Event, GroupStatus, PairingError,
+    v2::{self, Capabilities},
+};
 use rclinc_net::{JoinError, PathKind, PeerPath};
+
+use crate::images::Images;
 
 pub(crate) fn notifications(status: NotifyStatus) -> NotifyReport {
     match status {
@@ -124,6 +130,8 @@ pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> Sta
                 joining: Some(peer),
             } => GroupReport::Joining(peer),
         },
+        // Without a clipboard, there is no daemon.
+        images: clipboard.is_some().then(|| engine.syncs_images()),
         clipboard,
         members,
         online: peers.iter().filter(|p| p.online == Some(true)).count(),
@@ -154,8 +162,30 @@ pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
             path: None,
             address: engine.address_of(id),
             version_gap: None,
+            about: engine.about(id).map(about),
         })
         .collect()
+}
+
+fn about(about: &About) -> AboutReport {
+    let version = about.app.as_str();
+    AboutReport {
+        protocol: about.protocol,
+        version: (!version.is_empty()).then(|| version.to_owned()),
+        images: about.capabilities.contains(Capabilities::RECEIVES_IMAGES),
+    }
+}
+
+/// Where the image of an item is.
+pub(crate) fn image_state(item: &v2::Item, engine: &Engine, images: &Images) -> ImageState {
+    match engine.image_state(item.hash) {
+        rclinc_core::ImageState::Here => ImageState::Here,
+        rclinc_core::ImageState::Fetching => ImageState::Fetching {
+            percent: images.percent(item.hash),
+        },
+        rclinc_core::ImageState::Available => ImageState::Available,
+        rclinc_core::ImageState::Unavailable => ImageState::Unavailable,
+    }
 }
 
 /// Length of what was copied, in bytes.
@@ -167,7 +197,7 @@ pub(crate) fn length(item: &v2::Item) -> usize {
 }
 
 /// Lists the history, newest first.
-pub(crate) fn history(engine: &Engine, show: bool) -> Vec<HistoryReport> {
+pub(crate) fn history(engine: &Engine, images: &Images, show: bool) -> Vec<HistoryReport> {
     let origin = |id: &DeviceId| {
         let member = engine.membership().joined(id);
         member.map_or_else(|| id.short(), |member| member.name.to_string())
@@ -180,6 +210,11 @@ pub(crate) fn history(engine: &Engine, show: bool) -> Vec<HistoryReport> {
             length: length(item),
             hash: item.hash.short(),
             text: item.as_text().filter(|_| show).cloned(),
+            image: item.as_image().map(|image| ImageReport {
+                width: image.width,
+                height: image.height,
+                state: image_state(item, engine, images),
+            }),
         })
         .collect()
 }

@@ -20,14 +20,14 @@ mod protocol;
 mod report;
 
 #[cfg(feature = "connection")]
-pub use client::{Client, ClientError, Subscription};
+pub use client::{Client, ClientError, Copied, Subscription};
 #[cfg(feature = "connection")]
 pub use connection::{Connection, ConnectionError};
 pub use protocol::{
     CONTROL_VERSION, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic,
 };
 pub use report::{
-    ClipboardReport, DeviceLabel, Diagnosis, EventKind, ExtensionReport, GroupReport,
-    HistoryReport, JoinProblem, LoggedEvent, NotifyReport, PairingReport, PathReport, PeerReport,
-    RelayReport, StatusReport,
+    AboutReport, ClipboardReport, DeviceLabel, Diagnosis, EventKind, ExtensionReport, GroupReport,
+    HistoryReport, ImageReport, ImageState, JoinProblem, LoggedEvent, NotifyReport, PairingReport,
+    PathReport, PeerReport, RelayReport, StatusReport, THUMBNAIL_SIDE, Thumbnail,
 };

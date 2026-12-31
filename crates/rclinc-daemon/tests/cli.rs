@@ -9,7 +9,8 @@ use std::{ffi::OsString, process::Stdio};
 use rclinc_client::Connection;
 use rclinc_clipboard::platform::ControlListener;
 use rclinc_core::{
-    ClipText, Command as EngineCommand, DeviceId, MAX_TEXT_BYTES, PairingCode, Sensitivity,
+    ClipText, Command as EngineCommand, DeviceId, Direction, MAX_TEXT_BYTES, PairingCode,
+    Sensitivity,
 };
 use rclinc_daemon::control::{GroupReport, PairingReport, Request, Response};
 use rclinc_net::MemoryLookup;
@@ -646,4 +647,49 @@ async fn a_daemon_with_unusable_relays_does_not_start() {
         let (ok, _, errors) = run(&device, "daemon").await;
         assert!(!ok && errors.contains(reason), "{errors}");
     }
+}
+
+/// Describes images without ever printing them, and waits for those on another device.
+#[tokio::test]
+async fn an_image_is_there_when_copy_has_ended() {
+    let lookup = MemoryLookup::new();
+    let (mut a, mut b) = (Device::new(&lookup).await, Device::new(&lookup).await);
+    for device in [&mut a, &mut b] {
+        device.stop().await;
+        device.images = true;
+    }
+    b.direction = Direction::SendOnly;
+    a.start().await;
+    b.start().await;
+    a.command(EngineCommand::Init { name: None }).await;
+    support::pair_manually(&a, &b, "b").await;
+    let png = rclinc_image::encode(30, 20, false, |y, row| {
+        row.fill(y as u8);
+        Ok(())
+    });
+    let png = png.unwrap();
+    a.clipboard
+        .copy_image(png.clone(), Sensitivity::NotSensitive);
+    let words = "image 30x20, on another device\n";
+    support::eventually(async || run(&b, "history --show").await.1.ends_with(words)).await;
+    let entry = &json(&b, "history").await["entries"][0];
+    assert_eq!(
+        (&entry["length"], &entry["image"]["state"]),
+        (&png.len().into(), &"available".into())
+    );
+
+    let (ok, output, errors) = run(&b, "copy 1").await;
+    assert!(ok, "{errors}");
+    let expected = format!(
+        "copied {} bytes  {}\n",
+        png.len(),
+        entry["hash"].as_str().unwrap()
+    );
+    assert_eq!((output, errors), (expected, String::new()));
+    assert_eq!(b.clipboard.image().unwrap().data(), &png);
+    let (_, output, _) = run(&b, "history --show").await;
+    assert!(output.ends_with("image 30x20\n"), "{output}");
+    let status = run(&b, "status").await.1;
+    assert!(status.contains("\nimages     on\n"), "{status}");
+    tokio::join!(a.stop(), b.stop());
 }

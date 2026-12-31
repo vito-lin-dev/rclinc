@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use rclinc_core::display::fit;
 
-use crate::control::HistoryReport;
+use crate::control::{HistoryReport, ImageReport};
 
 /// Lines around the entries: one for the search above, one for the help below.
 const FRAME: usize = 2;
@@ -39,6 +39,7 @@ pub(crate) enum Outcome {
 }
 
 struct Entry {
+    /// An image is only described.
     text: ClipText,
     /// For the search.
     lowercase: Zeroizing<String>,
@@ -62,10 +63,13 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
-    /// A menu of the entries that come with their text.
+    /// A menu of the entries that come with their text, and of the images.
     pub(crate) fn new(history: Vec<HistoryReport>) -> Self {
         let entries = history.into_iter().filter_map(|report| {
-            let text = report.text?;
+            let described = |image: ImageReport| {
+                ClipText::new(format!("[image {}x{}]", image.width, image.height))
+            };
+            let text = report.text.or_else(|| report.image.map(described))?;
             Some(Entry {
                 lowercase: Zeroizing::new(text.as_str().to_lowercase()),
                 text,
@@ -168,6 +172,7 @@ mod tests {
     use unicode_width::UnicodeWidthStr;
 
     use super::*;
+    use crate::control::ImageState;
 
     fn menu(texts: &[&str]) -> Menu {
         let history = texts.iter().enumerate().map(|(index, text)| HistoryReport {
@@ -179,6 +184,7 @@ mod tests {
             length: text.len(),
             hash: format!("hash{index}"),
             text: Some(ClipText::new((*text).to_owned())),
+            image: None,
         });
         Menu::new(history.collect())
     }
@@ -261,6 +267,36 @@ mod tests {
         assert_eq!(texts, expected);
         assert_eq!(lines[1].text.width(), 50);
         assert!(lines[1].selected && !lines[2].selected);
+    }
+
+    #[test]
+    fn images_are_described_and_can_be_found() {
+        let mut history = Vec::new();
+        for (number, state) in [ImageState::Here, ImageState::Unavailable]
+            .iter()
+            .enumerate()
+        {
+            history.push(HistoryReport {
+                ts: LamportTs {
+                    counter: 1,
+                    device: DeviceId::from_bytes([1; 32]),
+                },
+                origin: "laptop".to_owned(),
+                length: 5_000,
+                hash: format!("hash{number}"),
+                text: None,
+                image: Some(ImageReport {
+                    width: 640,
+                    height: 480 + number as u32,
+                    state: *state,
+                }),
+            });
+        }
+        let mut menu = Menu::new(history);
+        let line = &menu.lines(50, 24)[1].text;
+        assert_eq!(line, "> [image 640x480]               laptop  5000 bytes");
+        type_in(&mut menu, "Image 640x481");
+        assert_eq!(chosen(&mut menu), "hash1");
     }
 
     #[test]

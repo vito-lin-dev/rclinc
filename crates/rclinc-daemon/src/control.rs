@@ -13,8 +13,9 @@ use tokio::{
 };
 
 pub use rclinc_client::{
-    ClipboardReport, Diagnosis, GroupReport, HistoryReport, LoggedEvent, NotifyReport,
-    PairingReport, PathReport, PeerReport, RelayReport, Request, Response, StatusReport,
+    AboutReport, ClipboardReport, Diagnosis, GroupReport, HistoryReport, ImageReport, ImageState,
+    LoggedEvent, NotifyReport, PairingReport, PathReport, PeerReport, RelayReport, Request,
+    Response, StatusReport,
 };
 
 use crate::subscribers::{Queue, Subscribers};

@@ -108,6 +108,7 @@ impl Samples {
             direction: Direction::Both,
             pause: None,
             public_blocked: false,
+            images: Some(true),
         }
     }
 
@@ -125,6 +126,7 @@ impl Samples {
             }),
             address: None,
             version_gap: None,
+            about: None,
         }
     }
 
@@ -171,6 +173,7 @@ impl Samples {
                 length: text.len(),
                 hash: ContentHash::of(text).short(),
                 text: show.then(|| ClipText::new(text.as_str())),
+                image: None,
             })
             .collect()
     }

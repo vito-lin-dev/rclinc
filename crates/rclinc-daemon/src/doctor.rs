@@ -726,6 +726,7 @@ mod tests {
             }),
             address: None,
             version_gap: None,
+            about: None,
         }
     }
 
@@ -754,6 +755,7 @@ mod tests {
                 direction: Direction::Both,
                 pause: None,
                 public_blocked: false,
+                images: Some(true),
             },
             addresses: vec!["192.0.2.1:7420".parse().unwrap()],
             mdns: true,

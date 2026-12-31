@@ -7,7 +7,8 @@ use rclinc_update::{DOWNLOADS, Version};
 use serde_json::{Value, json};
 
 use crate::control::{
-    GroupReport, HistoryReport, LoggedEvent, NotifyReport, PeerReport, Response, StatusReport,
+    AboutReport, GroupReport, HistoryReport, ImageReport, ImageState, LoggedEvent, NotifyReport,
+    PeerReport, Response, StatusReport,
 };
 
 use crate::{doctor::Finding, service::AtLogin};
@@ -93,7 +94,7 @@ fn status(report: &StatusReport) -> Value {
         };
         json!({ "state": state, "problem": problem })
     });
-    json!({
+    let mut object = json!({
         "id": report.id.to_string(),
         "name": report.name.as_str(),
         "daemon_running": clipboard.is_some(),
@@ -117,12 +118,16 @@ fn status(report: &StatusReport) -> Value {
         "dropped_clock_exhausted": report.dropped_clock_exhausted,
         "ignored": report.ignored,
         "unknown_sensitivity": report.unknown_sensitivity,
-    })
+    });
+    if let Some(images) = report.images {
+        object["images"] = images.into();
+    }
+    object
 }
 
 fn peer(peer: &PeerReport) -> Value {
     let path = peer.path.as_ref();
-    json!({
+    let mut object = json!({
         "id": peer.id.to_string(),
         "name": peer.name.as_str(),
         "introducer": peer.introducer.to_string(),
@@ -137,6 +142,34 @@ fn peer(peer: &PeerReport) -> Value {
             VersionGap::Other => "unknown",
             VersionGap::Newer => "newer",
         }),
+    });
+    if let Some(about) = &peer.about {
+        object["about"] = self::about(about);
+    }
+    object
+}
+
+fn about(about: &AboutReport) -> Value {
+    json!({
+        "protocol": about.protocol,
+        "version": about.version,
+        "receives_images": about.images,
+    })
+}
+
+fn image(image: ImageReport) -> Value {
+    let (state, percent) = match image.state {
+        ImageState::Here => ("here", None),
+        ImageState::Fetching { percent } => ("fetching", Some(percent)),
+        ImageState::Available => ("available", None),
+        ImageState::Unavailable => ("unavailable", None),
+    };
+    json!({
+        "format": "png",
+        "width": image.width,
+        "height": image.height,
+        "state": state,
+        "percent": percent,
     })
 }
 
@@ -151,6 +184,9 @@ fn entry((number, entry): (usize, &HistoryReport)) -> Value {
     });
     if let Some(text) = &entry.text {
         object["text"] = text.as_str().into();
+    }
+    if let Some(image) = entry.image {
+        object["image"] = self::image(image);
     }
     object
 }
@@ -198,6 +234,7 @@ mod tests {
             path,
             address: (n == 2).then(|| "192.0.2.7:7420".parse().unwrap()),
             version_gap: (n == 4).then_some(VersionGap::Newer),
+            about: None,
         };
         let path = |relayed, micros| PathReport {
             relayed,
@@ -239,6 +276,7 @@ mod tests {
             direction: Direction::SendOnly,
             pause: Some(Pause { until: Some(16) }),
             public_blocked: false,
+            images: None,
         }
     }
 
@@ -252,7 +290,61 @@ mod tests {
             length: 5,
             hash: "0123abcd".to_owned(),
             text: show.then(|| ClipText::new("a\n\"\u{1b}")),
+            image: None,
         }]
+    }
+
+    fn image_in(state: ImageState) -> HistoryReport {
+        HistoryReport {
+            image: Some(ImageReport {
+                width: 1920,
+                height: 1080,
+                state,
+            }),
+            ..history(false).remove(0)
+        }
+    }
+
+    /// A member with version 2 of the sync protocol.
+    fn talkative() -> PeerReport {
+        PeerReport {
+            about: Some(AboutReport {
+                protocol: 2,
+                version: Some("0.2.0".to_owned()),
+                images: true,
+            }),
+            ..peers().remove(1)
+        }
+    }
+
+    #[test]
+    fn what_is_new_with_images_is_only_there_if_it_applies() {
+        let peers = read_back(&Response::Peers(vec![talkative()]));
+        let about = json!({ "protocol": 2, "version": "0.2.0", "receives_images": true });
+        assert_eq!(peers["peers"][0]["about"], about);
+        let status = |images| {
+            let report = StatusReport { images, ..report() };
+            read_back(&Response::Status(Box::new(report)))
+        };
+        assert_eq!(status(Some(false))["images"], json!(false));
+        assert_eq!(status(None).get("images"), None);
+
+        for (state, word, percent) in [
+            (ImageState::Here, "here", Value::Null),
+            (ImageState::Fetching { percent: 45 }, "fetching", 45.into()),
+            (ImageState::Available, "available", Value::Null),
+            (ImageState::Unavailable, "unavailable", Value::Null),
+        ] {
+            let history = read_back(&Response::History(vec![image_in(state)]));
+            let expected = json!({
+                "format": "png",
+                "width": 1920,
+                "height": 1080,
+                "state": word,
+                "percent": percent,
+            });
+            assert_eq!(history["entries"][0]["image"], expected);
+        }
     }
 
     fn events() -> Vec<LoggedEvent> {
@@ -425,6 +517,12 @@ mod tests {
             Response::Peers(peers()),
             Response::History(history(true)),
             Response::Events(events()),
+            Response::Status(Box::new(StatusReport {
+                images: Some(true),
+                ..report()
+            })),
+            Response::Peers(vec![talkative()]),
+            Response::History(vec![image_in(ImageState::Here)]),
         ] {
             names(&read_back(&response), &mut found);
         }

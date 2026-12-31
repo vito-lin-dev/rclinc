@@ -34,8 +34,8 @@ use tracing_subscriber::{
 use crate::{
     Daemon, DaemonSetup, DataDir,
     control::{
-        GroupReport, HistoryReport, LoggedEvent, NotifyReport, PairingReport, PeerReport, Request,
-        Response, StatusReport,
+        GroupReport, HistoryReport, ImageState, LoggedEvent, NotifyReport, PairingReport,
+        PeerReport, Request, Response, StatusReport,
     },
     daemon::{answer_offline, now},
     doctor::{self, DaemonFacts, Facts, Level, Words},
@@ -49,7 +49,7 @@ use crate::{
     service, update,
 };
 
-/// Share the text clipboard between your own computers.
+/// Share the clipboard, texts and images, between your own computers.
 #[derive(Debug, Parser)]
 #[command(name = "rclinc", version = version())]
 struct Cli {
@@ -104,7 +104,7 @@ enum Subcommands {
         #[arg(value_name = "DEVICE")]
         device: PeerAddr,
     },
-    /// List the history without its texts.
+    /// List the history without its texts. Images are only described.
     History {
         /// Show the texts as well.
         #[arg(long)]
@@ -113,9 +113,10 @@ enum Subcommands {
         #[arg(long)]
         json: bool,
     },
-    /// Put a text from the history into the clipboard again.
+    /// Put a text or an image from the history into the clipboard again.
     ///
-    /// Unless it is the newest entry already, it becomes that on all devices.
+    /// Unless it is the newest entry already, it becomes that on all devices. An image that is
+    /// not on this device is fetched first.
     Copy {
         /// Its number in `rclinc history`; 1 is the newest entry.
         #[arg(required_unless_present = "hash")]
@@ -124,9 +125,9 @@ enum Subcommands {
         #[arg(long, value_name = "PREFIX", conflicts_with = "number")]
         hash: Option<HashPrefix>,
     },
-    /// Choose a text from the history in a menu and copy it again.
+    /// Choose a text or an image from the history in a menu and copy it again.
     ///
-    /// Type to search the texts.
+    /// Type to search the texts, or `image` for the images.
     Pick,
     /// Clear the history on all devices.
     Clear,
@@ -393,7 +394,7 @@ pub fn run_as(arguments: impl IntoIterator<Item = OsString>) -> anyhow::Result<(
                 let response = ask(&data_dir, request).await?;
                 match json::from_response(&response).filter(|_| json) {
                     Some(object) => write_out(&format!("{object}\n"))?,
-                    None => print(response)?,
+                    None => finish(&data_dir, response).await?,
                 }
                 match unnamed {
                     true => tell_name(&data_dir).await,
@@ -445,7 +446,39 @@ async fn choose(data_dir: &Path) -> anyhow::Result<()> {
         bail!("cancelled; the clipboard has not been changed");
     };
     let selection = Selection::Hash(hash.parse()?);
-    print(ask(data_dir, Request::Command(Command::Copy(selection))).await?)
+    let response = ask(data_dir, Request::Command(Command::Copy(selection))).await?;
+    finish(data_dir, response).await
+}
+
+/// Prints an answer. If an image is still on its way, waits for it first.
+async fn finish(data_dir: &Path, response: Response) -> anyhow::Result<()> {
+    let Response::Fetching { length, hash } = response else {
+        return print(response);
+    };
+    let mut line = PassingLine::new(io::stderr(), io::stderr().is_terminal());
+    loop {
+        let history = match ask(data_dir, Request::History { show: false }).await? {
+            Response::History(history) => history,
+            response => return print(response),
+        };
+        let mut images = history.iter().filter(|entry| entry.hash == hash);
+        let state = images.find_map(|entry| Some(entry.image?.state));
+        match state {
+            Some(ImageState::Here) => break,
+            Some(ImageState::Fetching { percent }) => {
+                line.show(&format!(
+                    "Fetching the image from another device: {percent}%"
+                ));
+            }
+            Some(ImageState::Available | ImageState::Unavailable) => {
+                bail!("the image could not be fetched from any connected device")
+            }
+            None => bail!("the image is no longer in the history"),
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(line);
+    print(Response::Copied { length, hash })
 }
 
 /// Collects the facts for `doctor` without opening the data directory, which could
@@ -712,14 +745,32 @@ fn format_code(code: &PairingCode, id: DeviceId) -> String {
     )
 }
 
-/// A line on a terminal that says how long the code is valid. It disappears in the end.
-struct Countdown<W: Write> {
+/// Says how long the code is valid.
+struct Countdown<W: Write>(PassingLine<W>);
+
+impl<W: Write> Countdown<W> {
+    /// Shows nothing unless `on`.
+    fn new(out: W, on: bool) -> Self {
+        Self(PassingLine::new(out, on))
+    }
+
+    fn show(&mut self, left: Duration) {
+        // Rounded up, so that it says 0:00 only when the time is over.
+        let left = left.as_millis().div_ceil(1000);
+        // The length never changes as long as the minutes have one digit.
+        let text = format!("The code expires in {}:{:02}", left / 60, left % 60);
+        self.0.show(&text);
+    }
+}
+
+/// A line on a terminal about something that is going on. It disappears in the end.
+struct PassingLine<W: Write> {
     out: W,
     on: bool,
     shown: String,
 }
 
-impl<W: Write> Countdown<W> {
+impl<W: Write> PassingLine<W> {
     /// Shows nothing unless `on`.
     fn new(out: W, on: bool) -> Self {
         Self {
@@ -729,25 +780,22 @@ impl<W: Write> Countdown<W> {
         }
     }
 
-    fn show(&mut self, left: Duration) {
-        // Rounded up, so that it says 0:00 only when the time is over.
-        let left = left.as_millis().div_ceil(1000);
-        let text = format!("The code expires in {}:{:02}", left / 60, left % 60);
+    /// Replaces the line by one that is not shorter.
+    fn show(&mut self, text: &str) {
         if self.on && text != self.shown {
-            // The length never changes as long as the minutes have one digit.
             self.write(&format!("\r{text}"));
-            self.shown = text;
+            text.clone_into(&mut self.shown);
         }
     }
 
-    /// Whether anybody can see this does not matter for pairing.
+    /// Whether anybody can see this does not matter for what is going on.
     fn write(&mut self, text: &str) {
         let _ = self.out.write_all(text.as_bytes());
         let _ = self.out.flush();
     }
 }
 
-impl<W: Write> Drop for Countdown<W> {
+impl<W: Write> Drop for PassingLine<W> {
     fn drop(&mut self) {
         if !self.shown.is_empty() {
             let blank = " ".repeat(self.shown.len());
@@ -770,8 +818,7 @@ async fn run_daemon(path: &Path, public_dns: PublicDns) -> anyhow::Result<()> {
             ..config.network()?
         },
         direction: config.sync.direction,
-        // Not until every platform can do it.
-        images: false,
+        images: config.sync.images,
         notifier: config.notifier(),
     };
     Daemon::start(setup)
@@ -786,6 +833,8 @@ fn print(response: Response) -> anyhow::Result<()> {
         Response::Done
         | Response::Diagnosis(_)
         | Response::JoinProblem(_)
+        | Response::Thumbnail(_)
+        | Response::Fetching { .. }
         | Response::Subscribed { .. } => return Ok(()),
         Response::Id(id) => format!("{id}\n"),
         Response::Addresses { addresses, .. } if addresses.is_empty() => {
@@ -894,6 +943,11 @@ fn format_status(status: &StatusReport, now: u64) -> String {
             format!(", PAUSED for another {left}")
         }
     };
+    let images = match status.images {
+        None => "",
+        Some(true) => "images     on\n",
+        Some(false) => "images     off\n",
+    };
     let public = if status.public_blocked {
         "public     NOT REACHABLE, so devices in other networks may not find this one; see \
          `rclinc doctor`\n"
@@ -913,6 +967,7 @@ fn format_status(status: &StatusReport, now: u64) -> String {
          clipboard  {clipboard}\n\
          notify     {notify}\n\
          sync       {direction}{pause}\n\
+         {images}\
          history    {} entries\n\
          dropped    {} sensitive, {} too large{clock}{ignored}\n\
          unchecked  {} texts whose sensitivity the backend could not determine\n",
@@ -965,13 +1020,23 @@ fn format_connection(peer: &PeerReport) -> String {
 }
 
 fn format_entry((number, entry): (usize, &HistoryReport)) -> String {
+    let image = entry.image.map(|image| {
+        let state = match image.state {
+            ImageState::Here => String::new(),
+            ImageState::Fetching { percent } => format!(", on its way ({percent}%)"),
+            ImageState::Available => ", on another device".to_owned(),
+            ImageState::Unavailable => ", not available".to_owned(),
+        };
+        format!("  image {}x{}{state}", image.width, image.height)
+    });
     let mut line = format!(
-        "{number:2}  {}@{}  {}  {} bytes  {}\n",
+        "{number:2}  {}@{}  {}  {} bytes  {}{}\n",
         entry.ts.counter,
         entry.ts.device.short(),
         entry.origin,
         entry.length,
-        entry.hash
+        entry.hash,
+        image.unwrap_or_default(),
     );
     if let Some(text) = &entry.text {
         line.push_str(text.as_str());
@@ -997,7 +1062,7 @@ mod tests {
     use clap::CommandFactory;
 
     use super::*;
-    use crate::control::PathReport;
+    use crate::control::{ImageReport, PathReport};
 
     #[test]
     fn the_command_line_is_consistent() {
@@ -1095,6 +1160,7 @@ mod tests {
             }),
             address: (label == "far").then(|| "192.0.2.7:7420".parse().unwrap()),
             version_gap: None,
+            about: None,
         };
         let peers = vec![
             peer("near", true, Some((false, 1_240))),
@@ -1146,6 +1212,7 @@ mod tests {
             direction: Direction::Both,
             pause: None,
             public_blocked: false,
+            images: None,
         };
         let text = format_status(&status, 0);
         assert!(!text.contains("public"));
@@ -1166,6 +1233,12 @@ mod tests {
             sync       both directions\n";
         assert!(text.contains(expected), "{text}");
         assert!(!text.contains("clock") && !text.contains("paused"));
+        assert!(!text.contains("images"));
+        for (images, line) in [(true, "images     on"), (false, "images     off")] {
+            status.images = Some(images);
+            let text = format_status(&status, 0);
+            assert!(text.contains(&format!("both directions\n{line}\nhistory")));
+        }
 
         status.direction = Direction::ReceiveOnly;
         status.ignored = 3;
@@ -1189,6 +1262,37 @@ mod tests {
         ] {
             let expected = format!("receive-only, PAUSED for another {expected}");
             assert_eq!(line(Some(5_000 + left), 5_000), expected);
+        }
+    }
+
+    #[test]
+    fn an_image_in_the_history_takes_one_line() {
+        let line = |state| {
+            let entry = HistoryReport {
+                ts: rclinc_core::LamportTs {
+                    counter: 7,
+                    device: DeviceId::from_bytes([0xab; 32]),
+                },
+                origin: "laptop".to_owned(),
+                length: 1_234,
+                hash: "0123abcd".to_owned(),
+                text: None,
+                image: Some(ImageReport {
+                    width: 1920,
+                    height: 1080,
+                    state,
+                }),
+            };
+            format_entry((3, &entry))
+        };
+        let start = " 3  7@ababababab  laptop  1234 bytes  0123abcd  image 1920x1080";
+        for (state, words) in [
+            (ImageState::Here, ""),
+            (ImageState::Fetching { percent: 45 }, ", on its way (45%)"),
+            (ImageState::Available, ", on another device"),
+            (ImageState::Unavailable, ", not available"),
+        ] {
+            assert_eq!(line(state), format!("{start}{words}\n"));
         }
     }
 

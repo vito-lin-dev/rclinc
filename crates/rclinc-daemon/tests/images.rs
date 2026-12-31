@@ -8,11 +8,12 @@ mod support;
 use std::collections::BTreeMap;
 
 use node::Node;
-use rclinc_client::EventKind;
+use rclinc_client::{AboutReport, Client, EventKind, THUMBNAIL_SIDE, Topic};
 use rclinc_core::{
-    Command, ContentHash, DeviceName, Image, ImageData, Input, PeerAddr, Selection, Sensitivity,
+    Command, ContentHash, DeviceName, Direction, Image, ImageData, Input, Pause, PeerAddr,
+    Selection, Sensitivity,
 };
-use rclinc_daemon::control::{HistoryReport, Request, Response};
+use rclinc_daemon::control::{HistoryReport, ImageState, Request, Response};
 use rclinc_net::MemoryLookup;
 use support::{Device, PATIENCE, eventually, pair_manually};
 use tokio::time::timeout;
@@ -244,10 +245,193 @@ async fn an_image_that_nobody_has_can_be_tried_again() {
     let selection = Selection::Hash(image.hash().short().parse().unwrap());
     let copy = Request::Command(Command::Copy(selection));
     let answer = device.request(copy).await;
-    assert!(matches!(answer, Response::Copied { .. }), "{answer:?}");
+    assert!(matches!(answer, Response::Fetching { .. }), "{answer:?}");
     tokio::select! {
         () = eventually(async || device.clipboard.image().is_some()) => {}
         () = async { loop { node.next().await } } => unreachable!("it goes on forever"),
     }
     assert_eq!(unavailable().await, 1);
+}
+
+/// Two paired devices that synchronise images, the second one with this direction.
+async fn pair(lookup: &MemoryLookup, direction: Direction) -> (Device, Device) {
+    let (a, mut b) = tokio::join!(device(lookup), device(lookup));
+    a.command(Command::Init { name: None }).await;
+    b.stop().await;
+    b.direction = direction;
+    b.start().await;
+    pair_manually(&a, &b, "b").await;
+    (a, b)
+}
+
+/// Where the image of the newest entry is.
+async fn state(device: &Device) -> Option<ImageState> {
+    device
+        .history()
+        .await
+        .first()?
+        .image
+        .map(|image| image.state)
+}
+
+async fn copy_newest(device: &Device) -> Response {
+    let selection = Selection::Number(1);
+    device
+        .request(Request::Command(Command::Copy(selection)))
+        .await
+}
+
+#[tokio::test]
+async fn an_image_that_is_not_wanted_at_once_is_fetched_on_demand() {
+    for is_paused in [false, true] {
+        let lookup = MemoryLookup::new();
+        let direction = if is_paused {
+            Direction::Both
+        } else {
+            Direction::SendOnly
+        };
+        let (mut a, mut b) = pair(&lookup, direction).await;
+        if is_paused {
+            b.command(Command::Pause(Pause { until: None })).await;
+        }
+        let picture = png(300, 200, 1, false);
+        a.clipboard.copy_image(picture.clone(), OPEN);
+        eventually(async || state(&b).await == Some(ImageState::Available)).await;
+        // A text on the same way shows that nothing has been fetched or written meanwhile.
+        a.clipboard.copy("later", OPEN);
+        eventually(async || b.history().await.len() == 2).await;
+        a.clipboard.copy_image(picture.clone(), OPEN);
+        eventually(async || state(&b).await == Some(ImageState::Available)).await;
+        assert!(b.clipboard.image_writes().is_empty() && b.clipboard.writes().is_empty());
+        assert_eq!(
+            b.request(Request::Thumbnail(Selection::Number(1))).await,
+            Response::Thumbnail(None)
+        );
+
+        let mut changes = Client::new(b.path()).subscribe(false).await.unwrap();
+        let entry = b.history().await.remove(0);
+        let expected = Response::Fetching {
+            length: picture.len(),
+            hash: entry.hash,
+        };
+        assert_eq!(copy_newest(&b).await, expected);
+        let arrived = b.clipboard.wait_for_image(hash(&picture));
+        timeout(PATIENCE, arrived).await.unwrap();
+        assert_eq!(state(&b).await, Some(ImageState::Here));
+        let told = async { while changes.next().await.unwrap() != Topic::History {} };
+        timeout(PATIENCE, told).await.unwrap();
+        // Now it is here.
+        assert!(matches!(copy_newest(&b).await, Response::Copied { .. }));
+        assert_eq!(b.clipboard.image_writes().len(), 2);
+        let entries = b.history().await;
+        assert_eq!(entries.len(), 2);
+
+        a.stop().await;
+        assert_eq!(state(&b).await, Some(ImageState::Here));
+        b.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn an_image_that_nobody_has_any_more_cannot_be_copied() {
+    let lookup = MemoryLookup::new();
+    let (mut a, b) = pair(&lookup, Direction::SendOnly).await;
+    a.clipboard.copy_image(png(30, 20, 1, false), OPEN);
+    eventually(async || state(&b).await == Some(ImageState::Available)).await;
+    a.stop().await;
+    eventually(async || state(&b).await == Some(ImageState::Unavailable)).await;
+    assert!(matches!(copy_newest(&b).await, Response::Failed(_)));
+}
+
+#[tokio::test]
+async fn images_stay_here_during_a_pause_and_on_a_device_that_only_receives() {
+    let lookup = MemoryLookup::new();
+    let (a, b) = pair(&lookup, Direction::ReceiveOnly).await;
+    b.clipboard.copy_image(png(30, 20, 1, false), OPEN);
+    a.command(Command::Pause(Pause { until: None })).await;
+    a.clipboard.copy_image(png(30, 20, 2, false), OPEN);
+    for device in [&a, &b] {
+        device.wait_for_status(|status| status.ignored == 1).await;
+        assert!(device.history().await.is_empty());
+    }
+    assert!(matches!(
+        a.request(Request::Command(Command::Resume)).await,
+        Response::Done
+    ));
+    let picture = png(30, 20, 3, false);
+    a.clipboard.copy_image(picture.clone(), OPEN);
+    let arrived = b.clipboard.wait_for_image(hash(&picture));
+    timeout(PATIENCE, arrived).await.unwrap();
+    assert_eq!(b.history().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_device_without_images_neither_gets_nor_sends_any() {
+    let lookup = MemoryLookup::new();
+    let (a, b) = tokio::join!(device(&lookup), Device::new(&lookup));
+    a.command(Command::Init { name: None }).await;
+    pair_manually(&a, &b, "b").await;
+    let picture = png(30, 20, 1, false);
+    for device in [&a, &b] {
+        device.clipboard.copy_image(picture.clone(), OPEN);
+        device.clipboard.copy("a text", OPEN);
+    }
+    eventually(async || !a.history().await.is_empty() && !b.history().await.is_empty()).await;
+    b.wait_for_text("a text").await;
+    eventually(async || a.history().await.len() == 2).await;
+    assert_eq!(texts(&b.history().await), [Some("a text")]);
+    assert!(b.clipboard.image_writes().is_empty());
+    assert_eq!(
+        (a.status().await.images, b.status().await.images),
+        (Some(true), Some(false))
+    );
+    let about = |images| {
+        let version = Some(env!("CARGO_PKG_VERSION").to_owned());
+        Some(AboutReport {
+            protocol: 2,
+            version,
+            images,
+        })
+    };
+    assert_eq!(a.status().await.peers[0].about, about(false));
+    assert_eq!(b.status().await.peers[0].about, about(true));
+}
+
+#[tokio::test]
+async fn a_thumbnail_is_a_small_picture_of_a_valid_image() {
+    let lookup = MemoryLookup::new();
+    let device = device(&lookup).await;
+    let mut node = forger(&lookup, &device).await;
+    let thumbnail = async |number| {
+        let request = Request::Thumbnail(Selection::Number(number));
+        match device.request(request).await {
+            Response::Thumbnail(thumbnail) => thumbnail.map(|small| small.0),
+            other => panic!("{other:?}"),
+        }
+    };
+    // Announced, but nothing valid has come.
+    let picture = png(600, 300, 1, false);
+    let broken = ImageData::new(picture.as_bytes()[..picture.len() / 2].to_vec());
+    let image = Image::png(600, 300, broken.clone());
+    let refused = async || {
+        let events = device.events().await;
+        events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Misbehaved { .. }))
+    };
+    announce(&mut node, image, broken, refused).await;
+    assert_eq!(thumbnail(1).await, None);
+
+    device.clipboard.copy_image(picture.clone(), OPEN);
+    device.clipboard.copy("a text", OPEN);
+    eventually(async || device.history().await.len() == 3).await;
+    assert_eq!(thumbnail(1).await, None, "a text");
+    let small = thumbnail(2).await.unwrap();
+    let side = THUMBNAIL_SIDE;
+    assert_eq!(rclinc_image::size(small.as_bytes()), Ok((side, side / 2)));
+    assert!(rclinc_image::check(small.as_bytes()).is_ok());
+    let missing = device
+        .request(Request::Thumbnail(Selection::Number(4)))
+        .await;
+    assert!(matches!(missing, Response::Failed(_)));
 }

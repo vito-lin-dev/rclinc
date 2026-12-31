@@ -6,11 +6,12 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use rclinc_core::{Command, DeviceId, DeviceName, PairingCode, PeerAddr};
+use rclinc_core::{Command, DeviceId, DeviceName, PairingCode, PeerAddr, Selection};
 use serde::{Deserialize, Serialize};
 
 use crate::report::{
     Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport, StatusReport,
+    Thumbnail,
 };
 
 /// Goes up whenever a request, an answer or a [`Topic`] changes in any way, because their
@@ -18,8 +19,9 @@ use crate::report::{
 /// to stop daemons of the version before: on Windows, nothing else can stop the one of a service
 /// that is replaced.
 ///
-/// 1 belongs to rclinc 0.1.0, and 2 to 0.1.1, which tells about other versions of members.
-pub const CONTROL_VERSION: u16 = 2;
+/// 1 belongs to rclinc 0.1.0, 2 to 0.1.1, which tells about other versions of members, and 3 to
+/// 0.2.0, which has images.
+pub const CONTROL_VERSION: u16 = 3;
 
 /// Large enough for `push` with a text of the maximum size.
 pub const MAX_REQUEST_BYTES: usize = 2 * 1024 * 1024;
@@ -84,6 +86,8 @@ pub enum Request {
         /// The number of the first event the user has not been told about.
         event: u64,
     },
+    /// A small picture of an image in the history.
+    Thumbnail(Selection),
 }
 
 impl Request {
@@ -132,6 +136,15 @@ pub enum Response {
         /// First hex digits of its hash.
         hash: String,
     },
+    /// The image that is to be in the clipboard again is not on this device. It comes from
+    /// another one now and goes into the clipboard then. Until that is done or has failed, the
+    /// history says [`crate::ImageState::Fetching`].
+    Fetching {
+        /// Its length in bytes.
+        length: usize,
+        /// First hex digits of its hash.
+        hash: String,
+    },
     /// Answer to [`Request::Diagnose`].
     Diagnosis(Box<Diagnosis>),
     /// Answer to [`Request::Subscribe`].
@@ -140,6 +153,9 @@ pub enum Response {
         /// business of the daemon.
         events: u64,
     },
+    /// Answer to [`Request::Thumbnail`]: nothing if the image is not on this device, or if the
+    /// entry is a text.
+    Thumbnail(Option<Thumbnail>),
     /// The command was carried out.
     Done,
     /// The request failed for the given reason.
@@ -150,7 +166,7 @@ pub enum Response {
 /// leaves the daemon unless somebody asked for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Topic {
-    /// The entries of the history.
+    /// The entries of the history, or where the images of some of them are.
     History,
     /// The members, how they are connected, or the relation to the group.
     Devices,

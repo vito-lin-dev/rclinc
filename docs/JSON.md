@@ -37,11 +37,12 @@ rclinc status --json
 | `paused` | boolean | Whether synchronisation is paused, whatever `direction` says |
 | `paused_until_ms` | number or null | When the pause ends; `null` if there is none or it has no end |
 | `history_length` | number | Entries in the history |
-| `dropped_sensitive` | number | Copied texts not synchronised because they were marked as sensitive |
-| `dropped_too_large` | number | The same because they were larger than 1 MiB |
+| `dropped_sensitive` | number | Copied texts and images not synchronised because they were marked as sensitive |
+| `dropped_too_large` | number | The same because they were larger than 1 MiB, or for images 16 MiB, 50 million pixels or 16384 pixels on one side |
 | `dropped_clock_exhausted` | number | The same because the logical clock is used up |
 | `ignored` | number | Clipboard changes ignored while paused or `receive-only` |
-| `unknown_sensitivity` | number | Texts synchronised although the backend could not tell whether they are sensitive |
+| `unknown_sensitivity` | number | Texts and images synchronised although the backend could not tell whether they are sensitive |
+| `images` | boolean | Whether images are synchronised as well: `sync.images` in `config.toml` is on, and the clipboard backend can do it. **Missing without a daemon.** New in 0.2.0 |
 
 All counters start at 0 with the daemon.
 
@@ -77,6 +78,15 @@ does not. Each member:
 | `rtt_ms` | number or null | Time to the member and back, rounded down, so it can be 0 |
 | `address` | string or null | The address set by hand, `<ip>:<port>` or `[<ip>]:<port>` |
 | `other_version` | string or null | Set if we cannot be synchronised with it because it uses another version of rclinc: `newer` if it says so itself, `unknown` if it only refuses the protocols of this version. `null` again as soon as it works. New in 0.1.1 |
+| `about` | object | What the member says about itself, see below. **Missing for this device and for members that are not connected.** New in 0.2.0 |
+
+The object `about`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `protocol` | number | Version of the synchronisation protocol in use with it. With 1, only texts are synchronised |
+| `version` | string or null | Version of its rclinc; `null` with protocol 1, which does not tell |
+| `receives_images` | boolean | Whether it wants to have images |
 
 ## `rclinc history --json`
 
@@ -94,9 +104,20 @@ Each entry:
 | `counter` | number | Logical time at which it was copied. Not a clock time; up to 2^64 - 1 |
 | `device` | string | Id of the device it was copied on. Together with `counter`, this is its unique timestamp |
 | `origin` | string | Name of that device, or the first digits of its id if the name is not known |
-| `length` | number | Length of the text in bytes of UTF-8 |
-| `hash` | string | First 8 digits of the SHA-256 hash of the text, for `rclinc copy --hash` |
-| `text` | string | The text. **Only there with `--show`** |
+| `length` | number | Length of the text in bytes of UTF-8, or of the PNG file of an image |
+| `hash` | string | First 8 digits of the SHA-256 hash of the text or the PNG file, for `rclinc copy --hash` |
+| `text` | string | The text. **Only there with `--show`, and never for an image** |
+| `image` | object | What is known about an image, see below. **Missing for texts.** New in 0.2.0 |
+
+The object `image`. The image itself is never printed:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | string | Always `png` |
+| `width` | number | Width in pixels |
+| `height` | number | Height in pixels |
+| `state` | string | `here` if it is on this device, `fetching` while it is on its way, `available` if a connected device should have it, `unavailable` if none has |
+| `percent` | number or null | How much of it has arrived; `null` unless it is `fetching` |
 
 ## `rclinc events --json`
 

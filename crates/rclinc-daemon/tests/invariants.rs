@@ -13,9 +13,13 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-use rclinc_core::{Command, MAX_TEXT_BYTES, Sensitivity};
-use rclinc_daemon::logging::LogSettings;
-use support::{MARKER, two_devices};
+use rclinc_core::{Command, ContentHash, ImageData, MAX_TEXT_BYTES, Selection, Sensitivity};
+use rclinc_daemon::{
+    control::{Request, Response},
+    logging::LogSettings,
+};
+use support::{Device, MARKER, PATIENCE, eventually, two_devices};
+use tokio::time::timeout;
 use tracing_subscriber::util::SubscriberInitExt;
 
 /// Collects everything that is logged in this process.
@@ -170,6 +174,124 @@ async fn invariant_s2_no_clipboard_text_in_logs() {
     let bytes = format!("{:?}", MARKER.as_bytes());
     let bytes = bytes.trim_matches(['[', ']']);
     assert!(!contains(&logs, bytes.as_bytes()), "found as bytes");
+}
+
+/// A picture that repeats the marker, in a file that also contains it as it is.
+fn marked_image() -> ImageData {
+    let marker = MARKER.as_bytes();
+    let png = rclinc_image::encode(400, 300, false, |y, row| {
+        for (x, byte) in row.iter_mut().enumerate() {
+            // Different enough that the file does not get tiny.
+            *byte = marker[x % marker.len()] ^ (x as u8).wrapping_mul(y as u8) >> 5;
+        }
+        Ok(())
+    });
+    let png = png.unwrap();
+    // A comment right after the header, which is always 33 bytes long.
+    let mut comment = b"tEXt".to_vec();
+    comment.extend(b"Comment\0");
+    comment.extend(marker);
+    let checksum = !comment.iter().fold(u32::MAX, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+            (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
+        })
+    });
+    let length = u32::try_from(comment.len() - 4).unwrap();
+    let (header, rest) = png.as_bytes().split_at(33);
+    let parts = [
+        header,
+        &length.to_be_bytes(),
+        &comment,
+        &checksum.to_be_bytes(),
+        rest,
+    ];
+    ImageData::new(parts.concat())
+}
+
+/// Pieces of a file that would be found if the file was somewhere, in several notations.
+fn traces(name: &str, png: &ImageData) -> Vec<(String, Vec<u8>)> {
+    let middle = png.len() / 2;
+    let mut traces = vec![(
+        format!("the header of {name}"),
+        png.as_bytes()[16..29].to_vec(),
+    )];
+    for piece in [
+        &png.as_bytes()[middle..][..12],
+        &png.as_bytes()[png.len() - 40..][..12],
+    ] {
+        let hex: String = piece.iter().map(|byte| format!("{byte:02x}")).collect();
+        let list = format!("{piece:?}");
+        traces.push((format!("bytes of {name}"), piece.to_vec()));
+        traces.push((format!("hex of {name}"), hex.into_bytes()));
+        traces.push((
+            format!("a list of {name}"),
+            list.trim_matches(['[', ']']).into(),
+        ));
+    }
+    traces
+}
+
+/// Sends an image along every path it can take.
+#[tokio::test]
+async fn invariant_s26_nothing_of_an_image_is_on_disk_or_in_logs() {
+    let logs = capture_logs();
+    let (mut a, mut b) = two_devices().await;
+    for device in [&mut a, &mut b] {
+        device.stop().await;
+        device.images = true;
+        device.start().await;
+    }
+    b.wait_for_status(|status| status.online == 1).await;
+    let png = marked_image();
+    assert!(png.len() > 1_000);
+    let hash = ContentHash::of_bytes(png.as_bytes());
+    let arrives = async |device: &Device| {
+        let arrival = device.clipboard.wait_for_image(hash);
+        timeout(PATIENCE, arrival).await.unwrap();
+    };
+    a.clipboard
+        .copy_image(png.clone(), Sensitivity::NotSensitive);
+    arrives(&b).await;
+    let small = match b.request(Request::Thumbnail(Selection::Number(1))).await {
+        Response::Thumbnail(Some(small)) => small.0,
+        other => panic!("{other:?}"),
+    };
+    // Something else, then the image again from the history of the other device.
+    a.clipboard.copy("a text", Sensitivity::NotSensitive);
+    b.wait_for_text("a text").await;
+    a.wait_for_status(|status| status.history == 2).await;
+    b.request(Request::Command(Command::Copy(Selection::Number(2))))
+        .await;
+    let is_first = async || a.history().await[0].image.is_some();
+    eventually(is_first).await;
+    arrives(&a).await;
+    // One that is broken, one that is too large and one that nobody may see.
+    let broken = ImageData::new(png.as_bytes()[..png.len() - 20].to_vec());
+    a.clipboard.copy_image(broken, Sensitivity::NotSensitive);
+    a.clipboard.copy_image(png.clone(), Sensitivity::Sensitive);
+
+    let mut stored = [files_in_use(a.path()), files_in_use(b.path())].concat();
+    b.stop().await;
+    stored.extend(files(b.path()));
+    b.start().await;
+    b.wait_for_status(|status| status.history == 2).await;
+    a.command(Command::ClearHistory).await;
+    b.wait_for_status(|status| status.history == 0).await;
+    tokio::join!(a.stop(), b.stop());
+    stored.extend([files(a.path()), files(b.path())].concat());
+
+    let mut traces = [traces("the image", &png), traces("the thumbnail", &small)].concat();
+    traces.push(("the marker".to_owned(), MARKER.into()));
+    let logs = logs.0.lock().unwrap();
+    assert!(contains(&logs, b"writing an image to the clipboard"));
+    for (what, trace) in &traces {
+        assert!(!contains(&logs, trace), "found {what} in the logs");
+        for (name, content) in &stored {
+            assert!(!contains(content, trace), "found {what} in {name}");
+        }
+    }
+    // The same traces are found where the image is.
+    assert!(contains(png.as_bytes(), &traces[1].1) && contains(png.as_bytes(), MARKER.as_bytes()));
 }
 
 #[tokio::test]

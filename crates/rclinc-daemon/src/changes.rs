@@ -3,15 +3,15 @@
 //! Comparing the whole state is simpler than remembering to announce something wherever it
 //! may change, and also notices what changes by itself, such as the path of a connection.
 
-use rclinc_client::{GroupReport, PairingReport, PeerReport, Topic};
+use rclinc_client::{GroupReport, ImageState, PairingReport, PeerReport, Topic};
 use rclinc_clipboard::BackendStatus;
 use rclinc_core::{DeviceName, Direction, LamportTs, Pause};
 
 /// Everything somebody may want to know about, as it was at some moment.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Snapshot {
-    /// The timestamps tell the entries apart.
-    pub(crate) history: Vec<LamportTs>,
+    /// The timestamps tell the entries apart. Those with images also tell where these are.
+    pub(crate) history: Vec<(LamportTs, Option<ImageState>)>,
     pub(crate) devices: Devices,
     pub(crate) sync: Sharing,
     pub(crate) clipboard: BackendStatus,

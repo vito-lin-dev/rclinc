@@ -175,11 +175,22 @@ pub enum RelayMode {
 }
 
 /// What to synchronise.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SyncConfig {
-    /// Which way texts travel.
+    /// Which way texts and images travel.
     pub direction: Direction,
+    /// Whether to synchronise images as well.
+    pub images: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            direction: Direction::default(),
+            images: true,
+        }
+    }
 }
 
 /// Settings that only matter on Windows.
@@ -244,8 +255,7 @@ impl Config {
         BackendOptions {
             kind: self.clipboard.backend.0,
             exclude_from_windows_history: self.windows.exclude_from_history,
-            // Not until every platform can do it.
-            images: false,
+            images: self.sync.images,
         }
     }
 }
@@ -313,6 +323,16 @@ mod tests {
         }
         assert!(direction("sync.direction = \"none\"").is_err());
         assert!(direction("sync.paused = true").is_err());
+    }
+
+    #[test]
+    fn images_are_synchronised_unless_turned_off() {
+        let config = Config::parse("sync.direction = \"send-only\"").unwrap();
+        assert!(config.sync.images && config.backend_options().images);
+        let config = Config::parse("[sync]\nimages = false").unwrap();
+        assert!(!config.sync.images && !config.backend_options().images);
+        assert_eq!(config.sync.direction, Direction::Both);
+        assert!(Config::parse("sync.images = 1").is_err());
     }
 
     #[test]

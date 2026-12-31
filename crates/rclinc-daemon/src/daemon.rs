@@ -15,11 +15,12 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
-    Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Severity, VersionGap,
+    Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Selection, Severity, VersionGap,
     v2::{AppVersion, DeviceKind},
 };
 use rclinc_net::{
-    EndpointAddr, Events, JoinError, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
+    EndpointAddr, Events, JoinError, NetConfig, NetEvent, Network, PathKind, Peers, Progress,
+    RelayChoice,
 };
 use tokio::{
     sync::{mpsc, oneshot},
@@ -320,6 +321,10 @@ impl Running {
                         self.start_resuming(Some(sender));
                         Ok(())
                     }
+                    Request::Thumbnail(selection) => {
+                        self.send_thumbnail(&selection, sender);
+                        Ok(())
+                    }
                     request => self.answer(request).map(|response| {
                         let _ = sender.send(response);
                     }),
@@ -356,7 +361,12 @@ impl Running {
         }
         let items = self.engine.history().items().iter();
         Snapshot {
-            history: items.map(|item| item.ts).collect(),
+            history: items
+                .map(|item| {
+                    let state = |_| report::image_state(item, &self.engine, &self.images);
+                    (item.ts, item.as_image().map(state))
+                })
+                .collect(),
             devices: Devices {
                 name: status.name,
                 group: status.group,
@@ -687,8 +697,9 @@ impl Running {
                     hash,
                     info,
                 } => {
-                    let data = self.network.fetch_image(from, hash, info.bytes);
-                    self.images.fetch(id, hash, info, data);
+                    let progress = Progress::default();
+                    let data = self.network.fetch_image(from, hash, info.bytes, &progress);
+                    self.images.fetch(id, hash, info, data, progress);
                 }
                 Action::CancelFetch { id } => self.images.cancel(id),
                 Action::Send { to, message } => {
@@ -787,6 +798,31 @@ impl Running {
         }
     }
 
+    fn send_thumbnail(&self, selection: &Selection, sender: oneshot::Sender<Response>) {
+        let response = match self.engine.find(selection) {
+            Ok(item) => match self.engine.stored_image(item.hash) {
+                Some(image) => return self.images.thumbnail(image, sender),
+                None => Response::Thumbnail(None),
+            },
+            Err(error) => Response::Failed(error.to_string()),
+        };
+        let _ = sender.send(response);
+    }
+
+    /// What to answer once this has been copied again.
+    fn copied(&self, selection: &Selection) -> Response {
+        let Ok(item) = self.engine.find(selection) else {
+            // Carrying it out says so.
+            return Response::Done;
+        };
+        let (length, hash) = (report::length(item), item.hash.short());
+        if item.as_image().is_none() || self.engine.stored_image(item.hash).is_some() {
+            Response::Copied { length, hash }
+        } else {
+            Response::Fetching { length, hash }
+        }
+    }
+
     fn answer(&mut self, request: Request) -> anyhow::Result<Response> {
         Ok(match request {
             Request::Status => Response::Status(Box::new(self.status())),
@@ -801,7 +837,9 @@ impl Running {
                 addresses: self.network.addresses(),
             },
             Request::Events => Response::Events(self.events.to_vec()),
-            // The control channel does the rest.
+            Request::History { show } => {
+                Response::History(report::history(&self.engine, &self.images, show))
+            }
             // The control channel knows more about it.
             Request::Subscribe { .. } => Response::Done,
             Request::TakeOverNotices { event } => self.take_over_notices(event),
@@ -815,14 +853,7 @@ impl Running {
             }
             Request::Command(command) => {
                 let done = match &command {
-                    Command::Copy(selection) => {
-                        self.engine.find(selection).map_or(Response::Done, |item| {
-                            Response::Copied {
-                                length: report::length(item),
-                                hash: item.hash.short(),
-                            }
-                        })
-                    }
+                    Command::Copy(selection) => self.copied(selection),
                     _ => Response::Done,
                 };
                 if matches!(command, Command::Pause(_)) {
@@ -841,9 +872,9 @@ impl Running {
     }
 }
 
-/// What other devices are told about this program.
+/// What other devices are told about this program. Not the commit, which does not fit.
 fn app_version() -> AppVersion {
-    AppVersion::new(rclinc_client::VERSION).unwrap_or_default()
+    AppVersion::new(env!("CARGO_PKG_VERSION")).unwrap_or_default()
 }
 
 /// Milliseconds since 1970 according to the system clock.
@@ -880,8 +911,10 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         Request::Id => Response::Id(engine.id()),
         Request::Status => Response::Status(Box::new(report::status(engine, None))),
         Request::Peers => Response::Peers(report::peers(engine)),
-        Request::History { show } => Response::History(report::history(engine, *show)),
-        Request::Addresses
+        // The history lives in the daemon's memory.
+        Request::History { .. }
+        | Request::Thumbnail(_)
+        | Request::Addresses
         | Request::Events
         | Request::Command(_)
         | Request::PairStart
@@ -910,8 +943,7 @@ pub(crate) fn answer_offline(data_dir: &DataDir, request: Request) -> anyhow::Re
             engine.set_direction(data_dir.load_config()?.sync.direction);
             Ok(answer_from_engine(&engine, &Request::Status))
         }
-        // The history lives in the daemon's memory.
-        Request::History { .. } | Request::Command(Command::Push(_) | Command::Copy(_)) => {
+        Request::Command(Command::Push(_) | Command::Copy(_)) => {
             Ok(answer_from_engine(&engine, &Request::Events))
         }
         Request::Command(command) => Ok(match execute_offline(data_dir, &mut engine, command)? {
@@ -948,6 +980,11 @@ fn execute_offline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_devices_are_told_the_version() {
+        assert_eq!(app_version().as_str(), env!("CARGO_PKG_VERSION"));
+    }
 
     #[test]
     fn a_code_expires_unless_it_has_been_used() {

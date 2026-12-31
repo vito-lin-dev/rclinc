@@ -161,7 +161,7 @@ mod tests {
             let mut stream = listener.accept().await.unwrap();
             let mut hello = [0; HELLO_BYTES];
             stream.read_exact(&mut hello).await.unwrap();
-            assert_eq!(hello, *b"rclinc\0\x02");
+            assert_eq!(hello, *b"rclinc\0\x03");
             stream.write_all(answer).await.unwrap();
             stream.flush().await.unwrap();
         };
@@ -174,7 +174,12 @@ mod tests {
         let newer = meet(b"rclinc\0\x09").await;
         assert!(newer.contains("speaks version 9 of the control channel, and this program"));
         assert!(newer.ends_with("This program is older than the daemon: update it"));
-        for older in [&b""[..], b"rclinc\0\x01", b"something else"] {
+        for older in [
+            &b""[..],
+            b"rclinc\0\x01",
+            b"rclinc\0\x02",
+            b"something else",
+        ] {
             let older = meet(older).await;
             assert!(
                 older.contains("The daemon is older than this program"),
@@ -183,10 +188,33 @@ mod tests {
         }
     }
 
+    /// Their request to stop has the number 12, and nothing else can stop a daemon on Windows.
+    #[tokio::test]
+    async fn daemons_of_both_older_versions_can_be_stopped() {
+        for version in [1, 2] {
+            let directory = tempfile::tempdir().unwrap();
+            let listener = ControlListener::bind(directory.path()).await.unwrap();
+            let daemon = async {
+                let mut stream = listener.accept().await.unwrap();
+                let mut hello = [0; HELLO_BYTES];
+                stream.read_exact(&mut hello).await.unwrap();
+                assert_eq!(hello, [b'r', b'c', b'l', b'i', b'n', b'c', 0, version]);
+                stream.write_all(&hello).await.unwrap();
+                stream.flush().await.unwrap();
+                let mut request = [0; 5];
+                stream.read_exact(&mut request).await.unwrap();
+                assert_eq!(request, [0, 0, 0, 1, 12]);
+            };
+            let client = crate::Client::new(directory.path());
+            let (stopped, ()) = tokio::join!(client.stop_older(Some(version.into())), daemon);
+            stopped.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn a_daemon_tells_its_version_to_every_client_that_has_one() {
         for (hello, answer) in [
-            (&b"rclinc\0\x09"[..], Some(&b"rclinc\0\x02"[..])),
+            (&b"rclinc\0\x09"[..], Some(&b"rclinc\0\x03"[..])),
             // The length of a request, from a client that knows no versions.
             (b"\0\0\0\x01\x02\0\0\0", None),
         ] {

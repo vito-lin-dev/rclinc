@@ -1,9 +1,11 @@
 //! What the daemon tells about itself.
 
-use std::{net::SocketAddr, time::Duration};
+use std::{fmt, net::SocketAddr, time::Duration};
 
-use rclinc_core::{ClipText, DeviceId, DeviceName, Direction, LamportTs, Pause, VersionGap};
-use serde::{Deserialize, Serialize};
+use rclinc_core::{
+    ClipText, DeviceId, DeviceName, Direction, ImageData, LamportTs, Pause, VersionGap,
+};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 
 /// Answer to `rclinc status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +44,8 @@ pub struct StatusReport {
     pub pause: Option<Pause>,
     /// Whether a public service that is turned on cannot be reached.
     pub public_blocked: bool,
+    /// Whether images are synchronised as well. Running daemon only.
+    pub images: Option<bool>,
 }
 
 /// What the daemon knows about its own condition.
@@ -163,6 +167,20 @@ pub struct PeerReport {
     pub address: Option<SocketAddr>,
     /// Set if its version of rclinc is the reason why it is not synchronised.
     pub version_gap: Option<VersionGap>,
+    /// What it says about itself, while it is online.
+    pub about: Option<AboutReport>,
+}
+
+/// What a connected member says about itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AboutReport {
+    /// The version of the sync protocol in use. The first one knows no images, and nothing else
+    /// here either.
+    pub protocol: u16,
+    /// The version of its rclinc.
+    pub version: Option<String>,
+    /// Whether it wants to have images.
+    pub images: bool,
 }
 
 /// How data travels to a member.
@@ -189,6 +207,69 @@ pub struct HistoryReport {
     pub hash: String,
     /// The text, only if it was asked for.
     pub text: Option<ClipText>,
+    /// Set if it is an image and not a text.
+    pub image: Option<ImageReport>,
+}
+
+/// An image in the history. The image itself is never told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageReport {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Where it is.
+    pub state: ImageState,
+}
+
+/// Where an image is, seen from this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ImageState {
+    /// Here.
+    Here,
+    /// On its way from another device.
+    Fetching {
+        /// How much of it has arrived.
+        percent: u8,
+    },
+    /// A connected device should have it.
+    Available,
+    /// No connected device has it.
+    Unavailable,
+}
+
+/// Longest side of a [`Thumbnail`] in pixels.
+pub const THUMBNAIL_SIDE: u32 = 256;
+
+/// A small picture of an image, made by the daemon. A PNG file with at most [`THUMBNAIL_SIDE`]
+/// pixels on each side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thumbnail(pub ImageData);
+
+impl Serialize for Thumbnail {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(self.0.as_bytes())
+    }
+}
+
+impl<'de> Deserialize<'de> for Thumbnail {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Bytes;
+
+        impl Visitor<'_> for Bytes {
+            type Value = Thumbnail;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("the bytes of a PNG file")
+            }
+
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<Thumbnail, E> {
+                Ok(Thumbnail(ImageData::new(bytes.to_vec())))
+            }
+        }
+
+        deserializer.deserialize_bytes(Bytes)
+    }
 }
 
 /// An event with the time it was noticed.
