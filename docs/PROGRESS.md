@@ -817,15 +817,16 @@ runs on the CI, still expected the complete log.
   103.2 MiB, which is 78.0 MiB more. The limit is 100 MiB. When this was measured with five images, it
   was 65 MiB more.
 - The same test failed once on Linux with 113.6 MiB more (run 52963211200). The allocator there keeps
-  gaps of freed images. Large images now use memory that goes straight back to the system.
+  gaps of freed images. Large images now use memory that goes straight back to the system,
+  and run 52967288748 had 81.6 MiB more.
 
 ## I9 Documents and report
 
 - `docs/REPORT-phase7.md` has the results, what was not verified, and what to do next.
 - `docs/VERIFY.md`, part 21, leads through what only a person can try.
-- Run 52959832892, commit `9a9fbf5`: all 16 jobs passed. macOS 613 passed and 16 ignored, Linux 609 and
-  19, Windows 588 and 18, and 39 and 13 for the graphical interface on each. Run 52959832763 with GNOME
-  and Sway passed, too.
+- Run 52967288748, commit `285852f`: all 16 jobs passed, `macos-latest` in the second attempt, because there
+  was no machine at first. macOS 615 passed and 16 ignored, Linux 611 and 19, Windows 590 and 18, and
+  39 and 13 for the graphical interface on each. Run 52967288786 with GNOME and Sway passed, too.
 
 ## Where phase 7 stands
 
