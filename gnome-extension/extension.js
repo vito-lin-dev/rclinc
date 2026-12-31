@@ -70,10 +70,10 @@ export default class RclincExtension extends Extension {
         this._images = false;
         // We are putting an image into the clipboard right now.
         this._writing = false;
-        // Whether nothing more is to be done about what is in the clipboard, and about
-        // what was there before.
+        // Whether nothing more is to be done about what is in the clipboard.
         this._isSeen = true;
-        this._wasSeen = true;
+        // Set for the moment after a program with something in the clipboard has ended.
+        this._endedId = 0;
 
         this._selection = global.display.get_selection();
         this._ownerChangedId = this._selection.connect('owner-changed',
@@ -112,22 +112,27 @@ export default class RclincExtension extends Extension {
             this._ownerChangedId = 0;
         }
         this._selection = null;
+        this._forgetEnd();
     }
 
     _onClipboardChanged(source) {
-        // The program has ended that had copied something. The shell puts back what it has
-        // kept of it, and the signal about that comes just before this one. It is no new
-        // copy, and a password would have lost its mark.
+        // The program has ended that had copied something. If the shell has kept a part of
+        // it, it puts that back before anything else can happen. That is no new copy.
         if (source === null) {
-            if (this._wasSeen) {
-                this._generation++;
-                this._isSeen = true;
-            }
+            this._forgetEnd();
+            this._endedId = GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+                this._endedId = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+        // Unless the program was faster than we were.
+        if (this._endedId && this._isSeen) {
+            this._forgetEnd();
             return;
         }
 
         const generation = ++this._generation;
-        this._wasSeen = this._isSeen;
         this._isSeen = true;
         // Our own images must not come back to the daemon. The signal comes while we
         // write, so there is no doubt whose it is.
@@ -164,6 +169,12 @@ export default class RclincExtension extends Extension {
                     return;
                 this._report(text, false);
             });
+    }
+
+    _forgetEnd() {
+        if (this._endedId)
+            GLib.source_remove(this._endedId);
+        this._endedId = 0;
     }
 
     // Like St.Clipboard.get_content, but it stops as soon as the image is too large.

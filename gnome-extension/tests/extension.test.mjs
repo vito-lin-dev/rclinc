@@ -54,6 +54,13 @@ function image(size, name = 'png') {
 
 globalThis.fakes = {
     GLib: {
+        PRIORITY_HIGH: -100,
+        SOURCE_REMOVE: false,
+        idle_add: (_priority, callback) => {
+            shell.idle.set(++shell.sources, callback);
+            return shell.sources;
+        },
+        source_remove: id => assert.ok(shell.idle.delete(id)),
         Variant: FakeVariant,
         VariantType: class {
             constructor(signature) {
@@ -186,7 +193,10 @@ function invocation(sender, argument) {
 }
 
 beforeEach(() => {
-    shell = {reads: [], transfers: [], written: [], calls: [], formats: []};
+    shell = {
+        idle: new Map(), sources: 0,
+        reads: [], transfers: [], written: [], calls: [], formats: [],
+    };
     extension = new RclincExtension();
     extension.enable();
 });
@@ -255,33 +265,43 @@ test('a text that was replaced while it was read is dropped', () => {
     assert.deepEqual(reports(), [['', true]]);
 });
 
-// What Mutter does when the owner of the clipboard ends: it takes over with the one format
-// that it has kept, in the middle of telling that there is no owner any more.
+// What Mutter 46 does when the owner of the clipboard ends: it tells that there is none any
+// more, and then takes over with the one format that it has kept.
 function end(format = 'text/plain') {
+    shell.ownerChanged(null, SELECTION_CLIPBOARD, null);
     if (format) {
         shell.formats = [format];
         shell.ownerChanged(null, SELECTION_CLIPBOARD, {});
     }
-    shell.ownerChanged(null, SELECTION_CLIPBOARD, null);
+}
+
+function wait() {
+    for (const [id, callback] of shell.idle) {
+        shell.idle.delete(id);
+        assert.equal(callback(), false);
+    }
 }
 
 test('a program that ends does not copy its text again', () => {
     startDaemon();
     copy('text')();
     end();
-    shell.reads.shift().callback(null, 'text');
-    // Then the one with what was put back ends, or whoever else.
-    end(null);
+    assert.equal(shell.reads.length, 0);
     assert.deepEqual(reports(), [['text', false]]);
-    copy('text')();
-    assert.equal(reports().length, 2);
+    // Whatever comes later counts, also if nothing was put back.
+    for (const [index, format] of ['text/plain', null].entries()) {
+        end(format);
+        wait();
+        copy('text')();
+        assert.equal(reports().length, index + 2);
+    }
 });
 
 test('a password without its mark is not passed on when its program ends', () => {
     startDaemon();
     copy('secret', ['text/plain', 'x-kde-passwordManagerHint']);
     end();
-    shell.reads.shift().callback(null, 'secret');
+    assert.equal(shell.reads.length, 0);
     assert.deepEqual(reports(), [['', true]]);
 });
 
@@ -330,10 +350,12 @@ test('the exported interface cannot read the clipboard', () => {
 test('disabling undoes everything, also for a read that is under way', () => {
     startDaemon();
     const finish = copy('late');
+    end(null);
     extension.disable();
     assert.equal(shell.watch, null);
     assert.equal(shell.exported, null);
     assert.equal(shell.ownerChanged, null);
+    assert.equal(shell.idle.size, 0);
     finish();
     assert.deepEqual(reports(), []);
 
@@ -406,15 +428,12 @@ test('a program that ends does not copy its image again', () => {
     wantImages();
     copyImage(image(5))();
     end('image/png');
-    const {stream, callback} = shell.transfers.shift();
-    stream.bytes = image(5);
-    callback({transfer_finish: () => true}, null);
-    assert.deepEqual(methods(),
-        ['ClipboardChanging', 'ImageChanged', 'ClipboardChanging']);
+    assert.equal(shell.transfers.length, 0);
+    wait();
     // Nor one that came from the daemon.
     extension.WriteImageAsync([], invocation(DAEMON, image(5)));
     end('image/png');
-    assert.equal(methods().filter(name => name === 'ImageChanged').length, 1);
+    assert.deepEqual(methods(), ['ClipboardChanging', 'ImageChanged']);
 });
 
 test('sensitive, large and overtaken images are not passed on', () => {
