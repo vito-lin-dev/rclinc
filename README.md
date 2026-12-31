@@ -1,12 +1,12 @@
 # rclinc
 
-rclinc shares the text clipboard between your own computers: copy on one, paste on another,
-whether or not they are on the same network. macOS, Windows and Linux can be mixed.
+rclinc shares the clipboard, texts and images, between your own computers: copy on one, paste
+on another, whether or not they are on the same network. macOS, Windows and Linux can be mixed.
 
 - What you copy goes directly to your own devices, encrypted end to end. There is no account
-  and no server that sees your texts.
-- The last 10 texts are on all devices, to copy them again.
-- Texts are only kept in memory. rclinc never writes them to disk.
+  and no server that sees what you copy.
+- The last 10 texts and images are on all devices, to copy them again.
+- They are only kept in memory. rclinc never writes them to disk.
 - By design, what password managers mark as sensitive is skipped and stays on the device.
   **So far this has only been confirmed on macOS and GNOME**, see
   [below](#what-has-been-verified).
@@ -65,7 +65,9 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
 ## Everyday use
 
 - **Copy and paste as always.** The app need not be open if "Start when I log in" is on.
-- **Recent** lists the last texts. Choose one to copy it again.
+- **Recent** lists the last texts and images. Choose one to copy it again.
+- **Images** work the same way, for example a screenshot in the clipboard. Turn them off with
+  "Share images" in the settings, see [Images](#images).
 - **Devices** shows who is connected. Remove a device there if you sell or lose it.
 - **Check** looks for the reason if something does not work, and says what to do. It also makes
   a report without names and addresses to ask others for help.
@@ -73,16 +75,35 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
   downloads or installs anything. Turn it off in the settings;
   [docs/GUI.md](docs/GUI.md#new-versions) says exactly what is sent.
 - **Clear all,** under "Recent", clears the recent copies on all your devices.
-- **Settings:** language, starting at login, notifications, hiding texts, only sending or only
-  receiving, and only using the local network.
+- **Settings:** language, starting at login, notifications, hiding what was copied, images, only
+  sending or only receiving, and only using the local network.
 - **To pause,** use the window or the icon, for example before you copy something that should
   stay on this computer.
+
+### Images
+
+- Up to 16 MB as a PNG file, 50 million pixels and 16384 pixels on one side. Larger ones stay on the
+  computer where they were copied.
+- **If there is a text as well, the text counts,** for example after copying a paragraph with a
+  picture in an office program.
+- Copied files are not shared, not even picture files.
+- **All devices need 0.2.0 or later.** You can update one after the other: texts go on working with
+  0.1, but devices with 0.1 get no images, and images do not pass through them. "Devices" says which
+  ones are older.
+- **On GNOME with Wayland, log out and in again after the update,** so that GNOME loads the new
+  extension. Until then, only texts are shared.
+- Each device keeps at most 64 MiB of images in memory. It fetches an older one from the others when
+  you choose it. If nobody has it any more, "Recent" says so.
+- Images above 2 MB are not fetched automatically through a relay. Choose them under "Recent".
+- Only programs that offer PNG, or on macOS TIFF and on Windows a bitmap, can be copied from. An image
+  that a program only offers as JPEG is not shared.
 
 ## What has been verified
 
 | Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows |
 | --- | --- | --- | --- | --- |
 | Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Virtual machine |
+| Copying and pasting images | Real clipboard on CI | Real clipboard on CI | X11 and Sway: real clipboard on CI | Real clipboard on CI |
 | Direct connection in the same local network | Real devices | Real devices | Only automated tests | Virtual machine |
 | Pairing with a code | Real devices | Real devices | Only automated tests | Virtual machine, with `--peer` |
 | Connecting across networks | Real devices, never through a relay | Real devices, never through a relay | Only automated tests | Only automated tests |
@@ -143,10 +164,13 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
   all run on one computer. Those for connections across networks use a relay inside
   the test. On real devices, every connection was direct, so nobody has seen texts travel
   through a public relay.
-- **Real clipboard on CI:** the backend for X11 works with the real clipboard of a
-  virtual screen (Xvfb), with another program that copies marked and unmarked texts. Nobody
-  has used it on a desktop, with other devices or with a real password manager. The backend
-  for other Wayland desktops only compiles; nobody has seen it work.
+- **Real clipboard on CI:** the backends work with the real clipboard of macOS, Windows, a
+  virtual screen with X11 (Xvfb), Sway and GNOME Shell 46, the last two without a screen. Another
+  program copies marked and unmarked texts there, and reads what rclinc wrote. Images are made by
+  the test. Nobody has used the backends for X11 and Sway on a desktop, with other devices or with
+  a real password manager.
+- **Nobody has copied and pasted an image by hand yet,** on any system. It is not known which
+  common programs can paste what rclinc writes, or in which formats they offer what they copy.
 - **Real service on CI:** the test sets up a real service on a virtual machine, sees that
   the system starts the daemon, and removes it again. Nobody has logged out and in there.
 - **Real message bus on CI:** the test takes the place of the desktop and receives the
@@ -244,11 +268,11 @@ device who joined and who let it in.
 | `rclinc pair start` | Show a pairing code and wait for the new device; Ctrl-C makes the code void |
 | `rclinc pair join <code> [--name <name>] [--peer <device>]` | Enter a pairing code on the new device. Without `--peer`, both must be on the same local network |
 | `rclinc join <device>` | Join the group of a member that added this device by hand |
-| `rclinc history [--show]` | List the history; the texts only with `--show` |
-| `rclinc copy <number>` | Put a text from the history into the clipboard again; 1 is the newest |
-| `rclinc pick` | Choose a text from the history in a menu and copy it again; type to search |
+| `rclinc history [--show]` | List the history; the texts only with `--show`. Images are described in one line |
+| `rclinc copy <number>` | Put a text or an image from the history into the clipboard again; 1 is the newest |
+| `rclinc pick` | Choose a text or an image from the history in a menu and copy it again; type to search |
 | `rclinc copy --hash <prefix>` | The same, by the beginning of the hash that `history` shows |
-| `rclinc pause [--for <time>]` | Stop sending and receiving texts, for a time such as `90s`, `30m` or `2h`, or until `resume` |
+| `rclinc pause [--for <time>]` | Stop sending and receiving, for a time such as `90s`, `30m` or `2h`, or until `resume` |
 | `rclinc resume` | End the pause |
 | `rclinc service install` | Start the daemon now and at every login; also `status`, `stop`, `restart` and `uninstall` |
 | `rclinc reset` | Give this device a new identity, for example to join again after it was revoked |
@@ -275,7 +299,8 @@ on the computer can see it in the list of processes.
 
 `copy` treats an older text as if you had copied it once more: it becomes the newest
 entry on all devices. The newest entry itself only goes to the clipboard of this
-device. The command prints length and hash, not the text.
+device. The command prints length and hash, not the text. If an image is not on this device,
+it is fetched first, and the command waits for that. No command prints the bytes of an image.
 
 `pick` uses the other screen of the terminal, so the texts are not among the lines you can
 scroll back to. [docs/LAUNCHERS.md](docs/LAUNCHERS.md) shows how to choose in a window
@@ -296,7 +321,8 @@ do: it cannot recognise everything that is private to you. `status` and `peers` 
 addresses, too, and have no such option.
 
 If two devices cannot talk to each other because their versions of rclinc do not fit, `peers`,
-`status` and `doctor` say so. 0.1.0 and 0.1.1 fit together.
+`status` and `doctor` say so. 0.1.0, 0.1.1 and 0.2.0 fit together; `peers` shows the version of each
+device from 0.2.0 on.
 
 `status`, `peers`, `history`, `events`, `doctor` and `check-update` print JSON with `--json`, for scripts. The
 fields are described in [docs/JSON.md](docs/JSON.md); they are stable, unlike the text
@@ -331,6 +357,7 @@ backend = "auto"   # auto, none, x11, data-control, gnome, windows, macos
 
 [sync]
 direction = "both"   # both, send-only, receive-only
+# images = false       # only share texts; 0.1 does not know this line
 
 [notify]
 enabled = true     # tell you about changes to the group, on Linux and macOS
@@ -340,7 +367,7 @@ exclude_from_history = false   # keep received texts out of Win+V
 
 [gui]              # only for the graphical interface
 # language = "zh-TW"      # en or zh-TW; by default that of the system
-hide_previews = false   # show texts of the history only on request
+hide_previews = false   # show the history only on request
 # check_updates = false   # do not ask GitHub for new versions; 0.1.0 does not know this line
 
 [discovery]
@@ -515,13 +542,13 @@ which is UDP port 5353.
 
 - Whether sensitive content is really recognised has only been confirmed on macOS and
   GNOME, and on Windows with a test program that marks it, see [What has been verified](#what-has-been-verified).
-- Only plain text up to 1 MiB is shared. Images and files are ignored.
+- Plain text up to 1 MiB and [images](#images) are shared. Files are ignored.
 - What was in the clipboard before the daemon started is not shared.
-- **Windows:** of several texts copied within a tenth of a second, only the last one is shared.
+- **Windows:** of several things copied within a tenth of a second, only the last one is shared.
   Line breaks (`\r\n`) are converted to those of the other systems (`\n`), and back.
 - `rclinc status` shows `degraded` and a reason if a backend works only partially.
-- **Linux:** the text disappears from the clipboard when the daemon stops, because
-  on Linux the program that provided a text also has to hand it out.
+- **Linux:** what came from another device disappears from the clipboard when the daemon stops,
+  because on Linux the program that provided it also has to hand it out.
 - **GNOME:** without the extension rclinc falls back to X11 and misses most copies
   made in Wayland programs. Flatpak and AppImage packages cannot register the
   extension.
@@ -546,7 +573,7 @@ which is UDP port 5353.
 - When a device joins or is removed, when this device is removed, and when pairing fails,
   a notification tells you, on Linux and macOS. **Look at them:** every member can add
   devices, and all others trust those at once. Notifications contain names and the first
-  digits of ids, never texts. There are at most five a minute; one more sums up the rest.
+  digits of ids, never what was copied. There are at most five a minute; one more sums up the rest.
   Refused connections are only listed by `rclinc events`, because any stranger on the same
   network could cause them.
 
@@ -562,7 +589,7 @@ The first version accepts these risks:
   computer that a company manages, ask its IT department before you use rclinc, and turn
   them off if all your devices are in one network. `rclinc doctor` tells if they are blocked.
 - The protocol may still change, and different versions are not guaranteed to work
-  together. Use the same version on all devices.
+  together for ever. 0.2 works with 0.1, except for images.
 - Windows support is experimental: nobody has used rclinc on a physical computer with
   Windows yet.
 - The programs are not signed. macOS blocks them after a download until you allow them, and
@@ -586,8 +613,8 @@ The first version accepts these risks:
   another member. Until then, the revoked device can still connect to it, and may
   introduce new devices through it. Use `--cascade` once you notice.
 - Revoking cannot take back data and keys that are already on the revoked device.
-  What it copied disappears from the history of all members, but a text that is
-  already in a clipboard stays there.
+  What it copied disappears from the history of all members, but what is already in a
+  clipboard stays there.
 - The `spake2` crate, used for pairing with a code, has not been independently
   audited. Pairing by hand does not use it.
 - Any member can use up the logical clock of the whole group by sending the
@@ -628,14 +655,14 @@ By hand, the same takes these steps:
 
 Also good to know:
 
-- rclinc wipes texts from memory as far as it can when they leave the history.
+- rclinc wipes texts and images from memory as far as it can when they leave the history.
   The operating system may still write memory to disk when it swaps or
   hibernates, and libraries, the clipboard itself and other programs keep copies
   of their own. Use full disk encryption.
 - Sensitive content is recognised only if the program marks it. On X11 a program
   may not tell its formats; such texts are shared, and `rclinc status` counts them
   as `unchecked`.
-- On GNOME, texts pass over the session bus. Programs of the same user that
+- On GNOME, texts and images pass over the session bus. Programs of the same user that
   monitor the whole bus can see them.
 - Every program of the same user can use the clipboard and the control channel of
   the daemon.

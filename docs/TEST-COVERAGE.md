@@ -20,19 +20,22 @@ CI 執行編號 52365866895（commit `94d869e`），「Tests」步驟：
 
 ## 沒有在三個平台都執行的測試
 
-### 只在 macOS（3 項）
+### 只在 macOS（5 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `macos::tests::markers_win_over_text` | 測試 macOS 後端，其他平台不編譯這個模組 |
-| `macos::tests::the_text_type_is_the_one_appkit_uses` | 同上 |
+| `macos::tests::the_types_are_those_appkit_uses` | 同上。包含原本只比對文字型別的那一項 |
+| `macos::tests::an_image_only_counts_without_a_text_or_a_file`、`macos::tests::a_converted_image_looks_the_same` | 同上 |
 | `notify::macos::tests::invariant_s19_applescript_gets_the_texts_unchanged` | 執行 macOS 的 `osascript`，只讓它傳回參數，不顯示通知 |
 
-### 只在 Linux（2 項）
+### 只在 Linux（4 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 只有 X11 會發生。在 CI 的「Real clipboard」步驟執行 |
+| `a_password_stays_sensitive_after_its_program_has_ended` | GNOME 會在程式結束後保留它的文字。在 CI 的「Real clipboard」步驟與 `Desktops` 執行 |
+| `linux::tests::a_text_goes_before_an_image_and_files_are_neither` | 依格式的名稱判斷，只有 Linux 的後端使用 |
 | `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 需要真正的 D-Bus。在 CI 的「Notifications」步驟執行 |
 
 ### 只在 Windows（8 項）
@@ -48,12 +51,14 @@ CI 執行編號 52365866895（commit `94d869e`），「Tests」步驟：
 | `platform::windows::tests::invariant_s11_control_pipe_is_private` | 同上 |
 | `platform::windows::tests::the_own_user_can_connect_and_nobody_can_take_the_name` | 同上 |
 
-### 在 macOS 與 Linux，不在 Windows（22 項）
+### 在 macOS 與 Linux，不在 Windows（26 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `gnome::tests::a_newer_copy_replaces_a_missed_write` | GNOME 後端只用於 Linux。測試以 Unix socket 代替 D-Bus 的匯流排，所以在 macOS 上也能執行，在 Windows 上不能 |
 | `gnome::tests::a_silent_extension_degrades_the_backend_until_it_is_back` | 同上 |
+| `gnome::tests::an_older_extension_still_takes_texts` | 同上 |
+| `gnome::tests::images_are_checked_before_they_are_reported` | 同上 |
 | `gnome::tests::changes_arrive_in_order_with_their_sensitivity` | 同上 |
 | `gnome::tests::invariant_s10_calls_from_others_are_refused` | 同上 |
 | `gnome::tests::invariant_s10_only_the_shell_passes_the_caller_check` | 同上 |
@@ -62,6 +67,7 @@ CI 執行編號 52365866895（commit `94d869e`），「Tests」步驟：
 | `gnome::tests::invariant_s17_a_text_read_before_the_end_of_a_pause_is_dropped` | 同上 |
 | `gnome::tests::invariant_s7_calls_with_unexpected_arguments_are_errors` | 同上 |
 | `gnome::tests::the_extension_tells_its_version_in_its_description` | 同上 |
+| `a_daemon_full_of_images_stays_small`、`image_source` | 量測記憶體的方法只適用於 Unix。後者是前者啟動的另一個行程 |
 | `interrupting_pair_start_voids_the_code` | 以 `kill` 送出 `SIGINT` 模擬 Ctrl-C，Windows 沒有這種訊號 |
 | `invariant_s8_key_file_is_private` | 檢查檔案權限 0600，Windows 沒有這種權限；Windows 有對應的另一項 |
 | `notify::desktop::tests::invariant_s19_the_desktop_gets_names_as_plain_text` | Linux 的通知，以 Unix socket 代替 D-Bus 的匯流排，在 macOS 上也能執行 |
@@ -75,13 +81,17 @@ CI 執行編號 52365866895（commit `94d869e`），「Tests」步驟：
 | `worker::tests::invariant_s17_a_change_during_the_last_check_is_not_reported_later` | 同上 |
 | `worker::tests::settling_reports_first_and_does_not_wait_for_the_next_check` | 同上 |
 
-由此可見 Windows 上的缺口：在 `rclinc pair start` 按 Ctrl-C 的行為沒有測試。
+由此可見 Windows 上的缺口：在 `rclinc pair start` 按 Ctrl-C 的行為，以及傳送圖片時 daemon 的記憶體用量，都沒有測試。
 
 ### 預設忽略的測試
 
 | 測試 | 原因 | 在哪裡執行過 |
 | --- | --- | --- |
-| `a_written_text_is_reported_back`、`a_text_marked_by_another_program_is_sensitive`、`a_text_without_a_mark_is_not_sensitive` | 會覆蓋真實的剪貼簿 | 三個平台的 CI，每次推送都執行（「Real clipboard」步驟）。Linux 上是 Xvfb 裡的 X11 後端 |
+| `a_written_text_is_reported_back`、`a_text_marked_by_another_program_is_sensitive`、`a_text_without_a_mark_is_not_sensitive` | 會覆蓋真實的剪貼簿 | 三個平台的 CI，每次推送都執行（「Real clipboard」步驟）。Linux 上是 Xvfb 裡的 X11 後端，另外在 `Desktops` 的 Sway 與 GNOME 上執行 |
+| `invariant_s28_our_own_image_is_not_reported_but_that_of_others_is`、`images_come_from_other_programs_and_reach_them`、`a_text_goes_before_an_image_and_files_are_neither`、`sensitive_and_large_images_are_not_read`、`images_of_many_megabytes_arrive_as_they_are` | 同上 | 同上，另有一台 Intel 的 Mac |
+| `a_password_stays_sensitive_after_its_program_has_ended` | 同上，只在 Linux | Linux 的 CI，以及 `Desktops` 的 Sway 與 GNOME |
+| `image_source` | 不是測試，而是 `a_daemon_full_of_images_stays_small` 的另一個行程 | macOS 與 Linux 的 CI，由那項測試啟動 |
+| `images_pass_by_an_older_version_without_disturbing_it` | 需要已發佈的舊版程式 | Linux 的 CI 與開發機（macOS），由 `scripts/interop.sh` 執行 |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 同上，只有 X11 會發生 | Linux 的 CI |
 | `a_program_that_copies_in_two_steps_is_not_disturbed`、`a_change_is_reported_before_what_was_asked_for_after_it`、`line_breaks_become_those_of_windows_and_back` | 同上，只在 Windows | Windows 的 CI，以及 Windows 11 ARM64 虛擬機（模擬執行 x64 版，不是實體電腦） |
 | `the_service_starts_and_stops_the_daemon` | 會改變這台電腦登入時啟動的程式 | 三個平台的 CI，每次推送都執行（「Real service」步驟） |
@@ -90,23 +100,23 @@ CI 執行編號 52365866895（commit `94d869e`），「Tests」步驟：
 | 圖形介面的 `the_interface_finds_other_devices_right_after_the_start` | 需要 multicast | 開發機（macOS），以 `scripts/check-multicast.sh` 執行。CI 的日誌也顯示 `ok`，但那裡只印出「skipped」就結束，沒有測試任何東西 |
 | `devices_find_each_other_through_mdns`、`a_code_is_enough_to_find_the_right_device`、`three_devices_from_pairing_to_revocation` | 需要 multicast | 第二階段在開發機（macOS）以 `scripts/check-multicast.sh` 執行過。沒有在 Linux 與 Windows 上執行過 |
 
-GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行過。
+GNOME 與 data-control 後端在獨立的 workflow `.github/workflows/desktops.yml` 執行，每次推送都跑：真正的 GNOME Shell 46 與 Sway，兩者都沒有螢幕。擴充套件是安裝到 GNOME Shell 裡的那一份。沒有真人看過畫面，也沒有其他 Wayland 桌面。
 
 ### 圖形介面
 
-圖形介面是獨立的工作區，測試不在上面的數字內。`scripts/check-gui.sh` 執行 35 項，三個平台的 CI 在每次推送都執行；另有 2 項只在 CI 執行，1 項需要 multicast，只在開發機執行（見上表）：
+圖形介面是獨立的工作區，測試不在上面的數字內。`scripts/check-gui.sh` 執行 36 項，三個平台的 CI 在每次推送都執行；另有 2 項只在 CI 執行，1 項需要 multicast，只在開發機執行（見上表）：
 
 | 測試 | 內容 |
 | --- | --- |
 | `tests/driver.rs`（14 項） | 以 Tauri 的模擬環境執行整個程式，只是沒有網頁。包含以假伺服器查詢新版本，以及「只在區域網路使用」時不查詢。其中 6 項使用真正的 `rclinc`：由圖形介面啟動 daemon、圖形介面失敗時不留下 daemon、把使用中的電腦連接到其他裝置（正常流程、錯誤的配對碼之後再試、途中結束程式），以及清除三台裝置的最近複製，其中一台離線 |
-| `tests/security.rs`（6 項） | S20 到 S22 中不需要視窗就能檢查的部分 |
+| `tests/security.rs`（7 項） | S20 到 S22 與 S29 中不需要視窗就能檢查的部分 |
 | `tests/instance.rs` 與程式內的測試（10 項） | 第二次開啟時叫出原本的視窗、兩個版本不同時請原本的結束、由安裝程式結束開著的視窗、暫存位置的判斷、通知的文字、固定的下載網址 |
 | `tests/window.rs`（5 項） | 自我測試不使用預設的資料目錄。另外 4 項預設忽略（「needs a screen」），Linux 上使用虛擬螢幕：在真正的視窗中顯示每個畫面的兩種語言，讀回文字比對；以兩個真正的程式測試相同版本、不同版本，以及第一個不回應的情況 |
 | `the_switch_in_the_settings_changes_what_starts_at_login`、`the_switch_from_another_copy_keeps_this_device` | 會改變這台電腦登入時啟動的程式，只在三個平台的 CI 執行（「Real service」步驟） |
 
 ### 與舊版互通
 
-`scripts/interop.sh` 建置一個已發佈的版本，讓它與目前的程式配對、互傳文字、清除與撤銷，兩個角色各一次。CI 只在 Linux 上執行，對象是 `v0.1.0`。
+`scripts/interop.sh` 建置一個已發佈的版本，讓它與目前的程式配對、互傳文字、清除與撤銷，兩個角色各一次。最後是兩台目前的版本加上一台舊版：圖片只在新版之間傳遞，文字到達每一台，沒有任何一台回報協定違規。CI 只在 Linux 上執行，對象是 `v0.1.1`。
 
 ### Homebrew 與介紹頁
 
@@ -125,7 +135,7 @@ GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行�
 
 這些測試都沒有看到真正的桌面：圖示、通知、系統的詢問視窗與安裝程式的畫面不在其中。
 
-另外，`scripts/check-extension.sh` 的 12 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，在 Linux CI 上執行。
+另外，`scripts/check-extension.sh` 的 26 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，在 Linux CI 上執行。
 
 ## 安全不變量
 
@@ -158,3 +168,9 @@ GNOME 與 data-control 後端沒有在任何 CI 上對真實的剪貼簿執行�
 | S23 | 身分檔與狀態檔不一致時不啟動，也不改動檔案 | 有 | 有 | 有 | 三種情況各有測試，並比對整個目錄 |
 | S24 | 查詢新版本的回應不受信任 | 有 | 有 | 有 | 以本機的假伺服器回傳惡意內容、過大的回應與重新導向 |
 | S25 | 查詢新版本的請求不含可以識別的資料 | 有 | 有 | 有 | 逐行比對假伺服器收到的完整請求 |
+| S26 | 圖片、縮圖與指紋不寫入磁碟或日誌 | 有 | 有 | 有 | 搜尋資料目錄與最詳細的日誌；圖形介面的目錄由自我測試之後搜尋。D-Bus 上的傳遞不經過檔案，以程式碼審查確認 |
+| S27 | 其他裝置的圖片通過檢查之前不寫入，也不解開 | 有 | 有 | 有 | |
+| S28 | 自己寫入的圖片不成為新項目 | 有 | 有 | 有 | 包含真正的剪貼簿：macOS、Windows、X11、Sway、GNOME |
+| S29 | 圖形介面的網頁只收到縮圖 | 有 | 有 | 有 | 檢查控制通道的回應，以及網頁的指令 |
+| S30 | 對第 1 版的連線送出相同的位元組，而且沒有圖片 | 有 | 有 | 有 | 與真正的 0.1.1 一起執行的部分只在 Linux |
+| S31 | 第 2 版的裝置歷史相同 | 有 | 有 | 有 | 屬性測試，包含混合兩種版本的群組 |

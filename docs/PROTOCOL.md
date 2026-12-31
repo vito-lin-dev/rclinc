@@ -338,6 +338,12 @@ connection, one for each image, and sends the 32 bytes of the hash. The answer:
 - Images above 2 MiB are not fetched through a relay unless the user asks for one. This is a choice
   of the receiving device, and so is what to fetch at all.
 
+**Both versions in one group.** Texts, records, clear marks and revocations are the same in both and
+pass from one kind of connection to the other. A device of the second version leaves out images, and
+nothing else, when it talks to one of the first. That one may send an old text that the others have
+pushed out with images: it is merged by the usual rules, and if that changes nothing, it is not
+passed on. So nothing goes round in circles.
+
 **Known limit.** Images do not pass through a device that only knows the first version. If two
 devices are only connected through such a one, texts get across, but images do not.
 

@@ -158,10 +158,11 @@ A new version converts the file `state` if its format has changed, and keeps the
 next to it as `state.format-<number>.backup`. [CHANGELOG.md](../CHANGELOG.md) says which
 versions can talk to each other. `rclinc --version` shows the protocols.
 
-You need not update all computers at once if their protocols are the same, as with 0.1.0 and
-0.1.1. If they are not, the devices stay in the group, but no text travels between them until
-the older one is updated. `rclinc peers`, `rclinc doctor` and the page "Devices" then say that the
-version is the reason. 0.1.0 does not say that.
+You need not update all computers at once if they share a protocol, as 0.1.0, 0.1.1 and 0.2.0 do.
+Devices with 0.1 go on sharing texts with those that have 0.2.0, but get no images. If they do not
+share one, the devices stay in the group, but nothing travels between them until the older one is
+updated. `rclinc peers`, `rclinc doctor` and the page "Devices" then say that the version is the
+reason. 0.1.0 does not say that.
 
 ## Going back to an older version
 
@@ -170,14 +171,19 @@ An older version refuses to start with a newer `state` and leaves it as it is. T
 1. Stop the daemon: `rclinc service uninstall`, or Ctrl-C.
 2. In the data directory, move `state` away and rename `state.format-<number>.backup` to
    `state`. If there are several, take the one with the highest number at the end of its
-   name; without a number at the end it is the oldest.
-3. To go back to 0.1.0, delete the line with `check_updates` in `config.toml`, if there is one,
-   or turn "Look for new versions automatically" on again before the first step. 0.1.0 does not
-   know this setting and would not start.
-4. Install the older version and start it. Versions before 0.1.0 do not know
-   `rclinc service`. Start those with `rclinc daemon`, or in the way you did before.
+   name; without a number at the end it is the oldest. **From 0.2.0 to 0.1.0 or 0.1.1, leave out
+   this step:** the format is the same, and a backup would be from an even older version.
+3. To go back to 0.1.0 or 0.1.1, delete the line with `images` below `[sync]` in `config.toml`, if
+   there is one, or turn "Share images" on again before the first step. Neither knows this
+   setting, and they would not start.
+4. To go back to 0.1.0, also delete the line with `check_updates`, if there is one, or turn
+   "Look for new versions automatically" on again before the first step. 0.1.0 does not know this
+   setting and would not start.
+5. Install the older version and start it. On GNOME, also log out and in again. Versions before
+   0.1.0 do not know `rclinc service`. Start those with `rclinc daemon`, or in the way you did
+   before.
 
-**Let the device connect to the others before you copy anything.** The old `state` also
+**After step 2, let the device connect to the others before you copy anything.** The old `state` also
 brings back an old clock. Until the others have told the device the present one, what you
 copy can count as older than what they already have. Members that joined or were revoked
 since the update come back in the same way.

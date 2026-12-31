@@ -1,8 +1,8 @@
 # GNOME Shell extension for rclinc
 
 On GNOME with Wayland, programs cannot watch the clipboard in the background.
-This extension does it inside GNOME Shell and passes new text to the rclinc
-daemon over D-Bus. It also puts texts from the daemon into the clipboard.
+This extension does it inside GNOME Shell and passes new texts and images to the
+rclinc daemon over D-Bus. It also puts those from the daemon into the clipboard.
 
 - Made for GNOME Shell 46 (`shell-version` in `metadata.json`).
 - Only needed for GNOME on Wayland. X11 sessions and other desktops work
@@ -11,12 +11,12 @@ daemon over D-Bus. It also puts texts from the daemon into the clipboard.
   `degraded` in `rclinc status`. It then misses most copies made in Wayland
   programs.
 
-**State: works in GNOME Shell 46.0 on Wayland,** copying and pasting in both
-directions, tried from a terminal. That covers the first two of the manual tests
-below and most of the third; please go through the others, above all sensitive
-content and the two about strangers. That was the version before `ClipboardChanging`
-was added, see [Updating](#install). The logic is also covered by unit tests with
-stand-ins for GNOME's libraries.
+**State:** with 0.1.0, a person copied and pasted texts in both directions in GNOME
+Shell 46.0 on Wayland, from a terminal. The present version is tried on the CI, in a real
+GNOME Shell 46 without a screen: texts and images in both directions, marked ones, large
+ones, and that nothing written here is reported as new. **No person has used it with images
+yet.** Please go through the manual tests below. The logic is also covered by unit tests
+with stand-ins for GNOME's libraries.
 
 ## Install
 
@@ -36,9 +36,12 @@ gnome-extensions info rclinc@localhost     # State: ACTIVE (or ENABLED)
 Start `rclinc daemon` after that. It looks for the extension only while it
 starts, for up to five seconds.
 
-**Updating:** copy both files again, then log out and in again. The daemon also works
-with an older extension, but then a text copied right before `rclinc resume` can still be
-sent.
+**Updating:** copy both files again, unless a package has done it, then **log out and in
+again**. GNOME Shell goes on using the old one until then.
+
+- A daemon of 0.2.0 with the extension of 0.1: texts work, images do not. `rclinc status`
+  shows `degraded` with the reason, and `rclinc doctor` and the app say what to do.
+- The extension of 0.2.0 with a daemon of 0.1 behaves like the old one.
 
 To remove it, run `gnome-extensions uninstall rclinc@localhost`.
 
@@ -79,8 +82,9 @@ journalctl --user -f -o cat /usr/bin/gnome-shell | grep -i rclinc
    ```
 
 9. **Nobody can read.** `gdbus introspect` with the two destinations and paths
-   above lists `WriteText`, `ClipboardChanging`, `ClipboardChanged` and
-   `ExtensionReady`, and none of them returns anything.
+   above lists `WriteText`, `WriteImage`, `ReportImages`, `ClipboardChanging`,
+   `ClipboardChanged`, `ImageChanged`, `ImageTooLarge` and `ExtensionReady`, and none
+   of them returns anything.
 10. **Locking the screen.** GNOME unloads extensions while the screen is locked.
     Run `rclinc push locked` on another device during that time, unlock, and
     paste: you get `locked`.
@@ -90,6 +94,12 @@ journalctl --user -f -o cat /usr/bin/gnome-shell | grep -i rclinc
     pushed from another device turns `rclinc status` to `degraded` within five
     seconds. Enable the extension again: the text is in the clipboard and the
     status is `ok`.
+13. **Images.** Take a screenshot into the clipboard. `rclinc history` lists one
+    image, and it can be pasted on another device. **It stays one entry:** if more
+    appear by themselves, run `rclinc pause` and report it.
+14. **An image from another device.** It can be pasted here, and the history has only
+    one entry for it.
+15. **Files.** Copy a picture file in the file manager. The history does not change.
 
 ## Development
 
@@ -100,13 +110,17 @@ D-Bus interfaces:
 
 | Side | Name | Path | Methods |
 | --- | --- | --- | --- |
-| Extension | `org.gnome.Shell` | `/org/gnome/Shell/Extensions/Rclinc` | `org.gnome.Shell.Extensions.Rclinc.WriteText(s)` |
-| Daemon | `org.rclinc.Daemon1` | `/org/rclinc/Daemon1` | `org.rclinc.Daemon1.ClipboardChanging()`, `ClipboardChanged(sb)`, `ExtensionReady()` |
+| Extension | `org.gnome.Shell` | `/org/gnome/Shell/Extensions/Rclinc` | `org.gnome.Shell.Extensions.Rclinc.WriteText(s)`, `WriteImage(ay)`, `ReportImages(b)` |
+| Daemon | `org.rclinc.Daemon1` | `/org/rclinc/Daemon1` | `org.rclinc.Daemon1.ClipboardChanging()`, `ClipboardChanged(sb)`, `ImageChanged(ay)`, `ImageTooLarge()`, `ExtensionReady()` |
 
 The description of the extension's interface also contains its version, which
-`rclinc doctor` compares. It is an annotation, not a method or property.
+`rclinc doctor` compares: 2 with 0.2.0. It is an annotation, not a method or property.
+
+An image is a PNG file and an ordinary argument of a call, up to 16 MiB. Nothing is written
+to disk on the way. The extension only reads images after the daemon has asked for them with
+`ReportImages(true)`, and forgets that when the daemon ends.
 
 Each side compares the sender of a call with the bus address of the other one.
 The bus fills in the sender, so it cannot be forged. Programs of the same user
 that monitor the whole session bus, like `dbus-monitor`, can still see the texts
-that pass between the two.
+and images that pass between the two.

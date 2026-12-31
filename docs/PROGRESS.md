@@ -776,21 +776,62 @@ runs on the CI, still expected the complete log.
 - Unconfirmed: which types a screenshot has on macOS, and whether common programs can paste what
   rclinc writes. The tests only know the two scripting languages.
 
+## I5 Images on Linux and GNOME
+
+- X11, the protocol for data control of other Wayland desktops, and the extension for GNOME, whose
+  interface now has version 2. An older extension goes on with texts, and the state says what to do.
+- All of them run on the CI with a real clipboard, also those for Wayland: Sway without a screen, and
+  GNOME Shell 46.0 without a screen, in a workflow of their own (`desktops.yml`). Another program copies
+  and reads there. `scripts/check-extension.sh` has 26 tests.
+- Run 52957970201, commit `5488f3f`: both jobs passed. The four runs before failed on GNOME.
+- What they found: after a program has ended, GNOME offers what it kept of its text, and the extension
+  reported that as a new copy. 0.1.1 has that mistake, too. It took three attempts to correct it.
+- The last failure was caused by the tests: they ended a program while the next one was copying, and
+  GNOME put the old content back.
+
+## I6 The daemon, the command line and the control channel
+
+- Images are on by default now. `sync.images = false` turns them off. The history, `copy`, `pick`,
+  `status` and `peers` know them, and the control channel has version 3.
+- `rclinc copy` waits until an image from another device is there, or says that nobody has it.
+- Tests: pausing, only sending, only receiving, and images turned off; thumbnails; fetching on demand;
+  S26 along every path, with the image, the thumbnail and the fingerprint.
+- Corrected on the way: other devices were told an empty version, because the text with the commit does
+  not fit into a greeting.
+
+## I7 The graphical interface
+
+- Thumbnails, the states of an image, a switch, and explanations for older devices and an older
+  extension, in both languages. The policy of the page did not change.
+- The self-test shows 302 pages in a real window on the development machine, and reads the size and the
+  colour of the thumbnails back from the page.
+
+## I8 Versions and devices together
+
+- `scripts/interop.sh` ends with a new test: two devices with this version and the released 0.1.1 in one
+  group, founded by either. Images pass between the new ones, texts between all of them, and nobody
+  complains.
+- Three devices: one that was away gets the images of that time, also after the device that had copied
+  them was switched off. Images copied at the same moment on two devices lead to one history everywhere.
+- Twenty images of 16 MiB in a row, on macOS and without optimisation: 25.3 MiB before, at most
+  106.0 MiB, which is 80.7 MiB more. The limit is 100 MiB. When this was measured with five images, it
+  was 65 MiB more, because the store had not been filled.
+
+## I9 Documents and report
+
+- `docs/REPORT-phase7.md` has the results, what was not verified, and what to do next.
+- `docs/VERIFY.md`, part 21, leads through what only a person can try.
+
 ## Where phase 7 stands
 
-Done: I0 to I4. **Nothing of it can be seen by a user yet**: no daemon says that it takes images, so
-0.2.0 behaves like 0.1.1 between devices.
-
-Still to do:
-
-- I5: the clipboard of Linux and the extension for GNOME.
-- I6: turn images on in the daemon (`DaemonSetup::images` and `BackendOptions::images`), the settings,
-  the command line and the control channel.
-- I7 to I9: the graphical interface, tests with several devices and versions, documents and report.
+I0 to I9 are done. Nothing was left out. The results are in `docs/REPORT-phase7.md`.
 
 Known problems:
 
-- `rclinc copy` says "copied" for an image that still has to be fetched, and nothing shows progress.
+- **No person has copied and pasted an image yet.** It is unconfirmed which formats a screenshot on
+  macOS has, and which common programs can paste what rclinc writes.
 - `rclinc --version` only names `rclinc/sync/1`, because an existing test fixes these lines.
 - If two images arrive one after the other and the user then copies the first one again, nothing
   happens the first time: it is taken for a late report of our own write.
+- On GNOME, if a program ends in the same moment in which another one copies something, GNOME itself
+  may put back what the first one had. rclinc then shares what is in the clipboard.

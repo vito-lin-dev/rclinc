@@ -842,4 +842,45 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **On macOS, the size of an image is only known after the system has handed it over.** There is no
   function that tells the length first. It is checked before rclinc makes a copy or unpacks anything.
 - **Images on the clipboard are an option of the backends**, `BackendOptions::images`. Without it, they
-  do not even look at images. No daemon turns it on yet.
+  do not even look at images.
+- **On Linux, rclinc offers and reads images itself on X11**, because `arboard` cannot send a large one
+  in pieces (INCR) and only knows images as unpacked pixels. On other Wayland desktops,
+  `wl-clipboard-rs` does all that is needed.
+- **On X11 and Wayland, our own image is known by its owner**: the window that offers it on X11, and on
+  Wayland a format with the number of this process in its name, which is offered next to the image.
+- **Files on Linux are known by three formats that file managers add**
+  (`x-special/gnome-copied-files`, `x-special/mate-copied-files`, `application/x-kde-cutselection`).
+  `text/uri-list` alone only keeps an image from being shared, not a text, because some programs also
+  offer it for a link.
+- **The extension reads images with `Meta.Selection.transfer_async`**, not with
+  `St.Clipboard.get_content` as specified. The first takes a limit, so that an image of any size
+  cannot fill the memory of GNOME Shell. It asks for one byte more than allowed, to tell what is too
+  large. Writing uses `St.Clipboard.set_content`.
+- **An image passes over D-Bus as an ordinary argument.** 16 MiB fit into a message (128 MiB) and into
+  an array (64 MiB), so no file is needed.
+- **The extension knows its own image because GNOME reports the change while `set_content` runs.** The
+  daemon compares the fingerprint as well.
+- **The extension waits a moment after the program with the clipboard has ended.** GNOME then puts back
+  what it had kept of it, which is no new copy. A copy by another program in that moment still counts.
+- **An older extension is no failure.** Texts go on, the state is `degraded`, and the page "Check",
+  `status` and `doctor` say to log out and in again. The daemon only calls methods for images if the
+  annotation says version 2, and the extension only sends images to a daemon that has asked for them.
+- **The control channel has version 3.** The number of the request that ends a daemon stayed the same in
+  0.1.0 and 0.1.1, so both can still be replaced by a newer one.
+- **The version in the greeting is the bare number**, without the commit, because the protocol allows
+  neither spaces nor more than 32 characters.
+- **`rclinc copy` waits for an image that is on another device**, and fails if nobody can send it. It
+  said "copied" before, although there was nothing to paste.
+- **A thumbnail is made when somebody asks for it, and the daemon does not keep it.** So one thing less
+  stays in its memory.
+- **The page draws thumbnails on a canvas.** It gets the name of a picture with the content of the page,
+  and asks the program for the bytes with a command of its own. The policy of the page therefore did not
+  change at all: neither `data:` nor `blob:` is allowed. The program only hands out thumbnails that the
+  page shows at that moment.
+- **Thumbnails are asked for one after the other, and only while they can be seen**: the window is open,
+  the page is "Recent", and nothing is hidden.
+- **`sync.images` is only in the file while it is `false`.** 0.1 does not start with a name that it does
+  not know, like with `gui.check_updates`.
+- **The test with an old version is a Rust test that gets the path of the old program.** The released
+  program has no simulated clipboard, and neither has the present one outside of tests, so a script alone
+  cannot copy an image.

@@ -16,8 +16,33 @@ to `0.2`, but not with the third.
 
 ## 0.2.0 (not released yet)
 
-It works together with 0.1: devices of both versions can be in one group, and texts travel as
-before. The `state` file stays the same.
+**Images.** Copy an image or take a screenshot on one computer, and paste it on another.
+
+- They work like texts: encrypted end to end, only kept in memory, and among the last 10 copies,
+  with a small picture in the app. `rclinc history`, `copy` and `pick` know them as well.
+- Up to 16 MB, 50 million pixels and 16384 pixels on one side. If there is a text as well, the text
+  counts. Files are still not shared.
+- "Share images" in the settings turns this off; without the app, it is `images = false` below
+  `[sync]` in `config.toml`.
+- What a program marks as sensitive is not shared, just like with texts. Pausing, only sending and
+  only receiving count for images, too.
+
+**Updating.** You can update one device after the other. 0.2 and 0.1 can be in one group, and texts
+travel as before, but a device with 0.1 gets no images. "Devices" shows which ones are older. The
+`state` file stays the same.
+
+- **On GNOME with Wayland, log out and in again after the update.** Until then, only texts are
+  shared, and "Check" says why.
+- **Before you go back to 0.1,** turn "Share images" on again if you had turned it off. See
+  `docs/INSTALL.md`.
+
+Also:
+
+- "Hide copied texts" is now "Hide what was copied" and hides images as well. The setting stays.
+- `peers` and "Devices" show the version of devices that have 0.2.
+- `status`, `peers` and `history` have new fields in their JSON. An entry of the history can have an
+  `image` instead of a `text`, see `docs/JSON.md`.
+- Fixed: on GNOME, a text could be reported a second time after the program with it had ended.
 
 ## 0.1.1 (2026-12-30)
 

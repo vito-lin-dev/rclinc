@@ -106,6 +106,37 @@ it had.** The page says so, and why it failed. Get a new code and try again, or 
 "Start with this computer" to use it as the first one of a new group. If you quit in
 between, the first setup appears the next time, and you can go on there.
 
+## Images
+
+What you copy as an image goes to your other computers like a text, for example a screenshot in the
+clipboard. "Recent" shows a small picture with the size and where it comes from. Choose it to copy it
+again.
+
+| Below the picture | Meaning |
+| --- | --- |
+| The size of the file | It is on this computer |
+| Click to get it | It is on another device, and is only fetched when you want it |
+| On its way: 40% | It is being fetched. You can paste it when that is done |
+| This image is no longer available | None of the connected devices has it any more |
+
+- **Limits:** 16 MB as a PNG file, 50 million pixels, and 16384 pixels on one side. If an image is
+  larger, the page says so, and the image stays on the computer where you copied it.
+- **A text and an image at once:** the text counts. This is what most programs offer if you copy a
+  paragraph with a picture in it.
+- **Files** are not shared, not even picture files copied in the Finder, Explorer or Files.
+- **Each computer keeps at most 64 MB of images**, only in memory. It lets go of the oldest first, and
+  gets them again from another device if you choose them.
+- **Images above 2 MB are not fetched through a relay by themselves,** because the public relays are
+  meant for small amounts. Click the image to get it anyway.
+- **Devices with 0.1 get no images.** "Devices" says so and leads to the download page. Texts go on
+  as before, whichever computer you update first. Two new computers that are only connected through an
+  old one do not get each other's images either.
+- **GNOME:** log out and in again after an update of rclinc. Until then GNOME uses the old extension,
+  which only knows texts, and "Check" says so.
+- **To turn it off,** use "Share images" in the settings. This computer then neither sends images nor
+  gets any. The other devices are not affected.
+- **"Hide what was copied"** also hides images, until you choose "Show".
+
 ## The background service
 
 The window only shows what the background service does. That is `rclinc daemon`, the same as
@@ -161,13 +192,16 @@ anything itself. "Not this version" hides the note until there is an even newer 
 - Candidates for testing are not reported.
 - The background service and the command line never ask by themselves.
 
-**Before you go back to 0.1.0,** turn this on again. 0.1.0 does not know the setting and would not
-start, see [INSTALL.md](INSTALL.md#going-back-to-an-older-version).
+**Before you go back to 0.1.0,** turn this on again, and "Share images" as well before you go back to
+any 0.1. They do not know these settings and would not start, see [INSTALL.md](INSTALL.md#going-back-to-an-older-version).
 
 ## Devices with another version
 
-0.1.0 and 0.1.1 work together, so you can update one computer after the other. A later version may
-change how the devices talk to each other. Then "Devices" and "Check" say that a device uses
+0.2.0 works together with 0.1.0 and 0.1.1, so you can update one computer after the other. Texts
+travel in both directions; only [images](#images) need 0.2.0 on both sides. The details of a device
+show its version, except for 0.1, which does not tell it.
+
+A later version may change how the devices talk to each other in a way that no longer fits. Then "Devices" and "Check" say that a device uses
 another version, and whether it is known to be the newer one. Nothing is lost: the devices stay in
 your group, and texts travel again when both have been updated.
 

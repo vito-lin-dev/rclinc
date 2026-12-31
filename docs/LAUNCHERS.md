@@ -16,7 +16,7 @@ and never let a shell read them again.
 
 | Example | State |
 | --- | --- |
-| The filter for `jq` that all but the last use | Run on macOS with a text full of quotes, line breaks and control characters |
+| The filter for `jq` that all but the last use | Run on macOS with a text full of quotes, line breaks and control characters, and with an image |
 | macOS, `osascript` | **Not run** |
 | Linux, `rofi` and `fuzzel` | **Not run** |
 | Windows, PowerShell | **Not run** |
@@ -25,12 +25,13 @@ and never let a shell read them again.
 
 Save this as `rclinc-entries` in your `PATH` and make it executable. It prints one line for
 each entry: the hash, a tab, and the beginning of the text with everything unusual replaced
-by spaces. It needs [jq](https://jqlang.org/), which recent versions of macOS include.
+by spaces, or the size of an image. The version for 0.1 stops at an image. It needs [jq](https://jqlang.org/), which recent versions of macOS include.
 
 ```bash
 #!/bin/sh
 rclinc history --json --show |
-    jq -r '.entries[] | .hash + "\t" + (.text[0:200] | gsub("[[:cntrl:]]+"; " "))'
+    jq -r '.entries[] | .hash + "\t" + (.text // "Image, \(.image.width) x \(.image.height)"
+        | .[0:200] | gsub("[[:cntrl:]]+"; " "))'
 ```
 
 ## macOS
@@ -74,7 +75,7 @@ shortcut with a key for `powershell -WindowStyle Hidden -File <path>`.
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $history = rclinc history --json --show | ConvertFrom-Json
 $choice = $history.entries |
-    Select-Object hash, origin, length, text |
+    Select-Object hash, origin, length, text, @{n='image'; e={if ($_.image) {"$($_.image.width) x $($_.image.height)"}}} |
     Out-GridView -Title 'Copy again' -OutputMode Single
 if ($choice) { rclinc copy --hash $choice.hash }
 ```
