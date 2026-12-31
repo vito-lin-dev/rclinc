@@ -458,7 +458,7 @@ impl Reading {
     }
 
     fn finish(&mut self) -> ImageData {
-        ImageData::new(mem::take(&mut self.bytes))
+        rclinc_image::settle(ImageData::new(mem::take(&mut self.bytes)))
     }
 
     pub(super) fn end(self, connection: &RustConnection) {

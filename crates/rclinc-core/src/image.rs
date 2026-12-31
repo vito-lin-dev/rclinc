@@ -21,10 +21,18 @@ pub const MAX_IMAGE_SIDE: u32 = 16_384;
 
 /// The bytes of an image file.
 ///
-/// Clones share one allocation, which is wiped when the last clone is dropped. `Debug` shows
+/// Clones share one block of memory, which is wiped when the last clone is dropped. `Debug` shows
 /// only the length, so the content cannot reach a log by accident.
-#[derive(Clone, PartialEq, Eq)]
-pub struct ImageData(Arc<Zeroizing<Vec<u8>>>);
+#[derive(Clone)]
+pub struct ImageData(Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl PartialEq for ImageData {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_bytes() == other.as_bytes()
+    }
+}
+
+impl Eq for ImageData {}
 
 impl ImageData {
     /// Takes ownership of `bytes`.
@@ -32,19 +40,25 @@ impl ImageData {
         Self(Arc::new(Zeroizing::new(bytes)))
     }
 
+    /// Takes bytes in memory of another kind. It has to give the same bytes every time, and to
+    /// wipe them when it is dropped.
+    pub fn from_owner(bytes: impl AsRef<[u8]> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(bytes))
+    }
+
     /// The bytes themselves. Do not log them.
     pub fn as_bytes(&self) -> &[u8] {
-        &self.0
+        (*self.0).as_ref()
     }
 
     /// Length in bytes.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.as_bytes().len()
     }
 
     /// Whether there are no bytes.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.as_bytes().is_empty()
     }
 }
 

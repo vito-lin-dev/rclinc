@@ -813,9 +813,11 @@ runs on the CI, still expected the complete log.
   complains.
 - Three devices: one that was away gets the images of that time, also after the device that had copied
   them was switched off. Images copied at the same moment on two devices lead to one history everywhere.
-- Twenty images of 16 MiB in a row, on macOS and without optimisation: 25.3 MiB before, at most
-  106.0 MiB, which is 80.7 MiB more. The limit is 100 MiB. When this was measured with five images, it
-  was 65 MiB more, because the store had not been filled.
+- Twenty images of 16 MiB in a row, on macOS and without optimisation: 25.2 MiB before, at most
+  103.2 MiB, which is 78.0 MiB more. The limit is 100 MiB. When this was measured with five images, it
+  was 65 MiB more.
+- The same test failed once on Linux with 113.6 MiB more (run 52963211200). The allocator there keeps
+  gaps of freed images. Large images now use memory that goes straight back to the system.
 
 ## I9 Documents and report
 

@@ -169,7 +169,7 @@ fn read_image(pipe: impl Read) -> Option<CopiedImage> {
     let mut bytes = Vec::new();
     let limit = u64::try_from(MAX_IMAGE_BYTES).ok()? + 1;
     let read = pipe.take(limit).read_to_end(&mut bytes);
-    let data = ImageData::new(bytes);
+    let data = rclinc_image::settle(ImageData::new(bytes));
     read.ok()?;
     if data.len() > MAX_IMAGE_BYTES {
         return CopiedImage::from_result(Err(ImageError::TooLarge));

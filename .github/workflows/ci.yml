@@ -33,6 +33,10 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked --no-fail-fast
+      # Once more by itself, to have the numbers in the log. They depend on the allocator.
+      - name: Memory for images
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        run: cargo test -p rclinc-daemon --test image_memory --locked -- --nocapture
       # The scripts only run on the computer of whoever publishes a release, and on Linux.
       - name: Scripts
         if: ${{ !cancelled() && runner.os != 'Windows' }}

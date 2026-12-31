@@ -209,6 +209,7 @@ impl Service {
         if !*lock(&self.0.images) {
             return Ok(());
         }
+        let png = rclinc_image::settle(png);
         // It takes a while to look at a large image, and the next call must not wait.
         let shared = self.0.clone();
         let check = move || {

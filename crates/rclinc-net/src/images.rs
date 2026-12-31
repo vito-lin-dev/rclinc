@@ -15,8 +15,8 @@ use std::{
 use bytes::Bytes;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use rclinc_core::{ContentHash, FetchError, ImageData};
+use rclinc_image::Buffer;
 use tokio::{task::JoinSet, time::timeout};
-use zeroize::Zeroizing;
 
 /// Streams that the other side may have open at the same time, with the one for messages.
 pub(crate) const MAX_STREAMS: u32 = 4;
@@ -170,18 +170,15 @@ async fn receive(
     }
     // The limits were checked with the item, and the length is the one from there.
     let length = usize::try_from(length).map_err(|_| FetchError::Interrupted)?;
-    let mut image = Zeroizing::new(Vec::with_capacity(length));
+    let mut image = Buffer::new(length);
     loop {
         let piece = timeout(patience, receive.read_chunk(PIECE)).await;
         let piece = piece
             .map_err(|_| FetchError::TimedOut)?
             .map_err(|_| FetchError::Interrupted)?;
         match piece {
-            Some(piece) if image.len() + piece.len() <= length => {
-                image.extend_from_slice(&piece);
-                progress.set(image.len());
-            }
-            None if image.len() == length => return Ok(ImageData::new(std::mem::take(&mut image))),
+            Some(piece) if image.push(&piece) => progress.set(image.len()),
+            None if image.len() == length => return Ok(image.into_image()),
             _ => return Err(FetchError::Invalid("it has another length than announced")),
         }
     }

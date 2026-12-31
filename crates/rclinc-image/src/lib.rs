@@ -4,6 +4,7 @@
 //! The limits are those of the protocol, see [`rclinc_core::ImageInfo::check`].
 #![forbid(unsafe_code)]
 
+mod buffer;
 pub mod dib;
 mod fingerprint;
 mod reading;
@@ -12,6 +13,7 @@ mod writing;
 
 use thiserror::Error;
 
+pub use buffer::{Buffer, settle};
 pub use fingerprint::Fingerprint;
 pub use reading::{Checked, Reader, Row, check, size, trim};
 pub use thumbnail::thumbnail;

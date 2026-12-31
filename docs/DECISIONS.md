@@ -43,6 +43,7 @@ source of the locked version, which is what docs.rs renders.
 | zbus | 6.8.0 | D-Bus for the GNOME backend | `interface`, `proxy`, `connection::Builder`, `fdo::DBusProxy` | MIT | <https://docs.rs/zbus/6.8.0> |
 | png | 0.18.1 | reading and writing images; itself without `unsafe`, unlike `crc32fast`, `simd-adler32` and `flate2`, which it uses | `Decoder::new_with_limits`, `Reader::next_row`, `Writer::stream_writer` | MIT OR Apache-2.0 | <https://docs.rs/png/0.18.1> |
 | bytes | 1.12.2 | sending an image without a copy that nobody would wipe; the version iroh uses | `Bytes::from_owner` | MIT | <https://docs.rs/bytes/1.12.2> |
+| memmap2 | 0.9.12 | memory for large images that the system gets back at once, see phase 7; only for memory without a file, whose functions are safe to call | `MmapMut::map_anon` | MIT OR Apache-2.0 | <https://docs.rs/memmap2/0.9.12> |
 | tokio-stream | 0.1 | iterating over the event streams of zbus and mDNS | `StreamExt::next` | MIT | <https://docs.rs/tokio-stream> |
 
 ### Clipboard APIs
@@ -884,3 +885,9 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **The test with an old version is a Rust test that gets the path of the old program.** The released
   program has no simulated clipboard, and neither has the present one outside of tests, so a script alone
   cannot copy an image.
+- **Images of 1 MiB and more are kept in memory that comes straight from the system.** On Linux, the
+  allocator takes large blocks from areas of their own for each thread, once it has given one back for
+  the first time, and only returns the end of such an area. With 20 images of 16 MiB in a row, up to two
+  gaps of that size stayed behind, and more were possible with more threads. The CI found that, in one of
+  two runs of the same program. The alternatives were an allocator of our own for the whole program, or a
+  setting of the usual one, which needs `unsafe` or a variable in the environment.

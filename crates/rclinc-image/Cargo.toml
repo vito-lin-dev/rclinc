@@ -10,9 +10,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+memmap2.workspace = true
 png.workspace = true
 rclinc-core.workspace = true
 thiserror.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
