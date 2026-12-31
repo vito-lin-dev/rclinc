@@ -7,12 +7,14 @@
 pub mod dib;
 mod fingerprint;
 mod reading;
+mod thumbnail;
 mod writing;
 
 use thiserror::Error;
 
 pub use fingerprint::Fingerprint;
 pub use reading::{Checked, Reader, Row, check, size, trim};
+pub use thumbnail::thumbnail;
 pub use writing::encode;
 
 /// Why something is not an image that can be synchronised.
