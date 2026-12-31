@@ -68,7 +68,10 @@ globalThis.fakes = {
             }
         },
     },
-    Meta: {SelectionType: {SELECTION_PRIMARY: 0, SELECTION_CLIPBOARD: 1}},
+    Meta: {
+        SelectionType: {SELECTION_PRIMARY: 0, SELECTION_CLIPBOARD: 1},
+        SelectionSourceMemory: class {},
+    },
     St: {
         ClipboardType: {PRIMARY: 0, CLIPBOARD: 1},
         Clipboard: {
@@ -271,7 +274,8 @@ function end(format = 'text/plain') {
     shell.ownerChanged(null, SELECTION_CLIPBOARD, null);
     if (format) {
         shell.formats = [format];
-        shell.ownerChanged(null, SELECTION_CLIPBOARD, {});
+        const source = new fakes.Meta.SelectionSourceMemory();
+        shell.ownerChanged(null, SELECTION_CLIPBOARD, source);
     }
 }
 
@@ -295,6 +299,17 @@ test('a program that ends does not copy its text again', () => {
         copy('text')();
         assert.equal(reports().length, index + 2);
     }
+});
+
+test('a program can copy in the moment in which another one ends', () => {
+    startDaemon();
+    copy('old')();
+    for (const format of [null, 'text/plain']) {
+        end(format);
+        copy('new')();
+        assert.deepEqual(reports().at(-1), ['new', false]);
+    }
+    assert.equal(reports().length, 3);
 });
 
 test('a password without its mark is not passed on when its program ends', () => {

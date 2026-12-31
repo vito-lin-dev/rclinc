@@ -126,11 +126,12 @@ export default class RclincExtension extends Extension {
             });
             return;
         }
-        // Unless the program was faster than we were.
-        if (this._endedId && this._isSeen) {
-            this._forgetEnd();
+        // What it puts back is in its own memory. Another program can copy something in the
+        // same moment, and the one before may have been faster than we were.
+        const isPutBack = this._endedId && source instanceof Meta.SelectionSourceMemory;
+        this._forgetEnd();
+        if (isPutBack && this._isSeen)
             return;
-        }
 
         const generation = ++this._generation;
         this._isSeen = true;
