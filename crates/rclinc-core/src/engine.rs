@@ -17,7 +17,7 @@ use crate::{
     HashPrefix, History, Image, ImageInfo, ItemError, LamportClock, LamportTs, Membership,
     MembershipChange, MembershipDigest, MembershipError, Pause, PeerAddr, Record, Refusal,
     Sensitivity, VersionGap, check_local_text,
-    images::{FetchError, MAX_RELAYED_BYTES, Request, Store, Wanted},
+    images::{FetchError, ImageState, MAX_RELAYED_BYTES, Request, Store, Wanted},
     v2::{AppVersion, Capabilities, Content, DeviceKind, Hello, Item, Message},
 };
 
@@ -503,6 +503,30 @@ impl Engine {
     /// The images on this device that belong to an item, for devices that ask for them.
     pub fn stored_images(&self) -> impl Iterator<Item = &Image> {
         self.store.iter()
+    }
+
+    /// Whether images are synchronised here.
+    pub fn syncs_images(&self) -> bool {
+        self.images
+    }
+
+    /// Where an image of the history is.
+    pub fn image_state(&self, hash: ContentHash) -> ImageState {
+        let is_fetched = |wanted: &Wanted| wanted.hash == hash && wanted.request.is_some();
+        if self.store.get(hash).is_some() {
+            ImageState::Here
+        } else if self.wanted.iter().any(is_fetched) {
+            ImageState::Fetching
+        } else if self.sources(hash).is_empty() {
+            ImageState::Unavailable
+        } else {
+            ImageState::Available
+        }
+    }
+
+    /// An image of the history, if it is on this device.
+    pub fn stored_image(&self, hash: ContentHash) -> Option<&Image> {
+        self.store.get(hash)
     }
 
     /// What a connected device has said about itself, once it has.

@@ -40,7 +40,7 @@ pub use history::{Entry, HISTORY_LEN, History, merge_items};
 pub use image::{
     Image, ImageData, ImageFormat, ImageInfo, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
 };
-pub use images::{FetchError, MAX_RELAYED_BYTES, MAX_STORED_BYTES};
+pub use images::{FetchError, ImageState, MAX_RELAYED_BYTES, MAX_STORED_BYTES};
 pub use item::{
     ClipText, ContentHash, HashPrefix, Item, ItemError, MAX_TEXT_BYTES, ParseHashPrefixError,
     Refusal, Sensitivity, check_local_text,

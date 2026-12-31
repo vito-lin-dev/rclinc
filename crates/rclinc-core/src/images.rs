@@ -44,6 +44,19 @@ impl Store {
     }
 }
 
+/// Where the image of an item is, seen from this device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageState {
+    /// On this device.
+    Here,
+    /// On its way from another device.
+    Fetching,
+    /// A connected device should have it.
+    Available,
+    /// No connected device has it.
+    Unavailable,
+}
+
 /// Why an image did not come.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum FetchError {
