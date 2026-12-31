@@ -821,6 +821,9 @@ runs on the CI, still expected the complete log.
 
 - `docs/REPORT-phase7.md` has the results, what was not verified, and what to do next.
 - `docs/VERIFY.md`, part 21, leads through what only a person can try.
+- Run 52959832892, commit `9a9fbf5`: all 16 jobs passed. macOS 613 passed and 16 ignored, Linux 609 and
+  19, Windows 588 and 18, and 39 and 13 for the graphical interface on each. Run 52959832763 with GNOME
+  and Sway passed, too.
 
 ## Where phase 7 stands
 
