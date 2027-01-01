@@ -23,7 +23,7 @@ use rclinc_clipboard::{
 use rclinc_core::{
     ClipText, Command, DeviceId, DeviceName, Direction, HashPrefix, MAX_TEXT_BYTES, PAIR_ALPN,
     PAIRING_WINDOW, PairingCode, Pause, PeerAddr, SYNC_ALPN, Selection, VersionGap,
-    display::harmless, parse_address,
+    display::harmless, parse_address, v2,
 };
 use rclinc_net::{NetConfig, PublicDns};
 use rclinc_update::{Checker, Version};
@@ -300,14 +300,16 @@ enum ServiceCommand {
     },
 }
 
-/// The version of the program and of both protocols, which other devices must share, and the
+/// The version of the program and of the protocols, which other devices must share, and the
 /// commit to tell builds of the same version apart.
 fn version() -> String {
     let alpn = |alpn| String::from_utf8_lossy(alpn);
     format!(
-        "{}\nsynchronisation protocol {}\npairing protocol {}\ncommit {}",
+        "{}\nsynchronisation protocol {}\nsynchronisation protocol {}\npairing protocol {}\n\
+         commit {}",
         env!("CARGO_PKG_VERSION"),
         alpn(SYNC_ALPN),
+        alpn(v2::SYNC_ALPN),
         alpn(PAIR_ALPN),
         rclinc_client::COMMIT,
     )
@@ -1077,6 +1079,7 @@ mod tests {
         let expected = format!(
             "rclinc 0.2.0\n\
              synchronisation protocol rclinc/sync/1\n\
+             synchronisation protocol rclinc/sync/2\n\
              pairing protocol rclinc/pair/1\n\
              commit {commit}\n"
         );
