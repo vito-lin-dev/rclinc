@@ -3206,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rclinc-clipboard",
  "rclinc-core",
@@ -3219,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-clipboard"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "arboard",
  "interprocess",
@@ -3244,7 +3244,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ed25519-dalek",
  "hmac 0.13.0",
@@ -3261,7 +3261,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-daemon"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -3289,7 +3289,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-image"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "memmap2",
  "png",
@@ -3301,7 +3301,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-net"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "iroh",
@@ -3319,7 +3319,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-ui-model"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rclinc-client",
  "rclinc-core",
@@ -3332,7 +3332,7 @@ dependencies = [
 
 [[package]]
 name = "rclinc-update"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "rclinc-update",
  "reqwest",
