@@ -48,6 +48,8 @@ pub struct Node {
     pub clipboard: Option<String>,
     /// Change reports the clipboard has not delivered yet.
     reports: VecDeque<Copied>,
+    /// Whether the clipboard keeps to itself that we wrote an image, as most do.
+    pub is_silent: bool,
     pub events: Vec<Event>,
     pub fetches: VecDeque<Fetch>,
     /// Every message of the first version this device ever sent.
@@ -102,6 +104,7 @@ impl World {
                 saved,
                 clipboard: None,
                 reports: VecDeque::new(),
+                is_silent: false,
                 events: Vec::new(),
                 fetches: VecDeque::new(),
                 sent: Vec::new(),
@@ -340,7 +343,9 @@ impl World {
                 Action::WriteImage(image) => {
                     let width = image.info().width;
                     self.nodes[n].clipboard = Some(format!("image {width}"));
-                    self.nodes[n].reports.push_back(Copied::Picture(image));
+                    if !self.nodes[n].is_silent {
+                        self.nodes[n].reports.push_back(Copied::Picture(image));
+                    }
                 }
                 Action::FetchImage { id, from, hash, .. } => {
                     self.nodes[n].fetches.push_back(Fetch { id, from, hash });

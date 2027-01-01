@@ -14,8 +14,9 @@ use rclinc_clipboard::{
     platform::ControlListener,
 };
 use rclinc_core::{
-    Action, Command, CommandError, DeviceId, DeviceName, Direction, Engine, Event, GroupStatus,
-    Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Selection, Severity, VersionGap,
+    Action, Command, CommandError, ContentHash, DeviceId, DeviceName, Direction, Engine, Event,
+    GroupStatus, Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Selection, Severity,
+    VersionGap,
     v2::{AppVersion, DeviceKind},
 };
 use rclinc_net::{
@@ -199,6 +200,8 @@ impl Daemon {
 /// What comes from the clipboard backend, in the order in which it happened.
 enum FromClipboard {
     Changed(ClipboardChange),
+    /// The image with this hash is there.
+    ImageWritten(ContentHash),
     /// Nothing from before the attempt to resume with this number will come any more.
     Settled(u64),
 }
@@ -291,6 +294,10 @@ impl Running {
                 Some(event) = net_events.recv() => self.on_net_event(event),
                 Some(message) = changes.recv() => match message {
                     FromClipboard::Changed(change) => self.on_clipboard_change(change),
+                    FromClipboard::ImageWritten(hash) => {
+                        let actions = self.engine.handle(Input::ImageWritten(hash));
+                        self.perform(actions)
+                    }
                     FromClipboard::Settled(number) => self.on_settled(number),
                 },
                 () = pause_over(pause), if self.resuming.is_none() => {
@@ -686,8 +693,13 @@ impl Running {
                     }
                 }
                 Action::WriteImage(image) => {
-                    tracing::debug!(hash = ?image.hash(), "writing an image to the clipboard");
-                    if let Err(error) = self.clipboard.write_image(&image) {
+                    let hash = image.hash();
+                    tracing::debug!(?hash, "writing an image to the clipboard");
+                    let to_self = self.to_self.clone();
+                    let written = Box::new(move || {
+                        let _ = to_self.send(FromClipboard::ImageWritten(hash));
+                    });
+                    if let Err(error) = self.clipboard.write_image_then(&image, written) {
                         tracing::warn!("{error}");
                     }
                 }

@@ -6,7 +6,11 @@
 
 use std::{
     io::Read,
-    sync::{Arc, Mutex, PoisonError, mpsc::channel},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+        mpsc::channel,
+    },
     thread,
 };
 
@@ -32,11 +36,18 @@ struct DataControl {
     reports: Arc<Reports>,
     watcher: CancelHandle,
     images: bool,
+    /// How many images were written so far.
+    image_writes: AtomicU64,
+    written: Written,
 }
 
-/// Offered next to our images, so that we recognise them. Only the name matters.
+/// The number of the last image that was written, and what to call once it is offered.
+type Written = Arc<Mutex<Option<(u64, Done)>>>;
+
+/// Offered next to our images, so that we recognise them. Only the name matters. It ends with
+/// the number of the image.
 fn own_mime() -> String {
-    format!("application/x-rclinc-{}", std::process::id())
+    format!("application/x-rclinc-{}-", std::process::id())
 }
 
 pub(crate) fn open(on_change: OnChange, images: bool) -> Result<Box<dyn ClipboardBackend>, String> {
@@ -44,6 +55,8 @@ pub(crate) fn open(on_change: OnChange, images: bool) -> Result<Box<dyn Clipboar
     let shared_health = health.clone();
     let reports = Arc::new(Reports::new(on_change));
     let shared_reports = reports.clone();
+    let written = Written::default();
+    let shared_written = written.clone();
     let (opened, result) = channel();
     let run = move || {
         // Fails if the compositor lacks the protocol. arboard would silently
@@ -56,7 +69,8 @@ pub(crate) fn open(on_change: OnChange, images: bool) -> Result<Box<dyn Clipboar
             }
         };
         let _ = opened.send(Ok(watcher.cancel_handle()));
-        if let Err(problem) = watch(&mut watcher, &shared_reports, images) {
+        let watched = watch(&mut watcher, &shared_reports, images, &shared_written);
+        if let Err(problem) = watched {
             let problem = format!("lost the Wayland compositor: {problem}");
             *shared_health.lock().unwrap_or_else(PoisonError::into_inner) =
                 Health::Degraded(problem);
@@ -77,11 +91,18 @@ pub(crate) fn open(on_change: OnChange, images: bool) -> Result<Box<dyn Clipboar
         reports,
         watcher,
         images,
+        image_writes: AtomicU64::new(0),
+        written,
     }))
 }
 
 /// Reports changes until cancelled.
-fn watch(watcher: &mut Watcher, reports: &Arc<Reports>, images: bool) -> Result<(), String> {
+fn watch(
+    watcher: &mut Watcher,
+    reports: &Arc<Reports>,
+    images: bool,
+    written: &Written,
+) -> Result<(), String> {
     // The first event describes the content present at the start.
     let mut is_baseline = true;
     while let Some(event) = watcher.next_event().map_err(|error| error.to_string())? {
@@ -94,16 +115,31 @@ fn watch(watcher: &mut Watcher, reports: &Arc<Reports>, images: bool) -> Result<
             ..
         } = event
         {
-            report(&mime_types, &mut offer, reports, images);
+            report(&mime_types, &mut offer, reports, images, written);
         }
     }
     Ok(())
 }
 
-fn report(mime_types: &[String], offer: &mut Offer<'_>, reports: &Arc<Reports>, images: bool) {
+fn report(
+    mime_types: &[String],
+    offer: &mut Offer<'_>,
+    reports: &Arc<Reports>,
+    images: bool,
+    written: &Written,
+) {
     // Whatever was on its way has been replaced, also by an image of our own.
     let ticket = reports.begin();
-    if images && mime_types.contains(&own_mime()) {
+    let prefix = own_mime();
+    let own = mime_types
+        .iter()
+        .find_map(|mime| mime.strip_prefix(&prefix));
+    if let Some(number) = own.filter(|_| images) {
+        let mut waiting = written.lock().unwrap_or_else(PoisonError::into_inner);
+        let waiting = waiting.take_if(|(last, _)| number == last.to_string());
+        if let Some((_, written)) = waiting {
+            written();
+        }
         return;
     }
     let offers = |mime: &&str| mime_types.iter().any(|offered| offered == mime);
@@ -194,14 +230,17 @@ impl ClipboardBackend for DataControl {
 
     /// Without arboard, which only takes pixels. The library keeps the bytes in memory and
     /// answers other programs on a thread that ends when somebody copies something else.
-    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+    fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
+        let number = self.image_writes.fetch_add(1, Ordering::Relaxed);
+        // Before the image, or it could be offered before this is known.
+        *self.written.lock().unwrap_or_else(PoisonError::into_inner) = Some((number, written));
         let source = |bytes: &[u8], mime: String| MimeSource {
             source: Source::Bytes(bytes.into()),
             mime_type: MimeType::Specific(mime),
         };
         let sources = vec![
             source(image.data().as_bytes(), PNG_MIME.to_owned()),
-            source(b"", own_mime()),
+            source(b"", format!("{}{number}", own_mime())),
         ];
         Options::new()
             .copy_multi(sources)

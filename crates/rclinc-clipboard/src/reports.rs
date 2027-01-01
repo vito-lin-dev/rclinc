@@ -51,6 +51,18 @@ impl Reports {
         }
     }
 
+    /// Our own content has just replaced whatever was there. Returns whether that is certain
+    /// to be the last thing that happened: nothing may have begun since `before`. Then nothing
+    /// older will be reported any more.
+    pub(crate) fn overtake(&self, before: Ticket) -> bool {
+        let mut latest = self.latest();
+        let is_last = before.0 == *latest;
+        if is_last {
+            *latest += 1;
+        }
+        is_last
+    }
+
     /// Nothing that has begun up to now will be reported any more.
     pub(crate) fn settle(&self) {
         self.begin();
@@ -93,5 +105,29 @@ mod tests {
 
         let reports: Vec<_> = reports.try_iter().collect();
         assert_eq!(reports, ["in time", "newer", "afterwards"]);
+    }
+
+    #[test]
+    fn invariant_s28_what_our_image_has_replaced_is_not_reported() {
+        let (sender, reports) = channel();
+        let clipboard = Reports::new(Arc::new(move |change: ClipboardChange| {
+            let _ = sender.send(change.text.as_str().to_owned());
+        }));
+        let change = |text: &str| ClipboardChange {
+            text: ClipText::new(text),
+            image: None,
+            sensitivity: Sensitivity::NotSensitive,
+        };
+        let replaced = clipboard.begin();
+        let before = clipboard.current();
+        assert!(clipboard.overtake(before));
+        clipboard.finish(replaced, change("replaced"));
+
+        // This may have been before our image or after it.
+        let before = clipboard.current();
+        let unclear = clipboard.begin();
+        assert!(!clipboard.overtake(before));
+        clipboard.finish(unclear, change("unclear"));
+        assert_eq!(reports.try_iter().collect::<Vec<_>>(), ["unclear"]);
     }
 }

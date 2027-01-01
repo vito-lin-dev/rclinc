@@ -83,7 +83,7 @@ const EXCLUDE_FORMAT: &str = "ExcludeClipboardContentFromMonitorProcessing";
 /// What the thread is asked to do.
 enum Job {
     Write(ClipText),
-    WriteImage(Image),
+    WriteImage(Image, Done),
     /// Call this. The request comes after the messages about earlier changes.
     Settle(Done),
 }
@@ -151,8 +151,9 @@ impl ClipboardBackend for WindowsClipboard {
         self.images
     }
 
-    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
-        if self.queue.send(Job::WriteImage(image.clone())).is_ok() && self.wake() {
+    fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
+        let job = Job::WriteImage(image.clone(), written);
+        if self.queue.send(job).is_ok() && self.wake() {
             Ok(())
         } else {
             Err(WriteError("the clipboard thread has ended".to_owned()))
@@ -430,7 +431,14 @@ impl Listener {
             loop {
                 match incoming.try_recv() {
                     Ok(Job::Write(text)) => set_health(self.write(&text).err()),
-                    Ok(Job::WriteImage(image)) => set_health(self.write_image(&image).err()),
+                    Ok(Job::WriteImage(image, written)) => {
+                        let problem = self.write_image(&image).err();
+                        // Whatever is read from now on was read after that.
+                        if problem.is_none() {
+                            written();
+                        }
+                        set_health(problem);
+                    }
                     Ok(Job::Settle(done)) => done(),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return,

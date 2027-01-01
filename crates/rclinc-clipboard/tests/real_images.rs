@@ -372,6 +372,27 @@ fn invariant_s28_our_own_image_is_not_reported_but_that_of_others_is() {
     clipboard.nothing_until("RCLINC_TEST_MARKER_after our image");
 }
 
+/// Otherwise, the next copy of an older image would be taken for a late report about our own write.
+// Ignored: needs a graphical session and overwrites the real clipboard.
+#[test]
+#[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]
+fn invariant_s28_it_is_known_when_our_own_image_is_there() {
+    let Some(clipboard) = real_clipboard() else {
+        return;
+    };
+    for number in 6..9 {
+        let png = picture(number);
+        let checked = rclinc_image::check(png.as_bytes()).unwrap();
+        let image = Image::png(checked.width, checked.height, png);
+        let (sender, told) = channel();
+        let written = Box::new(move || sender.send(()).unwrap());
+        clipboard.backend.write_image_then(&image, written).unwrap();
+        told.recv_timeout(PATIENCE).unwrap();
+    }
+    clipboard.copy_image(&picture(6), ImageKind::Png, Marking::None, None);
+    assert_eq!(clipboard.next_image().1, fingerprint(&picture(6)));
+}
+
 // Ignored: needs a graphical session and overwrites the real clipboard.
 #[test]
 #[ignore = "touches the real clipboard; set RCLINC_REAL_CLIPBOARD=1"]

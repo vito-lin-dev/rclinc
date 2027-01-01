@@ -408,6 +408,56 @@ fn invariant_s28_an_image_can_be_reported_more_than_once() {
     assert_eq!(world.history(0), ["image 30", "other", "text"]);
 }
 
+/// A report about an older write may still be on its way until the newer image is there.
+#[test]
+fn invariant_s28_a_late_report_about_an_older_image_is_no_copy() {
+    for is_written in [false, true] {
+        let mut world = new(2);
+        // Nothing is reported on its own here.
+        world.nodes[1].is_silent = true;
+        for number in [1, 2] {
+            world.copy_image(0, number);
+            world.settle();
+        }
+        assert_eq!(world.history(1), ["image 2", "image 1"]);
+        if is_written {
+            world.input(1, Input::ImageWritten(image(2).hash()));
+        }
+        let sensitivity = Sensitivity::NotSensitive;
+        let image = image(1);
+        world.input(1, Input::ImageCopied { image, sensitivity });
+        world.settle();
+        let expected = match is_written {
+            false => ["image 2", "image 1"],
+            true => ["image 1", "image 2"],
+        };
+        assert_eq!(world.history(0), expected);
+        assert_eq!(world.history(1), expected);
+    }
+}
+
+/// Also if the same image was written twice, a report about it settles nothing that is newer.
+#[test]
+fn invariant_s28_our_own_image_stays_ours_once_it_is_there() {
+    let mut world = new(2);
+    world.nodes[1].is_silent = true;
+    for number in [1, 2, 1] {
+        world.copy_image(0, number);
+        world.settle();
+    }
+    for number in [1, 2, 1] {
+        world.input(1, Input::ImageWritten(image(number).hash()));
+    }
+    for _ in 0..3 {
+        let sensitivity = Sensitivity::NotSensitive;
+        let image = image(1);
+        world.input(1, Input::ImageCopied { image, sensitivity });
+    }
+    world.settle();
+    assert_eq!(world.history(0), ["image 1", "image 2"]);
+    assert_eq!(world.sent_items(1), 0);
+}
+
 #[test]
 fn an_image_that_was_too_large_to_read_is_mentioned() {
     let mut world = new(1);

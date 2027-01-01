@@ -156,7 +156,13 @@ pub trait ClipboardBackend: Send {
     }
 
     /// Puts an image into the clipboard, like [`ClipboardBackend::write`].
-    fn write_image(&self, _image: &Image) -> Result<(), WriteError> {
+    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+        self.write_image_then(image, Box::new(|| {}))
+    }
+
+    /// The same, and calls `written` as soon as the image is there: whatever is reported
+    /// afterwards was copied after that. Without that certainty, `written` is never called.
+    fn write_image_then(&self, _image: &Image, _written: Done) -> Result<(), WriteError> {
         Err(WriteError("it does not take images".to_owned()))
     }
 

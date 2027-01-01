@@ -11,6 +11,7 @@
 
 use std::{
     cmp::Ordering,
+    fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
@@ -25,7 +26,7 @@ use tokio::{
 use zbus::{fdo, message::Header};
 
 use crate::{
-    ClipboardChange, CopiedImage, Extension, Health,
+    ClipboardChange, CopiedImage, Done, Extension, Health,
     reports::{Reports, Ticket},
 };
 
@@ -85,11 +86,23 @@ enum Content {
 }
 
 /// What the writer has to do.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 enum Job {
     Write(Content),
+    /// The same for an image, and somebody wants to know when it is there.
+    WriteImage(Image, Written),
     /// The extension has just been loaded and knows nothing yet.
     Greet,
+}
+
+/// What to call once an image is in the clipboard.
+struct Written(Done);
+
+impl fmt::Debug for Written {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Written")
+    }
 }
 
 /// State shared by the D-Bus service, the writer and the backend handle.
@@ -258,12 +271,16 @@ async fn write_contents(
     while let Some(job) = jobs.recv().await {
         let mut greets = false;
         let mut write = None;
+        let mut tell = None;
         let mut next = Some(job);
         while let Some(job) = next {
             match job {
                 Job::Greet => greets = true,
                 // Only the newest content matters.
-                Job::Write(content) => write = Some(content),
+                Job::Write(content) => (write, tell) = (Some(content), None),
+                Job::WriteImage(image, written) => {
+                    (write, tell) = (Some(Content::Image(image)), Some(written));
+                }
             }
             next = jobs.try_recv().ok();
         }
@@ -287,6 +304,13 @@ async fn write_contents(
             Ok(Err(error)) => Some(format!("the GNOME Shell extension failed: {error}")),
             Err(_) => Some("the GNOME Shell extension does not answer".to_owned()),
         };
+        // The extension forgets what it was reading as soon as it writes an image.
+        if problem.is_none()
+            && let Some(Written(written)) = tell
+            && shared.reports.overtake(before)
+        {
+            written();
+        }
         *lock(&shared.health) = match problem {
             None => lock(&shared.usual_health).clone(),
             Some(problem) => {
@@ -317,7 +341,7 @@ mod session {
     use zbus::fdo::{DBusProxy, RequestNameFlags};
 
     use super::*;
-    use crate::{BackendStatus, ClipboardBackend, Done, OnChange, WriteError};
+    use crate::{BackendStatus, ClipboardBackend, OnChange, WriteError};
 
     /// How long the extension may take to answer.
     const PATIENCE: Duration = Duration::from_secs(5);
@@ -333,24 +357,24 @@ mod session {
     }
 
     impl Gnome {
-        fn write(&self, content: Content) -> Result<(), WriteError> {
+        fn send(&self, job: Job) -> Result<(), WriteError> {
             self.jobs
-                .send(Job::Write(content))
+                .send(job)
                 .map_err(|_| WriteError("the D-Bus thread has ended".to_owned()))
         }
     }
 
     impl ClipboardBackend for Gnome {
         fn write(&self, text: &ClipText) -> Result<(), WriteError> {
-            self.write(Content::Text(text.clone()))
+            self.send(Job::Write(Content::Text(text.clone())))
         }
 
         fn handles_images(&self) -> bool {
             *lock(&self.shared.images)
         }
 
-        fn write_image(&self, image: &Image) -> Result<(), WriteError> {
-            self.write(Content::Image(image.clone()))
+        fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
+            self.send(Job::WriteImage(image.clone(), Written(written)))
         }
 
         fn settle(&self, done: Done) {
@@ -758,6 +782,46 @@ mod tests {
         async fn report_images(&self, wanted: bool) {
             self.take(Written::ReportImages(wanted)).await;
         }
+    }
+
+    /// Only to compare jobs of other kinds.
+    impl PartialEq for super::Written {
+        fn eq(&self, _: &Self) -> bool {
+            false
+        }
+    }
+    impl Eq for super::Written {}
+
+    #[tokio::test]
+    async fn invariant_s28_an_image_is_there_once_the_extension_says_so() {
+        let (written, mut arrived) = unbounded_channel();
+        let extension = FakeExtension {
+            written,
+            answers: Arc::new(Mutex::new(true)),
+        };
+        let path = "/org/gnome/Shell/Extensions/Rclinc";
+        let (_server, client) = connected(path, extension).await;
+        let proxy = ExtensionProxy::new(&client).await.unwrap();
+        let (jobs, incoming) = unbounded_channel();
+        let (shared, changes) = shared(jobs.downgrade());
+        let (_service, shell) = connected(PATH, Service(shared.clone())).await;
+        // Another program had copied something, which has not arrived yet.
+        call(&shell, Some(SHELL), "ClipboardChanging", &()).await;
+        let (sender, told) = channel();
+        for number in [1, 2] {
+            let sender = sender.clone();
+            let tell = move || sender.send(number).unwrap();
+            let job = Job::WriteImage(image(), super::Written(Box::new(tell)));
+            jobs.send(job).unwrap();
+        }
+        drop(jobs);
+        write_contents(proxy, incoming, &shared, Duration::from_secs(10)).await;
+        assert!(matches!(arrived.recv().await, Some(Written::Image(_))));
+        // The second one has replaced the first one before that got anywhere.
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [2]);
+        let body = ("from before", false);
+        call(&shell, Some(SHELL), "ClipboardChanged", &body).await;
+        assert!(changes.try_recv().is_err());
     }
 
     fn text(text: &str) -> Content {

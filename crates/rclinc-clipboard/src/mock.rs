@@ -1,6 +1,9 @@
 //! An in-memory clipboard for tests.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{
+    Arc, Mutex, MutexGuard, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use rclinc_core::{ClipText, ContentHash, Image, ImageData, Sensitivity};
 use tokio::sync::watch;
@@ -27,6 +30,8 @@ struct Shared {
     /// Reported when the backend catches up.
     unnoticed: Mutex<Option<ClipboardChange>>,
     problem: Mutex<Option<String>>,
+    /// Whether the images that the daemon writes are not reported.
+    knows_own_images: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -109,6 +114,12 @@ impl MockClipboard {
         let _ = image.wait_for(arrived).await;
     }
 
+    /// From now on the backend does not report the images it wrote itself, like those of real
+    /// platforms.
+    pub fn know_own_images(&self) {
+        self.0.knows_own_images.store(true, Ordering::Relaxed);
+    }
+
     /// From now on the backend says that it works only partially.
     pub fn degrade(&self, reason: &str) {
         *lock(&self.0.problem) = Some(reason.to_owned());
@@ -163,10 +174,16 @@ impl ClipboardBackend for MockClipboard {
         true
     }
 
-    /// Unlike a real platform, this one always reports it.
-    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+    /// Unlike a real platform, this one reports it unless told otherwise.
+    fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
         lock(&self.0.image_writes).push(image.clone());
-        self.copy_image(image.data().clone(), Sensitivity::NotSensitive);
+        written();
+        if self.0.knows_own_images.load(Ordering::Relaxed) {
+            self.0.content.send_replace(None);
+            self.0.image.send_replace(Some(image.clone()));
+        } else {
+            self.copy_image(image.data().clone(), Sensitivity::NotSensitive);
+        }
         Ok(())
     }
 

@@ -82,6 +82,9 @@ pub enum Input {
         /// What the backend knows about its sensitivity.
         sensitivity: Sensitivity,
     },
+    /// The image that [`Action::WriteImage`] asked for is in the clipboard. Whatever is reported
+    /// after this was copied after that.
+    ImageWritten(ContentHash),
     /// A connection to a device is ready for messages of the first version.
     PeerConnected(DeviceId),
     /// A connection to a device is ready for messages of the second version.
@@ -635,6 +638,7 @@ impl Engine {
             Input::LargeImageCopied { sensitivity } => {
                 self.on_image_copied(None, sensitivity, &mut out);
             }
+            Input::ImageWritten(hash) => self.on_image_written(hash),
             Input::PeerConnected(peer) => self.on_connected(peer, Wire::First, &mut out),
             Input::PeerConnectedV2(peer) => self.on_connected(peer, Wire::Second, &mut out),
             Input::PeerDisconnected(peer) => {
@@ -913,6 +917,15 @@ impl Engine {
                 // Forgotten again right away if it did not become an item.
                 self.store.insert(image.clone());
             }
+        }
+    }
+
+    /// No report about an older write can come any more. Backends rarely report our own images, so
+    /// these writes would stay here, and the next copy of such an image would be taken for the
+    /// report.
+    fn on_image_written(&mut self, hash: ContentHash) {
+        if let Some(index) = self.pending_writes.iter().position(|write| *write == hash) {
+            self.pending_writes.drain(..index);
         }
     }
 

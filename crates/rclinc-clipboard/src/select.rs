@@ -82,8 +82,8 @@ impl ClipboardBackend for Fallback {
         self.backend.handles_images()
     }
 
-    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
-        self.backend.write_image(image)
+    fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
+        self.backend.write_image_then(image, written)
     }
 
     fn settle(&self, done: Done) {

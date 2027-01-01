@@ -87,6 +87,33 @@ async fn invariant_s28_an_image_reaches_the_other_clipboard_once() {
     }
 }
 
+/// Real clipboards do not report what the daemon wrote, so nothing but the next write tells that
+/// the one before is over.
+#[tokio::test]
+async fn an_earlier_of_two_images_can_be_copied_again_at_once() {
+    let lookup = MemoryLookup::new();
+    let (a, b) = tokio::join!(device(&lookup), device(&lookup));
+    b.clipboard.know_own_images();
+    a.command(Command::Init { name: None }).await;
+    pair_manually(&a, &b, "b").await;
+    let (first, second) = (png(30, 20, 1, false), png(30, 20, 2, false));
+    for picture in [&first, &second] {
+        a.clipboard.copy_image(picture.clone(), OPEN);
+        let arrived = b.clipboard.wait_for_image(hash(picture));
+        timeout(PATIENCE, arrived).await.unwrap();
+    }
+
+    // Somebody copies the first one there, as a file with other bytes.
+    b.clipboard.copy_image(png(30, 20, 1, true), OPEN);
+    let arrived = a.clipboard.wait_for_image(hash(&first));
+    timeout(PATIENCE, arrived).await.unwrap();
+    for device in [&a, &b] {
+        let history = device.history().await;
+        assert_eq!(texts(&history), [None, None]);
+        assert_eq!(history[0].hash, hash(&first).short());
+    }
+}
+
 #[tokio::test]
 async fn sensitive_large_and_broken_images_stay_here() {
     let lookup = MemoryLookup::new();

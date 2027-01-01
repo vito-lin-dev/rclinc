@@ -46,7 +46,7 @@ pub(crate) trait Platform {
 /// What the thread is asked to do between its checks.
 enum Job {
     Write(ClipText),
-    WriteImage(Image),
+    WriteImage(Image, Done),
     /// Check right now, then call this.
     Settle(Done),
 }
@@ -94,7 +94,13 @@ pub(crate) fn start<P: Platform>(
             let mut done = None;
             match incoming.recv_timeout(interval) {
                 Ok(Job::Write(text)) => write_problem = platform.write(&text).err(),
-                Ok(Job::WriteImage(image)) => write_problem = platform.write_image(&image).err(),
+                Ok(Job::WriteImage(image, written)) => {
+                    write_problem = platform.write_image(&image).err();
+                    // Whatever is read from now on was read after that.
+                    if write_problem.is_none() {
+                        written();
+                    }
+                }
                 Ok(Job::Settle(call)) => done = Some(call),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -145,9 +151,9 @@ impl ClipboardBackend for WorkerBackend {
         self.handles_images
     }
 
-    fn write_image(&self, image: &Image) -> Result<(), WriteError> {
+    fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
         self.jobs
-            .send(Job::WriteImage(image.clone()))
+            .send(Job::WriteImage(image.clone(), written))
             .map_err(|_| WriteError("the clipboard thread has ended".to_owned()))
     }
 
