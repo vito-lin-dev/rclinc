@@ -9,7 +9,7 @@ use std::{
 };
 
 use rclinc_client::ExtensionReport as Extension;
-use rclinc_clipboard::platform::Firewall;
+use rclinc_clipboard::{extension::Condition, platform::Firewall};
 use rclinc_core::{DeviceId, Direction, VersionGap};
 use rclinc_net::{NetConfig, RelayChoice};
 
@@ -65,6 +65,9 @@ pub(crate) struct Facts {
     pub(crate) control_private: Result<Option<bool>, String>,
     pub(crate) config: Result<Config, String>,
     pub(crate) firewall: Firewall,
+    /// How things are with the extension for GNOME Shell, if the daemon needs it and that can
+    /// be found out.
+    pub(crate) extension: Option<Condition>,
 }
 
 /// Says things in words, on request without what identifies somebody.
@@ -224,7 +227,7 @@ pub(crate) fn examine(facts: &Facts, words: &mut Words) -> Vec<Finding> {
     findings.push(check_settings(facts, words));
     if let DaemonFacts::Running(daemon) = &facts.daemon {
         findings.push(check_clipboard(&daemon.status, words));
-        findings.extend(check_extension(daemon));
+        findings.extend(check_extension(daemon, facts.extension.as_ref(), words));
         findings.push(check_sync(&daemon.status));
         findings.push(check_network(daemon, words));
         findings.push(check_dns(daemon));
@@ -441,7 +444,25 @@ fn check_clipboard(status: &StatusReport, words: &mut Words) -> Finding {
     }
 }
 
-fn check_extension(daemon: &Diagnosis) -> Option<Finding> {
+/// Whether the daemon wants the extension for GNOME Shell, going by what it says.
+pub(crate) fn needs_extension(daemon: &DaemonFacts) -> bool {
+    let DaemonFacts::Running(daemon) = daemon else {
+        return false;
+    };
+    let clipboard = daemon.status.clipboard.as_ref();
+    let reason = clipboard.and_then(|clipboard| clipboard.degraded.as_ref());
+    // Without it, the daemon uses another clipboard and says so.
+    daemon.extension.is_some() || reason.is_some_and(|reason| reason.starts_with("gnome: "))
+}
+
+fn check_extension(
+    daemon: &Diagnosis,
+    condition: Option<&Condition>,
+    words: &mut Words,
+) -> Option<Finding> {
+    if let Some(finding) = condition.and_then(|condition| explain_extension(condition, words)) {
+        return Some(finding);
+    }
     let update = "Install the extension that belongs to this version, then log out and in again.";
     let clipboard = daemon.status.clipboard.as_ref()?;
     Some(match daemon.extension? {
@@ -462,6 +483,90 @@ fn check_extension(daemon: &Diagnosis) -> Option<Finding> {
             "Update rclinc.",
         ),
     })
+}
+
+/// Tells which of several similar problems it is. `None` if it works, as far as GNOME Shell
+/// knows.
+fn explain_extension(condition: &Condition, words: &mut Words) -> Option<Finding> {
+    let mut show = |path: &Path| words.text(&path.display().to_string());
+    let login = "Log out and in again.";
+    let (text, advice) = match condition {
+        Condition::Works => return None,
+        Condition::NeedsLogin { path } => (
+            format!(
+                "GNOME does not use the extension in {} yet, which it only looks for at login",
+                show(path)
+            ),
+            login.to_owned(),
+        ),
+        Condition::Covered {
+            path,
+            obstacle: None,
+        } => (
+            format!(
+                "an old copy of the extension in {} is used instead of the new one",
+                show(path)
+            ),
+            "Remove it with the button in \"Check\" of the app, or remove that directory \
+             yourself. Then log out and in again; without removing it, that does not help."
+                .to_owned(),
+        ),
+        Condition::Covered {
+            path,
+            obstacle: Some(obstacle),
+        } => (
+            format!(
+                "an old copy of the extension in {} is used instead of the new one",
+                show(path)
+            ),
+            format!(
+                "rclinc does not remove it, because {obstacle}. Move it somewhere else yourself. \
+                 Then log out and in again; without moving it, that does not help."
+            ),
+        ),
+        Condition::Off { path, all } => (
+            match all {
+                true => format!(
+                    "the extension in {} does not run, because all extensions are turned off",
+                    show(path)
+                ),
+                false => format!("the extension in {} is turned off", show(path)),
+            },
+            format!(
+                "Turn it on with the button in \"Check\" of the app, or with {}`gnome-extensions \
+                 enable rclinc@localhost`.",
+                match all {
+                    true => "`gsettings set org.gnome.shell disable-user-extensions false` and ",
+                    false => "",
+                }
+            ),
+        ),
+        Condition::Missing { old } => (
+            match old {
+                Some(path) => format!(
+                    "the extension in {} is too old, and there is no other one",
+                    show(path)
+                ),
+                None => "the GNOME Shell extension is not installed".to_owned(),
+            },
+            "The package of the app for your system contains it. Without a package, see \
+             gnome-extension/README.md. Then log out and in again."
+                .to_owned(),
+        ),
+        Condition::Fails { path, reason } => (
+            format!(
+                "the extension in {} is turned on, but does not work: {}",
+                show(path),
+                words.text(reason)
+            ),
+            "Unlock the screen. If that does not help, log out and in again.".to_owned(),
+        ),
+    };
+    let level = match condition {
+        Condition::NeedsLogin { .. } | Condition::Covered { .. } => warn,
+        _ => fail,
+    };
+    Some(level("extension", text, advice))
 }
 
 fn check_sync(status: &StatusReport) -> Finding {
@@ -695,7 +800,7 @@ impl Level {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{path::PathBuf, time::Duration};
 
     use rclinc_core::{DeviceName, Pause};
 
@@ -781,6 +886,7 @@ mod tests {
             control_private: Ok(Some(true)),
             config: Ok(Config::default()),
             firewall: Firewall::Off,
+            extension: None,
         }
     }
 
@@ -983,6 +1089,121 @@ mod tests {
             clipboard.degraded = Some("no answer".to_owned());
         });
         expect(&silent, "extension", Fail, "does not answer");
+    }
+
+    #[test]
+    fn it_is_told_why_the_extension_does_not_work_and_where_it_is() {
+        use rclinc_clipboard::extension::Obstacle;
+        let at = |directory: &str| PathBuf::from(format!("{directory}/rclinc@localhost"));
+        let home = format!("{HOME}/.local/share/gnome-shell/extensions");
+        let (old, new) = (at(&home), at("/usr/share/gnome-shell/extensions"));
+        let covered = |obstacle| Condition::Covered {
+            path: old.clone(),
+            obstacle,
+        };
+        let off = |all| Condition::Off {
+            path: new.clone(),
+            all,
+        };
+        let failing = Condition::Fails {
+            path: new.clone(),
+            reason: "TypeError".to_owned(),
+        };
+        let (of_user, of_system) = (Some(&old), Some(&new));
+        for (condition, level, path, parts) in [
+            (
+                Condition::NeedsLogin { path: new.clone() },
+                Warn,
+                of_system,
+                &["only looks for at login", "Log out and in again"][..],
+            ),
+            (
+                covered(None),
+                Warn,
+                of_user,
+                &["instead of the new one", "Remove it", "does not help"],
+            ),
+            (
+                covered(Some(Obstacle::Link)),
+                Warn,
+                of_user,
+                &["instead of the new one", "does not remove it", "link"],
+            ),
+            (
+                off(false),
+                Fail,
+                of_system,
+                &["is turned off", "gnome-extensions enable"],
+            ),
+            (
+                off(true),
+                Fail,
+                of_system,
+                &["all extensions", "disable-user-extensions"],
+            ),
+            (
+                Condition::Missing { old: None },
+                Fail,
+                None,
+                &["not installed"],
+            ),
+            (
+                Condition::Missing {
+                    old: Some(old.clone()),
+                },
+                Fail,
+                of_user,
+                &["too old"],
+            ),
+            (failing, Fail, of_system, &["does not work: TypeError"]),
+        ] {
+            // What the daemon says differs: the last one it has met, or another clipboard.
+            let silent = running(|daemon| {
+                let clipboard = daemon.status.clipboard.as_mut().unwrap();
+                clipboard.degraded = Some("gnome: not running".to_owned());
+                daemon.extension = None;
+            });
+            let older = running(|daemon| daemon.extension = Some(Extension::Older));
+            for facts in [silent, older] {
+                assert!(needs_extension(&facts.daemon));
+                let facts = Facts {
+                    extension: Some(condition.clone()),
+                    ..facts
+                };
+                let (levels, text) = look(&facts, "extension");
+                assert_eq!(levels, [level], "{text}");
+                for part in parts {
+                    assert!(text.contains(part), "{part}: {text}");
+                }
+                if let Some(path) = path {
+                    assert!(text.contains(&path.display().to_string()), "{text}");
+                }
+                let mut words = Words::new(true, Some(Path::new(HOME)));
+                let text = format(&examine(&facts, &mut words));
+                assert!(!text.contains(HOME), "{text}");
+            }
+        }
+        // It works, so what the daemon says counts.
+        let works = Facts {
+            extension: Some(Condition::Works),
+            ..running(|daemon| daemon.extension = Some(Extension::Fits))
+        };
+        expect(&works, "extension", Good, "fits");
+    }
+
+    #[test]
+    fn other_clipboards_need_no_extension() {
+        let with = |degraded: Option<&str>| {
+            running(|daemon| {
+                let clipboard = daemon.status.clipboard.as_mut().unwrap();
+                clipboard.degraded = degraded.map(str::to_owned);
+                daemon.extension = None;
+            })
+        };
+        for degraded in [None, Some("data-control: no protocol")] {
+            assert!(!needs_extension(&with(degraded).daemon));
+        }
+        assert!(!needs_extension(&DaemonFacts::NotRunning));
     }
 
     #[test]

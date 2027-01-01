@@ -16,6 +16,7 @@ use anyhow::{Context, anyhow, bail};
 use clap::{Parser, Subcommand};
 use rclinc_client::{Client, ClientError};
 use rclinc_clipboard::{
+    extension,
     notify::{self, Notice},
     platform,
     service::LOG_FILE,
@@ -495,9 +496,14 @@ async fn diagnose(data_dir: &Path, json: bool, redact: bool) -> anyhow::Result<(
         DaemonFacts::NotRunning => Ok(None),
         _ => platform::control_is_private(data_dir).map(Some),
     };
+    let extension = match doctor::needs_extension(&daemon) {
+        true => extension::look().await.ok(),
+        false => None,
+    };
     let facts = Facts {
         version: rclinc_client::VERSION,
         daemon,
+        extension,
         at_login: service::at_login(data_dir).ok(),
         key_private: DataDir::key_is_private(data_dir).map_err(|error| error.to_string()),
         identity: DataDir::check_identity(data_dir).map_err(|error| format!("{error:#}")),
