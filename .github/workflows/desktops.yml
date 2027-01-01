@@ -25,6 +25,10 @@ jobs:
             packages: gnome-shell xwayland xclip libglib2.0-bin
     steps:
       - uses: actions/checkout@v6
+      # Its extension for GNOME is the old one in the tests of an update.
+      - name: Get version 0.1.1
+        if: matrix.desktop == 'gnome'
+        run: git fetch --depth=1 origin refs/tags/v0.1.1:refs/tags/v0.1.1
       - name: Install the desktop
         run: |
           sudo apt-get update
@@ -32,7 +36,7 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
       - name: Build
-        run: cargo test -p rclinc-clipboard --test real_clipboard --test real_images --locked --no-run
+        run: cargo test -p rclinc-clipboard --test real_clipboard --test real_images --test real_extension --locked --no-run
       - name: Real clipboard
         env:
           RCLINC_REAL_CLIPBOARD: 1
@@ -48,3 +52,8 @@ jobs:
           scripts/on-desktop.sh ${{ matrix.desktop }}
           cargo test -p rclinc-clipboard --test real_clipboard --locked -- --ignored --nocapture
           --skip formats_stay_hidden
+      - name: Update of the extension
+        if: ${{ !cancelled() && matrix.desktop == 'gnome' }}
+        run: >
+          scripts/on-desktop.sh gnome-logins
+          cargo test -p rclinc-clipboard --test real_extension --locked
