@@ -842,3 +842,33 @@ Known problems:
   happens the first time: it is taken for a late report of our own write.
 - On GNOME, if a program ends in the same moment in which another one copies something, GNOME itself
   may put back what the first one had. rclinc then shares what is in the clipboard.
+
+# Version 0.2.1
+
+Corrections after the owner had used 0.2.0 on a Mac and on Ubuntu with GNOME 46. The report is
+`docs/REPORT-0.2.1.md`.
+
+- **GNOME extension:** the update to 0.2.0 did not help where an old copy in the home directory was used
+  instead of the new one. The app, the first setup and `rclinc doctor` now tell the cases apart, and the
+  app can remove that copy, turn the extension on and ask the system to log out.
+- **Copying the first of two images again** had no effect the first time. Corrected: the clipboards now
+  say when an image of ours is there.
+- `rclinc --version` names `rclinc/sync/2` as well. The owner agreed to change the test of these lines.
+- `rclinc copy` already waited for images in 0.2.0. It has tests now.
+- The tests with older versions use 0.1.1 and 0.2.0.
+- `scripts/on-desktop.sh gnome-logins` lets one made-up user log in six times to a real GNOME Shell 46.
+  Run 53152036391, commit `9bb5f66`: both jobs passed in the first attempt.
+  Run 53152036654 of the same commit: all 17 jobs passed in the first attempt. macOS 654 passed and 18
+  ignored, Linux 650 and 27, Windows 610 and 20, and 38 and 13 for the graphical interface on each.
+
+Known problems:
+
+- Nobody has used the new buttons on a computer with a screen. The dialog of GNOME for logging out is
+  unconfirmed, because the CI has no session that could end.
+- It is unconfirmed whether each image makes only one entry under "Recent" on real computers, and how
+  browsers, office programs, photos as JPEG, transparent and large images behave. See part 21 of
+  `docs/VERIFY.md`.
+- On GNOME, if another program offers an older image of ours again in the same moment in which a newer
+  one arrives, that could be taken for a late report. This has not been seen.
+- On GNOME, if a program ends in the same moment in which another one copies something, GNOME itself
+  may put back what the first one had. rclinc then shares what is in the clipboard.

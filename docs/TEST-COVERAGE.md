@@ -6,15 +6,15 @@
 
 ## 數量
 
-CI 執行編號 52967288748（commit `285852f`），「Tests」步驟：
+CI 執行編號 53152036654（commit `9bb5f66`），「Tests」步驟：
 
 | 平台 | 執行 | 預設忽略 | 合計 |
 | --- | --- | --- | --- |
-| macOS | 615 | 16 | 631 |
-| Linux | 611 | 19 | 630 |
-| Windows | 590 | 18 | 608 |
+| macOS | 654 | 18 | 672 |
+| Linux | 650 | 27 | 677 |
+| Windows | 610 | 20 | 630 |
 
-三個平台合起來有 643 項不同的測試，600 項在每個平台都存在，其餘 43 項如下。
+三個平台合起來有 690 項不同的測試，622 項在每個平台都存在，其餘 68 項如下。
 
 **沒有任何測試連到真正的 GitHub。** 查詢新版本的測試使用本機的假伺服器，它的位址只能由測試程式指定，不是使用者可以設定的選項。
 
@@ -29,12 +29,13 @@ CI 執行編號 52967288748（commit `285852f`），「Tests」步驟：
 | `macos::tests::an_image_only_counts_without_a_text_or_a_file`、`macos::tests::a_converted_image_looks_the_same` | 同上 |
 | `notify::macos::tests::invariant_s19_applescript_gets_the_texts_unchanged` | 執行 macOS 的 `osascript`，只讓它傳回參數，不顯示通知 |
 
-### 只在 Linux（4 項）
+### 只在 Linux（10 項）
 
 | 測試 | 原因 |
 | --- | --- |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 只有 X11 會發生。在 CI 的「Real clipboard」步驟執行 |
 | `a_password_stays_sensitive_after_its_program_has_ended` | GNOME 會在程式結束後保留它的文字。在 CI 的「Real clipboard」步驟與 `Desktops` 執行 |
+| `login_1_without_any_extension` 到 `login_6_after_the_update`（6 項） | 更新 GNOME 擴充套件的過程，需要真正的 GNOME Shell。每一項是同一個測試用使用者的一次登入，在 CI 的 `Desktops` 以暫存的家目錄執行 |
 | `linux::tests::a_text_goes_before_an_image_and_files_are_neither` | 依格式的名稱判斷，只有 Linux 的後端使用 |
 | `notify::desktop::tests::a_notice_travels_over_the_session_bus` | 需要真正的 D-Bus。在 CI 的「Notifications」步驟執行 |
 
@@ -51,10 +52,12 @@ CI 執行編號 52967288748（commit `285852f`），「Tests」步驟：
 | `platform::windows::tests::invariant_s11_control_pipe_is_private` | 同上 |
 | `platform::windows::tests::the_own_user_can_connect_and_nobody_can_take_the_name` | 同上 |
 
-### 在 macOS 與 Linux，不在 Windows（26 項）
+### 在 macOS 與 Linux，不在 Windows（45 項）
 
 | 測試 | 原因 |
 | --- | --- |
+| `extension::files::tests` 的 9 項 | 磁碟上的 GNOME 擴充套件：先使用哪一份、哪一份不得移除。使用暫存目錄；符號連結在 Windows 上需要特別的權限 |
+| `extension::shell::tests` 的 8 項 | 判斷情況、啟用與登出。以 Unix socket 代替 D-Bus 的匯流排 |
 | `gnome::tests::a_newer_copy_replaces_a_missed_write` | GNOME 後端只用於 Linux。測試以 Unix socket 代替 D-Bus 的匯流排，所以在 macOS 上也能執行，在 Windows 上不能 |
 | `gnome::tests::a_silent_extension_degrades_the_backend_until_it_is_back` | 同上 |
 | `gnome::tests::an_older_extension_still_takes_texts` | 同上 |
@@ -66,6 +69,7 @@ CI 執行編號 52967288748（commit `285852f`），「Tests」步驟：
 | `gnome::tests::invariant_s10_the_service_has_no_method_to_read_the_clipboard` | 同上 |
 | `gnome::tests::invariant_s17_a_text_read_before_the_end_of_a_pause_is_dropped` | 同上 |
 | `gnome::tests::invariant_s7_calls_with_unexpected_arguments_are_errors` | 同上 |
+| `gnome::tests::invariant_s28_an_image_is_there_once_the_extension_says_so` | 同上 |
 | `gnome::tests::the_extension_tells_its_version_in_its_description` | 同上 |
 | `a_daemon_full_of_images_stays_small`、`image_source` | 量測記憶體的方法只適用於 Unix。後者是前者啟動的另一個行程 |
 | `interrupting_pair_start_voids_the_code` | 以 `kill` 送出 `SIGINT` 模擬 Ctrl-C，Windows 沒有這種訊號 |
@@ -75,6 +79,7 @@ CI 執行編號 52967288748（commit `285852f`），「Tests」步驟：
 | `platform::unix::tests::a_socket_left_behind_is_replaced` | 同上 |
 | `platform::unix::tests::invariant_s11_control_socket_is_private` | 同上 |
 | `reports::tests::invariant_s17_a_text_that_arrives_late_is_not_reported` | GNOME 與 data-control 後端共用的程式，只在 Unix 上編譯 |
+| `reports::tests::invariant_s28_what_our_image_has_replaced_is_not_reported` | 同上 |
 | `worker::tests::a_failed_write_shows_in_the_status_until_one_succeeds` | `worker` 是 macOS 與 Linux 後端共用的執行緒，Windows 後端有自己的一套，不使用它 |
 | `worker::tests::a_platform_that_does_not_open_is_an_error` | 同上 |
 | `worker::tests::changes_are_reported_but_the_initial_content_is_not` | 同上 |
@@ -91,7 +96,9 @@ CI 執行編號 52967288748（commit `285852f`），「Tests」步驟：
 | `invariant_s28_our_own_image_is_not_reported_but_that_of_others_is`、`images_come_from_other_programs_and_reach_them`、`a_text_goes_before_an_image_and_files_are_neither`、`sensitive_and_large_images_are_not_read`、`images_of_many_megabytes_arrive_as_they_are` | 同上 | 同上，另有一台 Intel 的 Mac |
 | `a_password_stays_sensitive_after_its_program_has_ended` | 同上，只在 Linux | Linux 的 CI，以及 `Desktops` 的 Sway 與 GNOME |
 | `image_source` | 不是測試，而是 `a_daemon_full_of_images_stays_small` 的另一個行程 | macOS 與 Linux 的 CI，由那項測試啟動 |
-| `images_pass_by_an_older_version_without_disturbing_it` | 需要已發佈的舊版程式 | Linux 的 CI 與開發機（macOS），由 `scripts/interop.sh` 執行 |
+| `invariant_s28_it_is_known_when_our_own_image_is_there` | 會覆蓋真實的剪貼簿 | 同第一列 |
+| `images_pass_by_an_older_version_without_disturbing_it`、`images_go_to_and_from_an_older_version_that_knows_them` | 需要已發佈的舊版程式 | Linux 的 CI 與開發機（macOS），由 `scripts/interop.sh` 執行。開發機上，後者的舊版不使用剪貼簿 |
+| `login_1_without_any_extension` 到 `login_6_after_the_update` | 會安裝、啟用與移除擴充套件 | `Desktops` 的 GNOME，由 `scripts/on-desktop.sh gnome-logins` 執行 |
 | `a_text_whose_formats_stay_hidden_is_unchecked` | 同上，只有 X11 會發生 | Linux 的 CI |
 | `a_program_that_copies_in_two_steps_is_not_disturbed`、`a_change_is_reported_before_what_was_asked_for_after_it`、`line_breaks_become_those_of_windows_and_back` | 同上，只在 Windows | Windows 的 CI，以及 Windows 11 ARM64 虛擬機（模擬執行 x64 版，不是實體電腦） |
 | `the_service_starts_and_stops_the_daemon` | 會改變這台電腦登入時啟動的程式 | 三個平台的 CI，每次推送都執行（「Real service」步驟） |
@@ -116,7 +123,7 @@ GNOME 與 data-control 後端在獨立的 workflow `.github/workflows/desktops.y
 
 ### 與舊版互通
 
-`scripts/interop.sh` 建置一個已發佈的版本，讓它與目前的程式配對、互傳文字、清除與撤銷，兩個角色各一次。最後是兩台目前的版本加上一台舊版：圖片只在新版之間傳遞，文字到達每一台，沒有任何一台回報協定違規。CI 只在 Linux 上執行，對象是 `v0.1.1`。
+`scripts/interop.sh` 建置一個已發佈的版本，讓它與目前的程式配對、互傳文字、清除與撤銷，兩個角色各一次。最後是兩台目前的版本加上一台舊版：圖片只在新版之間傳遞，文字到達每一台，沒有任何一台回報協定違規。對象是認得圖片的版本時，最後改為讓圖片在兩個版本之間雙向傳遞。CI 只在 Linux 上執行，對象是 `v0.1.1` 與 `v0.2.0`。
 
 ### Homebrew 與介紹頁
 
@@ -164,7 +171,7 @@ GNOME 與 data-control 後端在獨立的 workflow `.github/workflows/desktops.y
 | S19 | 其他裝置的字串不會被當成指令、腳本或終端機控制碼 | 有 | 有 | 有 | macOS 另外以真正的 AppleScript 確認參數原樣傳遞；Linux 通知的部分在 macOS 與 Linux 測試。圖形介面顯示的名稱與文字不含控制字元 |
 | S20 | 圖形介面不解讀外來的文字 | 有 | 有 | 有 | 檢查網頁的原始碼與內容安全政策，並在真正的視窗中顯示含有標記的文字 |
 | S21 | 圖形介面不保存剪貼簿內容 | 有 | 有 | 有 | 自我測試之後搜尋整個資料目錄與網頁元件的目錄。更新提醒的檔案只有時間與版本號，另有一項測試 |
-| S22 | 網頁只能使用列出的指令 | 有 | 有 | 有 | 以 Tauri 的模擬環境確認其他指令被拒絕 |
+| S22 | 網頁只能使用列出的指令 | 有 | 有 | 有 | 以 Tauri 的模擬環境確認其他指令被拒絕。移除、啟用擴充套件與登出都不能指定對象，另有一項測試 |
 | S23 | 身分檔與狀態檔不一致時不啟動，也不改動檔案 | 有 | 有 | 有 | 三種情況各有測試，並比對整個目錄 |
 | S24 | 查詢新版本的回應不受信任 | 有 | 有 | 有 | 以本機的假伺服器回傳惡意內容、過大的回應與重新導向 |
 | S25 | 查詢新版本的請求不含可以識別的資料 | 有 | 有 | 有 | 逐行比對假伺服器收到的完整請求 |
