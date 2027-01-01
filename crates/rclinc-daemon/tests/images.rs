@@ -5,7 +5,7 @@
 mod node;
 mod support;
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, process::Output};
 
 use node::Node;
 use rclinc_client::{AboutReport, Client, EventKind, THUMBNAIL_SIDE, Topic};
@@ -16,7 +16,7 @@ use rclinc_core::{
 use rclinc_daemon::control::{HistoryReport, ImageState, Request, Response};
 use rclinc_net::MemoryLookup;
 use support::{Device, PATIENCE, eventually, pair_manually};
-use tokio::time::timeout;
+use tokio::{process::Command as Program, time::timeout};
 
 const OPEN: Sensitivity = Sensitivity::NotSensitive;
 
@@ -357,6 +357,75 @@ async fn an_image_that_is_not_wanted_at_once_is_fetched_on_demand() {
         assert_eq!(state(&b).await, Some(ImageState::Here));
         b.stop().await;
     }
+}
+
+/// Runs `rclinc copy 1` for the daemon of `device`.
+async fn run_copy(device: &Device) -> Output {
+    let mut program = Program::new(env!("CARGO_BIN_EXE_rclinc"));
+    program.arg("--data-dir").arg(device.path());
+    let output = program.args(["copy", "1"]).output();
+    timeout(PATIENCE, output).await.unwrap().unwrap()
+}
+
+/// The command must not say that something has been copied before it is there.
+#[tokio::test]
+async fn the_copy_command_waits_for_an_image_from_another_device() {
+    let lookup = MemoryLookup::new();
+    let (a, b) = pair(&lookup, Direction::SendOnly).await;
+    // Large enough to take a moment.
+    let picture = rclinc_image::encode(1500, 1000, false, |y, row| {
+        let mut value = y.wrapping_mul(0x9E37_79B9) | 1;
+        for byte in row {
+            value ^= value << 13;
+            value ^= value >> 17;
+            value ^= value << 5;
+            *byte = value as u8;
+        }
+        Ok(())
+    });
+    let picture = picture.unwrap();
+    a.clipboard.copy_image(picture.clone(), OPEN);
+    eventually(async || state(&b).await == Some(ImageState::Available)).await;
+    for _ in 0..2 {
+        let output = run_copy(&b).await;
+        // There is no waiting here any more.
+        assert_eq!(b.clipboard.image().unwrap().data(), &picture);
+        assert!(output.status.success(), "{output:?}");
+        let said = String::from_utf8(output.stdout).unwrap();
+        let expected = format!(
+            "copied {} bytes  {}\n",
+            picture.len(),
+            hash(&picture).short()
+        );
+        assert_eq!(said, expected);
+    }
+}
+
+#[tokio::test]
+async fn the_copy_command_says_so_if_an_image_does_not_come() {
+    let lookup = MemoryLookup::new();
+    let device = device(&lookup).await;
+    let mut node = forger(&lookup, &device).await;
+    node.forged = Some(BTreeMap::new());
+    let image = Image::png(30, 20, png(30, 20, 1, false));
+    let sensitivity = OPEN;
+    let copied = Input::ImageCopied { image, sensitivity };
+    let actions = node.engine.handle(copied);
+    node.run(actions);
+    let output = tokio::select! {
+        output = async {
+            eventually(async || !device.history().await.is_empty()).await;
+            run_copy(&device).await
+        } => output,
+        () = async { loop { node.next().await } } => unreachable!("it goes on forever"),
+    };
+    assert!(
+        !output.status.success() && output.stdout.is_empty(),
+        "{output:?}"
+    );
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(said.contains("the image could not be fetched"), "{said}");
+    assert!(device.clipboard.image_writes().is_empty());
 }
 
 #[tokio::test]
