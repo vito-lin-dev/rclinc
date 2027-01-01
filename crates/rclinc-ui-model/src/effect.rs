@@ -83,6 +83,16 @@ pub enum Action {
     Replace,
     /// Look for the reason of a problem.
     Check,
+    /// Ask whether to remove the old copy of the extension for GNOME.
+    AskRemoveExtension,
+    /// Remove it. Which one that is, nobody can say here.
+    RemoveExtension,
+    /// Turn on the extension for GNOME. Asks before if that affects others.
+    EnableExtension,
+    /// Ask whether to log out.
+    AskLogOut,
+    /// Let the system ask once more, and then log out.
+    LogOut,
 
     /// Change the language, or follow the system.
     SetLanguage(Option<Language>),
@@ -144,6 +154,8 @@ pub enum Step {
     Join,
     /// Whether to start at login.
     Login,
+    /// What the extension for GNOME still needs.
+    Extension,
     /// How to go on.
     Done,
 }
@@ -167,6 +179,12 @@ pub enum Page {
     StartingOver,
     /// Whether to use the background service of this app instead of another copy.
     Replacing,
+    /// Whether to remove the old copy of the extension for GNOME.
+    RemovingExtension,
+    /// Whether GNOME may run extensions again, all of them.
+    AllowingExtensions,
+    /// Whether to log out.
+    LoggingOut,
     /// That closing the window does not end the program.
     Closing,
     /// Whether to end the program.
@@ -210,6 +228,14 @@ pub enum Input {
     Checked(Result<CheckReport, String>),
     /// Whether starting over has worked.
     StartedOver(Result<(), String>),
+    /// How things are with the extension for GNOME. `None` if that could not be found out.
+    Extension(Option<Extension>),
+    /// Whether the old copy of it could be removed.
+    ExtensionRemoved(Result<(), Failure>),
+    /// Whether it could be turned on.
+    ExtensionEnabled(Result<(), Failure>),
+    /// Whether the system has shown its question about logging out.
+    LogoutAsked(Result<(), Failure>),
     /// The newest version, if GitHub names one that makes sense.
     Newest(Result<Option<Version>, NoAnswer>),
     /// The browser could not be opened, and why.
@@ -233,6 +259,45 @@ pub struct Seen {
     pub program: Option<String>,
     /// Whether the interface has started the one that is running.
     pub own: bool,
+}
+
+/// How things are with the extension that the clipboard needs on GNOME with Wayland. The paths
+/// are only for the user to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Extension {
+    /// The right one is in use.
+    Works,
+    /// The right one is installed, but GNOME only notices that at the next login.
+    NeedsLogin {
+        /// Where it is.
+        path: String,
+    },
+    /// An old copy in the home directory is used instead of the new one.
+    Covered {
+        /// The old copy.
+        path: String,
+        /// Why it is not removed, if that is so.
+        obstacle: Option<String>,
+    },
+    /// The right one is there, but turned off.
+    Off {
+        /// Where it is.
+        path: String,
+        /// Whether all extensions of the user are turned off.
+        all: bool,
+    },
+    /// There is none, or only one that is too old.
+    Missing {
+        /// The one that is too old.
+        old: Option<String>,
+    },
+    /// It is turned on, but does not work.
+    Fails {
+        /// Where it is.
+        path: String,
+        /// What GNOME says.
+        reason: String,
+    },
 }
 
 /// Something did not work.
@@ -288,6 +353,14 @@ pub enum Effect {
     Save(Change),
     /// Run `rclinc doctor`.
     Check,
+    /// Find out how things are with the extension for GNOME.
+    LookAtExtension,
+    /// Remove the old copy of it. This does not say which one, so nobody can choose another.
+    RemoveExtension,
+    /// Turn it on.
+    EnableExtension,
+    /// Let the system ask whether to log out.
+    LogOut,
     /// Run `rclinc reset`.
     StartOver,
     /// Show a notification.
@@ -402,6 +475,8 @@ pub struct Surroundings {
     /// Whether the app was opened from a disk image, or from where macOS runs an app that
     /// nobody has moved since it was downloaded.
     pub in_image: bool,
+    /// Whether the clipboard needs an extension: on GNOME with Wayland.
+    pub needs_extension: bool,
     /// What was known about new versions when the interface ended the last time.
     pub updates: Updates,
 }

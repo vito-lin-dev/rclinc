@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::Context;
 use notify_rust::Notification;
-use rclinc_clipboard::service::is_build_output;
+use rclinc_clipboard::{extension, service::is_build_output};
 use rclinc_ui_model::{Language, Platform, Surroundings};
 use rclinc_update::DOWNLOADS;
 
@@ -72,6 +72,7 @@ pub(crate) fn surroundings(
         program: Some(program.display().to_string()),
         lasting: !is_app_image && is_lasting(program),
         in_image: PLATFORM == Platform::Mac && is_in_image(program),
+        needs_extension: extension::is_needed(),
         is_open,
         knows_closing: knows_closing(directory),
         updates: updates(directory),

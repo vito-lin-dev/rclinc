@@ -288,6 +288,38 @@ fn every_state_says_what_it_should() {
         ),
         ("replacing working", vec![ReplaceTitle, Working]),
         ("replaced", vec![ReplaceDone]),
+        (
+            "removing extension",
+            vec![
+                RemoveExtensionTitle,
+                RemoveExtensionWhat,
+                RemoveExtensionKeeps,
+                RemoveExtensionThen,
+                Cancel,
+                FixRemoveExtension,
+            ],
+        ),
+        (
+            "removing extension working",
+            vec![RemoveExtensionTitle, Working],
+        ),
+        ("extension removed", vec![RemoveExtensionDone, FixLogOut]),
+        (
+            "allowing extensions",
+            vec![AllowExtensionsTitle, AllowExtensionsWhat, Cancel, FixTurnOn],
+        ),
+        ("extension turned on", vec![ExtensionTurnedOn]),
+        (
+            "logging out",
+            vec![LogOutTitle, LogOutWhat, LogOutThen, Cancel, FixLogOut],
+        ),
+        (
+            "setup extension covered",
+            vec![ExtensionTitle, ExtensionWhat, FixRemoveExtension, AddLater],
+        ),
+        ("setup extension off", vec![ExtensionTitle, FixTurnOn]),
+        ("setup extension login", vec![ExtensionTitle, FixLogOut]),
+        ("extension unnoticed", vec![CheckClipboardBad, FixRestart]),
         ("copy missing", vec![TryAgain, FixReplace]),
         ("settings with own copy", vec![LoginSwitch]),
         (
@@ -429,6 +461,17 @@ fn every_problem_is_told_in_three_sentences_and_offers_help() {
         ("copy gone", EntryGone),
         ("image gone", ImageGone),
         ("old extension", OldExtension),
+        ("extension login", ExtensionLogin),
+        ("extension covered", ExtensionCovered),
+        ("extension kept", ExtensionKept),
+        ("extension off", ExtensionOff),
+        ("extension all off", ExtensionOff),
+        ("extension missing", ExtensionMissing),
+        ("extension outdated", ExtensionMissing),
+        ("extension failing", ExtensionFails),
+        ("extension not removed", ExtensionNotRemoved),
+        ("extension not turned on", ExtensionNotTurnedOn),
+        ("logout failed", LogoutFailed),
         ("no browser", NoBrowser),
         ("update Offline", UpdateOffline),
         ("update TooSlow", UpdateSlow),
@@ -676,6 +719,63 @@ fn only_another_copy_can_be_replaced_and_only_from_a_lasting_place() {
         }
         offered.sort();
         assert_eq!(offered, expected);
+    }
+}
+
+/// Whether the page has the extension or the clipboard in its list, and what is there.
+fn entries_about_the_clipboard(view: &View, language: Language) -> Vec<Item> {
+    let troubles = [
+        Trouble::ExtensionLogin,
+        Trouble::ExtensionCovered,
+        Trouble::ExtensionOff,
+        Trouble::ExtensionMissing,
+        Trouble::ExtensionFails,
+    ];
+    let texts = [
+        Text::CheckClipboardGood,
+        Text::CheckClipboardBad,
+        Text::CheckExtensionGood,
+        Text::CheckExtensionBad,
+    ];
+    let titles: Vec<_> = troubles
+        .iter()
+        .map(|trouble| language.trouble(*trouble)[0])
+        .chain(texts.iter().map(|text| language.text(*text)))
+        .collect();
+    let lists = view.blocks.iter().filter_map(|block| match block {
+        Block::List { items, .. } => Some(items.clone()),
+        _ => None,
+    });
+    let mut items: Vec<_> = lists.flatten().collect();
+    items.retain(|item| titles.contains(&item.title.as_str()));
+    items
+}
+
+/// One cause is one entry, and what helps is there.
+#[test]
+fn the_check_names_the_extension_once_and_offers_help() {
+    use Action::*;
+    for (name, action) in [
+        ("login", AskLogOut),
+        ("covered", AskRemoveExtension),
+        ("kept", Check),
+        ("off", EnableExtension),
+        ("all off", EnableExtension),
+        ("missing", Download),
+        ("outdated", Download),
+        ("failing", Check),
+    ] {
+        for (language, view) in both(&format!("checked extension {name}")) {
+            let items = entries_about_the_clipboard(&view, language);
+            assert_eq!(items.len(), 1, "{name}: {items:?}");
+            let item = &items[0];
+            assert_eq!(item.mood, Some(Mood::Bad));
+            assert_eq!(item.lines.len(), 2, "{name}: {item:?}");
+            let actions: Vec<_> = item.buttons.iter().map(|it| &it.action).collect();
+            assert_eq!(actions, [&action], "{name}");
+            // What `rclinc doctor` says about both is still there for those who know more.
+            assert!(item.details.as_ref().unwrap().lines.len() >= 4, "{item:?}");
+        }
     }
 }
 

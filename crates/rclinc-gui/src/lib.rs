@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod driver;
+mod extension;
 mod instance;
 mod keeper;
 mod screen;

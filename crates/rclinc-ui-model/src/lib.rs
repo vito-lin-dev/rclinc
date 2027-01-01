@@ -19,8 +19,8 @@ mod updates;
 mod view;
 
 pub use effect::{
-    Action, Check, CheckReport, Effect, Failure, Fields, Input, Owner, Page, Platform, Purpose,
-    Seen, Step, Surroundings, Tab,
+    Action, Check, CheckReport, Effect, Extension, Failure, Fields, Input, Owner, Page, Platform,
+    Purpose, Seen, Step, Surroundings, Tab,
 };
 pub use model::Model;
 pub use screens::blocked;

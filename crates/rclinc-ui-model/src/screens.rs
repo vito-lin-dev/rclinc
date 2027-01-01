@@ -12,7 +12,7 @@ use rclinc_client::{
 use rclinc_core::{DeviceId, Direction, VersionGap};
 
 use crate::{
-    effect::{Action, Check, Owner, Page, Platform, Step, Tab},
+    effect::{Action, Check, Extension, Owner, Page, Platform, Step, Tab},
     model::{CODE, ID, Link, Model, NAME, Offer, Problem, SEARCH, Stage, milliseconds},
     notes,
     text::{Language, Text, Trouble},
@@ -149,6 +149,22 @@ impl Model {
             Page::Replacing => {
                 self.replacing(now, &mut blocks);
                 "Replacing".to_owned()
+            }
+            Page::RemovingExtension => {
+                self.removing_extension(now, &mut blocks);
+                "RemovingExtension".to_owned()
+            }
+            Page::AllowingExtensions => {
+                let texts = [Text::AllowExtensionsTitle, Text::AllowExtensionsWhat];
+                let main = (Text::FixTurnOn, Action::EnableExtension);
+                self.question(texts, main, now, &mut blocks);
+                "AllowingExtensions".to_owned()
+            }
+            Page::LoggingOut => {
+                let texts = [Text::LogOutTitle, Text::LogOutWhat, Text::LogOutThen];
+                let main = (Text::FixLogOut, Action::LogOut);
+                self.question(texts, main, now, &mut blocks);
+                "LoggingOut".to_owned()
             }
             Page::Closing => {
                 blocks.push(title(self.say_text(Text::NoticeClosed)));
@@ -353,6 +369,16 @@ impl Model {
                 vec![(Text::StartOver, Action::AskStartOver)]
             }
             Trouble::Clipboard | Trouble::OldExtension => vec![(Text::FixCheck, Action::Check)],
+            Trouble::ExtensionCovered => {
+                vec![(Text::FixRemoveExtension, Action::AskRemoveExtension)]
+            }
+            Trouble::ExtensionNotRemoved => vec![(Text::TryAgain, Action::RemoveExtension)],
+            Trouble::ExtensionLogin => vec![(Text::FixLogOut, Action::AskLogOut)],
+            Trouble::ExtensionOff => vec![(Text::FixTurnOn, Action::EnableExtension)],
+            Trouble::ExtensionMissing => vec![(Text::Download, Action::Download)],
+            Trouble::ExtensionKept | Trouble::ExtensionFails => {
+                vec![(Text::CheckRun, Action::Check)]
+            }
             Trouble::NobodyFound => vec![
                 (Text::TryAgain, Action::JoinAgain),
                 (Text::FixOther, Action::OtherNetwork(true)),
@@ -491,13 +517,17 @@ impl Model {
         if let Some(reason) = self.clipboard_problem().filter(|_| status.is_some()) {
             let extension = self.diagnosis.as_ref();
             let extension = extension.and_then(|diagnosis| diagnosis.extension);
-            blocks.push(self.problem_block(&Problem {
-                trouble: match extension {
-                    Some(ExtensionReport::Older) => Trouble::OldExtension,
-                    _ => Trouble::Clipboard,
+            let problem = match self.extension_problem() {
+                Some(problem) => with_details(problem, reason),
+                None => Problem {
+                    trouble: match extension {
+                        Some(ExtensionReport::Older) => Trouble::OldExtension,
+                        _ => Trouble::Clipboard,
+                    },
+                    details: Some(reason.clone()),
                 },
-                details: Some(reason.clone()),
-            }));
+            };
+            blocks.push(self.problem_block(&problem));
         }
         let sentence = self.sentence(now);
         blocks.push(Block::State {
@@ -1029,9 +1059,14 @@ impl Model {
     fn findings(&self, checks: &[Check], blocks: &mut Vec<Block>) {
         let mut kinds: Vec<(&str, Vec<&Check>)> = Vec::new();
         for check in checks {
-            match kinds.iter_mut().find(|(kind, _)| *kind == check.check) {
+            let kind = match check.check.as_str() {
+                // There, the clipboard is what the extension makes of it.
+                "extension" if self.around.needs_extension => "clipboard",
+                kind => kind,
+            };
+            match kinds.iter_mut().find(|(known, _)| *known == kind) {
                 Some((_, same)) => same.push(check),
-                None => kinds.push((&check.check, vec![check])),
+                None => kinds.push((kind, vec![check])),
             }
         }
         let is_good = |checks: &[&Check]| checks.iter().all(|check| check.level == "ok");
@@ -1078,7 +1113,7 @@ impl Model {
             if let Some(program) = program.filter(|_| kind == "daemon") {
                 lines.push(line(program));
             }
-            Item {
+            let item = Item {
                 mood: Some(if is_good { Mood::Good } else { Mood::Bad }),
                 title: line(self.say_text(self.finding(kind, is_good))),
                 details: Some(Details {
@@ -1086,12 +1121,48 @@ impl Model {
                     lines,
                 }),
                 ..Item::default()
+            };
+            match kind {
+                "clipboard" if !is_good => self.with_remedy(item),
+                _ => item,
             }
         });
         blocks.push(Block::List {
             label: line(self.say_text(Text::CheckTitle)),
             items: items.collect(),
         });
+    }
+
+    /// Says what is wrong with the extension, and offers what helps. Only one thing at a time
+    /// is wrong with it, so there is only one entry.
+    fn with_remedy(&self, item: Item) -> Item {
+        let Some(problem) = self.extension_problem() else {
+            let works = self.extension.is_some() && self.is_deaf() && self.link == Link::Up;
+            return Item {
+                // The background service has not noticed yet.
+                buttons: works
+                    .then(|| button(self.say_text(Text::FixRestart), Action::RestartService))
+                    .into_iter()
+                    .collect(),
+                ..item
+            };
+        };
+        let Block::Problem {
+            what,
+            why,
+            fix,
+            buttons,
+            ..
+        } = self.problem_block(&problem)
+        else {
+            return item;
+        };
+        Item {
+            title: what,
+            lines: vec![why, fix],
+            buttons,
+            ..item
+        }
     }
 
     /// Whether devices in other networks can find this one, if that is no problem.
@@ -1387,6 +1458,45 @@ impl Model {
         });
     }
 
+    /// A page that asks whether to do something. The first text is the title.
+    fn question<const N: usize>(
+        &self,
+        texts: [Text; N],
+        (label, action): (Text, Action),
+        now: Duration,
+        blocks: &mut Vec<Block>,
+    ) {
+        for (index, what) in texts.into_iter().enumerate() {
+            let block = if index == 0 { title } else { text };
+            blocks.push(block(self.say_text(what)));
+        }
+        if self.aftermath(now, blocks) {
+            return;
+        }
+        blocks.push(Block::Buttons {
+            buttons: vec![
+                button(self.say_text(Text::Cancel), Action::Dismiss),
+                main_button(self.say_text(label), action),
+            ],
+        });
+    }
+
+    fn removing_extension(&self, now: Duration, blocks: &mut Vec<Block>) {
+        let texts = [
+            Text::RemoveExtensionTitle,
+            Text::RemoveExtensionKeeps,
+            Text::RemoveExtensionThen,
+        ];
+        let main = (Text::FixRemoveExtension, Action::RemoveExtension);
+        self.question(texts, main, now, blocks);
+        // What exactly goes away comes first.
+        if let Some(Extension::Covered { path, .. }) = &self.extension {
+            let path = [("path", path.as_str())];
+            let what = self.language().fill(Text::RemoveExtensionWhat, &path);
+            blocks.insert(1, text(what));
+        }
+    }
+
     fn quitting(&self, blocks: &mut Vec<Block>) {
         blocks.push(title(self.say_text(Text::QuitTitle)));
         let what = match self.owner() {
@@ -1412,6 +1522,7 @@ impl Model {
             Step::Kind => Text::KindTitle,
             Step::Join => Text::JoinTitle,
             Step::Login => Text::LoginTitle,
+            Step::Extension => Text::ExtensionTitle,
             Step::Done => Text::DoneTitle,
         };
         blocks.push(title(self.say_text(head)));
@@ -1476,6 +1587,17 @@ impl Model {
                 });
                 vec![main(Text::Next, Action::TakeLogin)]
             }
+            Step::Extension => {
+                blocks.push(text(self.say_text(Text::ExtensionWhat)));
+                // Something that has just failed is enough at a time.
+                if let Some(problem) = self.extension_problem().filter(|_| self.problem.is_none()) {
+                    blocks.push(self.problem_block(&problem));
+                }
+                vec![button(
+                    self.say_text(Text::AddLater),
+                    Action::Setup(Step::Done),
+                )]
+            }
             Step::Done => {
                 self.how_things_are_now(now, blocks);
                 blocks.push(text(self.say_text(match self.around.platform {
@@ -1527,6 +1649,16 @@ impl Model {
                 change: None,
             });
         }
+    }
+}
+
+/// Adds what the background service says.
+fn with_details(problem: Problem, more: &str) -> Problem {
+    let details = problem.details.iter().map(String::as_str);
+    let details: Vec<_> = details.chain([more]).collect();
+    Problem {
+        details: Some(details.join("\n")),
+        ..problem
     }
 }
 

@@ -1,5 +1,6 @@
 //! What is known, and what follows from what happens.
 
+mod extension;
 mod moving;
 
 use std::{
@@ -18,8 +19,8 @@ use rclinc_core::{
 
 use crate::{
     effect::{
-        Action, CheckReport, Effect, Failure, Fields, Input, Owner, Page, Purpose, Seen, Step,
-        Surroundings, Tab,
+        Action, CheckReport, Effect, Extension, Failure, Fields, Input, Owner, Page, Purpose, Seen,
+        Step, Surroundings, Tab,
     },
     notes,
     service::{Loss, Origin, Plan, Situation, decide},
@@ -102,6 +103,8 @@ pub struct Model {
     /// Oldest first.
     pub(crate) events: Vec<LoggedEvent>,
     pub(crate) diagnosis: Option<Diagnosis>,
+    /// How things are with the extension for GNOME, if this computer needs it.
+    pub(crate) extension: Option<Extension>,
 
     pub(crate) page: Page,
     /// The pages to return to from questions, the last one first. One can come during another.
@@ -173,6 +176,7 @@ impl Model {
             copies: Vec::new(),
             events: Vec::new(),
             diagnosis: None,
+            extension: None,
             page: match is_new {
                 true => Page::Setup(Step::Welcome),
                 false => Page::Tab(Tab::Recent),
@@ -375,6 +379,7 @@ impl Model {
                 .into_iter()
                 .flat_map(|topic| self.refresh(topic))
                 .chain([Effect::Ask(Purpose::Program, Request::Diagnose)])
+                .chain(self.look_at_extension())
                 .chain(join)
                 .collect()
             }
@@ -394,7 +399,7 @@ impl Model {
                 self.busy = None;
                 match result {
                     Ok(()) if self.page == Page::Setup(Step::Login) => {
-                        self.page = Page::Setup(Step::Done);
+                        self.page = self.last_step();
                     }
                     Ok(()) => {}
                     Err(Failure { trouble, details }) => self.fail(trouble, details),
@@ -434,6 +439,10 @@ impl Model {
                 }
                 vec![Effect::Connect { later: false }]
             }
+            input @ (Input::Extension(_)
+            | Input::ExtensionRemoved(_)
+            | Input::ExtensionEnabled(_)
+            | Input::LogoutAsked(_)) => self.follow_extension(input, now),
             Input::Newest(newest) => self.take_newest(newest),
             Input::NoBrowser(reason) => {
                 self.fail(Trouble::NoBrowser, reason);
@@ -466,10 +475,12 @@ impl Model {
             Topic::Devices => vec![Request::Status, Request::Peers],
             Topic::Clipboard => {
                 // What is wrong with it may be the extension.
-                return vec![
+                let mut effects = vec![
                     Effect::Ask(Purpose::Refresh, Request::Status),
                     Effect::Ask(Purpose::Program, Request::Diagnose),
                 ];
+                effects.extend(self.look_at_extension());
+                return effects;
             }
             Topic::Sync => vec![Request::Status],
             Topic::Events => vec![Request::Events],
@@ -792,7 +803,7 @@ impl Model {
             _ if !self.in_setup => Page::Tab(Tab::Devices),
             Owner::Interface => Page::Setup(Step::Login),
             // Whoever runs it has decided when it starts.
-            Owner::System | Owner::Other => Page::Setup(Step::Done),
+            Owner::System | Owner::Other => self.last_step(),
         }
     }
 
@@ -834,7 +845,13 @@ impl Model {
                 self.go_back();
                 vec![Effect::RememberClosing, Effect::HideWindow]
             }
-            Page::Quitting | Page::Clearing | Page::StartingOver | Page::Replacing => {
+            Page::Quitting
+            | Page::Clearing
+            | Page::StartingOver
+            | Page::Replacing
+            | Page::RemovingExtension
+            | Page::AllowingExtensions
+            | Page::LoggingOut => {
                 self.go_back();
                 Vec::new()
             }
@@ -919,7 +936,7 @@ impl Model {
                 return self.send_join();
             }
             Action::PlanLogin(on) => self.plan_login = on,
-            Action::TakeLogin if !self.plan_login => self.page = Page::Setup(Step::Done),
+            Action::TakeLogin if !self.plan_login => self.page = self.last_step(),
             Action::TakeLogin => return self.set_login(true, now),
             Action::Finish => {
                 self.in_setup = false;
@@ -996,11 +1013,18 @@ impl Model {
                 self.page = Page::Tab(Tab::Check);
                 self.report = None;
                 self.busy = Some(Text::CheckRunning);
-                return vec![
+                let mut effects = vec![
                     Effect::Ask(Purpose::Program, Request::Diagnose),
                     Effect::Check,
                 ];
+                effects.extend(self.look_at_extension());
+                return effects;
             }
+            Action::AskRemoveExtension
+            | Action::RemoveExtension
+            | Action::EnableExtension
+            | Action::AskLogOut
+            | Action::LogOut => return self.change_extension(&action),
 
             Action::SetLanguage(language) => return vec![Effect::Save(Change::Language(language))],
             Action::SetLogin(on) => return self.set_login(on, now),

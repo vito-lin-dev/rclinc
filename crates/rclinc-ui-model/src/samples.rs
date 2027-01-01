@@ -15,8 +15,8 @@ use rclinc_core::{
 use rclinc_update::Problem as NoAnswer;
 
 use crate::{
-    Action, Check, CheckReport, Failure, Fields, Input, Language, Loss, Model, Platform, Purpose,
-    Seen, Settings, Step, Surroundings, Tab, Trouble, Updates,
+    Action, Check, CheckReport, Extension, Failure, Fields, Input, Language, Loss, Model, Platform,
+    Purpose, Seen, Settings, Step, Surroundings, Tab, Trouble, Updates,
 };
 
 /// The time in all samples.
@@ -100,6 +100,7 @@ impl Samples {
             program: Some(OWN_PROGRAM.to_owned()),
             lasting: true,
             in_image: false,
+            needs_extension: false,
             is_open: true,
             knows_closing: false,
             is_new: false,
@@ -584,6 +585,7 @@ impl Samples {
         all.push(("nothing found".into(), Self::after(model.clone(), [search])));
         all.push(("hidden".into(), self.hidden()));
         self.with_images(&model, all);
+        self.with_extension(all);
 
         for tab in [Tab::Devices, Tab::Check, Tab::Settings] {
             let model = Self::acting(model.clone(), [Action::Go(tab)]);
@@ -747,6 +749,111 @@ impl Samples {
         let diagnosis = Response::Diagnosis(Box::new(diagnosis));
         let diagnosis = Input::Answered(Purpose::Program, Ok(diagnosis));
         all.push(("old extension".into(), Self::after(old, [diagnosis])));
+    }
+
+    /// Everything that can be wrong with the extension for GNOME.
+    pub fn extensions(&self) -> Vec<(&'static str, Extension)> {
+        let path = |place: &str| format!("{place}/gnome-shell/extensions/rclinc@localhost");
+        let home = || path("/home/someone/.local/share");
+        let system = || path("/usr/share");
+        let covered = |obstacle| Extension::Covered {
+            path: home(),
+            obstacle,
+        };
+        let off = |all| Extension::Off {
+            path: system(),
+            all,
+        };
+        vec![
+            ("login", Extension::NeedsLogin { path: system() }),
+            ("covered", covered(None)),
+            ("kept", covered(Some(self.reason.clone()))),
+            ("off", off(false)),
+            ("all off", off(true)),
+            ("missing", Extension::Missing { old: None }),
+            ("outdated", Extension::Missing { old: Some(home()) }),
+            (
+                "failing",
+                Extension::Fails {
+                    path: system(),
+                    reason: self.reason.clone(),
+                },
+            ),
+        ]
+    }
+
+    /// On GNOME with Wayland, where the clipboard does not work as it should.
+    pub fn on_gnome(&self, extension: Extension) -> Model {
+        let mut model = self.with(|status| {
+            status.clipboard = Some(ClipboardReport {
+                backend: "gnome".to_owned(),
+                degraded: Some(self.reason.clone()),
+            });
+        });
+        model.around.needs_extension = true;
+        model.around.platform = Platform::Linux;
+        Self::after(model, [Input::Extension(Some(extension))])
+    }
+
+    /// Everything about the extension for GNOME.
+    fn with_extension(&self, all: &mut Vec<(String, Model)>) {
+        let failed = |trouble| {
+            Err(Failure {
+                trouble,
+                details: self.reason.clone(),
+            })
+        };
+        for (name, extension) in self.extensions() {
+            let model = self.on_gnome(extension.clone());
+            all.push((format!("extension {name}"), model.clone()));
+            let checked = Self::acting(model, [Action::Check]);
+            let report = Input::Checked(Ok(self.report("warn")));
+            let checked = Self::after(checked, [report]);
+            all.push((format!("checked extension {name}"), checked));
+            let mut new = self.new_device();
+            new.around.needs_extension = true;
+            let new = Self::after(new, [Input::Extension(Some(extension))]);
+            let new = Self::acting(new, [Action::PlanLogin(false), Action::TakeLogin]);
+            all.push((format!("setup extension {name}"), new));
+        }
+        let works = self.on_gnome(Extension::Works);
+        let works = Self::acting(works, [Action::Check]);
+        let works = Self::after(works, [Input::Checked(Ok(self.report("warn")))]);
+        all.push(("extension unnoticed".into(), works));
+
+        let find = |wanted| {
+            let mut cases = self.extensions().into_iter();
+            let found = cases.find(|(name, _)| *name == wanted);
+            self.on_gnome(found.map_or(Extension::Works, |(_, extension)| extension))
+        };
+        let removing = Self::acting(find("covered"), [Action::AskRemoveExtension]);
+        all.push(("removing extension".into(), removing.clone()));
+        let working = Self::acting(removing, [Action::RemoveExtension]);
+        all.push(("removing extension working".into(), working.clone()));
+        let refused = Input::ExtensionRemoved(failed(Trouble::ExtensionNotRemoved));
+        let refused = Self::after(working.clone(), [refused]);
+        all.push(("extension not removed".into(), refused));
+        let login = self.extensions().into_iter().map(|(_, it)| it).next();
+        let done = [Input::Extension(login), Input::ExtensionRemoved(Ok(()))];
+        all.push(("extension removed".into(), Self::after(working, done)));
+
+        let allowing = Self::acting(find("all off"), [Action::EnableExtension]);
+        all.push(("allowing extensions".into(), allowing));
+        let working = Self::acting(find("off"), [Action::EnableExtension]);
+        let refused = Input::ExtensionEnabled(failed(Trouble::ExtensionNotTurnedOn));
+        let refused = Self::after(working.clone(), [refused]);
+        all.push(("extension not turned on".into(), refused));
+        let done = [
+            Input::Extension(Some(Extension::Works)),
+            Input::ExtensionEnabled(Ok(())),
+        ];
+        all.push(("extension turned on".into(), Self::after(working, done)));
+
+        let leaving = Self::acting(find("login"), [Action::AskLogOut]);
+        all.push(("logging out".into(), leaving.clone()));
+        let working = Self::acting(leaving, [Action::LogOut]);
+        let refused = Input::LogoutAsked(failed(Trouble::LogoutFailed));
+        all.push(("logout failed".into(), Self::after(working, [refused])));
     }
 
     /// Everything about new versions of rclinc.

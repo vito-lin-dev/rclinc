@@ -72,6 +72,10 @@ pub(super) fn text(text: Text) -> &'static str {
             "rclinc can start whenever you log in to this computer. Then your devices stay connected without you having to think of it."
         }
         Text::LoginSwitch => "Start when I log in",
+        Text::ExtensionTitle => "One more step for GNOME",
+        Text::ExtensionWhat => {
+            "On this desktop, rclinc can only notice what you copy with the help of an extension for GNOME, which comes with the installer."
+        }
         Text::DoneTitle => "Everything is set up",
         Text::DoneMac => {
             "The icon of rclinc is in the menu bar at the top of the screen. There you can open this window, pause, or quit."
@@ -456,6 +460,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::FixSettings => "Open the settings",
         Text::FixRestart => "Restart the background service",
         Text::FixReplace => "Use the version in this app",
+        Text::FixRemoveExtension => "Remove the old extension",
+        Text::FixTurnOn => "Turn on",
+        Text::FixLogOut => "Log out now",
         // Using this app instead of another copy
         Text::ReplaceTitle => "Use the version in this app?",
         Text::ReplaceWhat => {
@@ -469,6 +476,28 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::ReplaceWhere => "The other copy: {program}",
         Text::ReplaceDone => "The version in this app is in use now.",
+        // The extension for GNOME
+        Text::RemoveExtensionTitle => "Remove the old extension?",
+        Text::RemoveExtensionWhat => "This folder will be deleted: {path}",
+        Text::RemoveExtensionKeeps => {
+            "Your devices, your settings and other extensions stay as they are. The new extension is already installed."
+        }
+        Text::RemoveExtensionThen => {
+            "After that, you have to log out and log in again once, so that GNOME uses the new one."
+        }
+        Text::RemoveExtensionDone => "The old extension has been removed.",
+        Text::AllowExtensionsTitle => "Let GNOME run extensions again?",
+        Text::AllowExtensionsWhat => {
+            "All extensions are turned off on this computer, and rclinc cannot work without its own. If you go on, other extensions that were turned on before will run again, too."
+        }
+        Text::ExtensionTurnedOn => "The extension is turned on.",
+        Text::LogOutTitle => "Log out now?",
+        Text::LogOutWhat => {
+            "Logging out closes all open programs. Save your work before you go on."
+        }
+        Text::LogOutThen => {
+            "The system will ask you once more, and only then log you out. After you log in again, rclinc uses the new extension. If anything is still missing then, this window tells you the next step."
+        }
     }
 }
 
@@ -634,6 +663,51 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "Images cannot be shared from this computer yet",
             "The GNOME extension in use is from an older version of rclinc. Texts are shared as usual.",
             "Log out and log in again. If this does not go away, install the extension that comes with this version.",
+        ],
+        Trouble::ExtensionLogin => [
+            "You need to log in again to use the new extension",
+            "The new extension for GNOME is installed, but GNOME only loads it when you log in. Until then, images are not shared, and some texts may be missed.",
+            "Save your work, log out, and log in again.",
+        ],
+        Trouble::ExtensionCovered => [
+            "An old extension is used instead of the new one",
+            "Your home folder still contains an extension for GNOME from an earlier version of rclinc, and GNOME prefers it to the new one. Logging in again is not enough to change that.",
+            "Remove the old extension. Your devices and settings stay as they are.",
+        ],
+        Trouble::ExtensionKept => [
+            "An old extension is used instead of the new one",
+            "rclinc does not remove it, because its folder is a link, is not in your home folder, or contains something else. The technical details show where it is.",
+            "Move that folder somewhere else with the Files app, which shows hidden folders after you press Ctrl+H. Then run the check again.",
+        ],
+        Trouble::ExtensionOff => [
+            "The extension for GNOME is not turned on",
+            "On this desktop, rclinc needs it to notice what you copy.",
+            "Turn it on. You do not have to log in again for this.",
+        ],
+        Trouble::ExtensionMissing => [
+            "The right extension for GNOME is not installed",
+            "On this desktop, rclinc needs it to notice what you copy. The installer for Ubuntu and Debian contains it, but the AppImage does not.",
+            "On Ubuntu or Debian, download the installer and open it. Then log out and log in again.",
+        ],
+        Trouble::ExtensionFails => [
+            "The extension for GNOME does not work",
+            "It is turned on, but GNOME does not run it. Perhaps it does not fit your version of GNOME.",
+            "Log out and log in again, then run the check. If that does not help, the report there helps others to help you.",
+        ],
+        Trouble::ExtensionNotRemoved => [
+            "The old extension could not be removed",
+            "The system did not allow it, or something has changed in the meantime.",
+            "Try again. The technical details tell what the system said.",
+        ],
+        Trouble::ExtensionNotTurnedOn => [
+            "The extension could not be turned on",
+            "GNOME did not accept this, or has a problem with the extension.",
+            "Log out and log in again, then try again.",
+        ],
+        Trouble::LogoutFailed => [
+            "Logging out did not start",
+            "The system did not answer, or does not allow it on this computer.",
+            "Save your work. Then open the menu at the top right of the screen and log out there.",
         ],
         Trouble::RequestFailed => [
             "This did not work",

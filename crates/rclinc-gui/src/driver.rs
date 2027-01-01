@@ -21,7 +21,7 @@ use tokio::{
     time::{MissedTickBehavior, interval, sleep},
 };
 
-use crate::keeper::Keeper;
+use crate::{extension, keeper::Keeper};
 
 /// Between two attempts to connect.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -209,6 +209,10 @@ impl Driver {
                 self.inputs.send(Input::Saved(change, result));
             }
             Effect::Check => self.start(async move { Input::Checked(keeper.check().await) }),
+            Effect::LookAtExtension => self.start(extension::look()),
+            Effect::RemoveExtension => self.change_extension(extension::remove_old()),
+            Effect::EnableExtension => self.change_extension(extension::enable()),
+            Effect::LogOut => self.start(extension::log_out()),
             Effect::StartOver => {
                 self.start(async move { Input::StartedOver(keeper.start_over().await) });
             }
@@ -254,6 +258,16 @@ impl Driver {
     fn start(&self, work: impl Future<Output = Input> + Send + 'static) {
         let inputs = self.inputs.clone();
         tokio::spawn(async move { inputs.send(work.await) });
+    }
+
+    /// Afterwards, the model first hears how things are now, and then whether it has worked.
+    fn change_extension(&self, work: impl Future<Output = Input> + Send + 'static) {
+        let inputs = self.inputs.clone();
+        tokio::spawn(async move {
+            let result = work.await;
+            inputs.send(extension::look().await);
+            inputs.send(result);
+        });
     }
 
     /// Tries to connect, instead of what it did so far.

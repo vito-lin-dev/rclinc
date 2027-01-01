@@ -70,6 +70,10 @@ pub(super) fn text(text: Text) -> &'static str {
             "每次登入這台電腦時，rclinc 可以自動啟動。這樣不需要記得開啟它，你的裝置也會保持連線。"
         }
         Text::LoginSwitch => "登入時自動啟動",
+        Text::ExtensionTitle => "在 GNOME 上還有一個步驟",
+        Text::ExtensionWhat => {
+            "在這個桌面環境，rclinc 需要 GNOME 擴充套件的協助才能知道你複製了什麼。安裝檔已經附帶這個擴充套件。"
+        }
         Text::DoneTitle => "設定完成",
         Text::DoneMac => "rclinc 的圖示在螢幕上方的選單列。你可以從那裡開啟這個視窗、暫停或結束。",
         Text::DoneWindows => {
@@ -376,6 +380,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::FixSettings => "開啟設定",
         Text::FixRestart => "重新啟動背景服務",
         Text::FixReplace => "改用這個應用程式內附的版本",
+        Text::FixRemoveExtension => "移除舊的擴充套件",
+        Text::FixTurnOn => "啟用",
+        Text::FixLogOut => "立即登出",
         // Using this app instead of another copy
         Text::ReplaceTitle => "要改用這個應用程式內附的版本嗎？",
         Text::ReplaceWhat => {
@@ -389,6 +396,24 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::ReplaceWhere => "另外安裝的那一份：{program}",
         Text::ReplaceDone => "已經改用這個應用程式內附的版本。",
+        // The extension for GNOME
+        Text::RemoveExtensionTitle => "要移除舊的擴充套件嗎？",
+        Text::RemoveExtensionWhat => "會刪除這個資料夾：{path}",
+        Text::RemoveExtensionKeeps => {
+            "你的裝置、設定與其他擴充套件都不受影響。新的擴充套件已經安裝好了。"
+        }
+        Text::RemoveExtensionThen => "移除之後，需要登出並重新登入一次，GNOME 才會使用新的。",
+        Text::RemoveExtensionDone => "已經移除舊的擴充套件。",
+        Text::AllowExtensionsTitle => "要讓 GNOME 重新執行擴充套件嗎？",
+        Text::AllowExtensionsWhat => {
+            "這台電腦關閉了所有的擴充套件，而 rclinc 需要自己的擴充套件才能運作。繼續之後，其他原本已啟用的擴充套件也會重新執行。"
+        }
+        Text::ExtensionTurnedOn => "已經啟用擴充套件。",
+        Text::LogOutTitle => "要立即登出嗎？",
+        Text::LogOutWhat => "登出會關閉所有開啟的程式，請先存檔再繼續。",
+        Text::LogOutThen => {
+            "系統會再詢問一次，你確認之後才會登出。重新登入後，rclinc 就會使用新的擴充套件。如果到時還缺少什麼，這個視窗會說明下一步。"
+        }
     }
 }
 
@@ -554,6 +579,51 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "這台電腦還無法同步圖片",
             "目前使用的 GNOME 擴充套件來自舊版的 rclinc。文字的同步不受影響。",
             "請登出再重新登入。如果沒有改善，請安裝這個版本附帶的擴充套件。",
+        ],
+        Trouble::ExtensionLogin => [
+            "需要重新登入，才能使用新的擴充套件",
+            "新的 GNOME 擴充套件已經安裝好了，但 GNOME 只在登入時載入它。在那之前無法同步圖片，也可能漏掉部分文字。",
+            "請先存檔，再登出並重新登入。",
+        ],
+        Trouble::ExtensionCovered => [
+            "目前使用的是舊的擴充套件，不是新的",
+            "你的家目錄裡還留著舊版 rclinc 的 GNOME 擴充套件，GNOME 會優先使用它。只重新登入不會改善。",
+            "請移除舊的擴充套件。你的裝置與設定不受影響。",
+        ],
+        Trouble::ExtensionKept => [
+            "目前使用的是舊的擴充套件，不是新的",
+            "rclinc 不會移除它，因為它的資料夾是連結、不在你的家目錄裡，或是含有其他內容。技術細節會說明它的位置。",
+            "請用「檔案」應用程式把那個資料夾移到別的地方，按 Ctrl+H 可以顯示隱藏的資料夾。完成後再檢查一次。",
+        ],
+        Trouble::ExtensionOff => [
+            "GNOME 擴充套件還沒有啟用",
+            "在這個桌面環境，rclinc 需要它才能知道你複製了什麼。",
+            "請啟用它，不需要重新登入。",
+        ],
+        Trouble::ExtensionMissing => [
+            "沒有安裝適用的 GNOME 擴充套件",
+            "在這個桌面環境，rclinc 需要它才能知道你複製了什麼。Ubuntu 與 Debian 的安裝檔附帶這個擴充套件，AppImage 則沒有。",
+            "在 Ubuntu 或 Debian 上，請下載安裝檔並開啟它，再登出並重新登入。",
+        ],
+        Trouble::ExtensionFails => [
+            "GNOME 擴充套件無法運作",
+            "它已經啟用，但 GNOME 沒有執行它，可能是它不適用於你的 GNOME 版本。",
+            "請登出並重新登入，再檢查一次。如果沒有改善，可以把檢查的報告提供給他人協助判斷。",
+        ],
+        Trouble::ExtensionNotRemoved => [
+            "無法移除舊的擴充套件",
+            "系統不允許，或是在這段時間內有了變動。",
+            "請再試一次。技術細節會說明系統的回應。",
+        ],
+        Trouble::ExtensionNotTurnedOn => [
+            "無法啟用擴充套件",
+            "GNOME 沒有接受，或是這個擴充套件有問題。",
+            "請登出並重新登入，再試一次。",
+        ],
+        Trouble::LogoutFailed => [
+            "沒有開始登出",
+            "系統沒有回應，或是這台電腦不允許這樣登出。",
+            "請先存檔，再開啟螢幕右上角的選單，從那裡登出。",
         ],
         Trouble::RequestFailed => [
             "沒有成功",
