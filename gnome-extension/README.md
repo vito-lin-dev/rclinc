@@ -12,13 +12,20 @@ rclinc daemon over D-Bus. It also puts those from the daemon into the clipboard.
   programs.
 
 **State:** with 0.1.0, a person copied and pasted texts in both directions in GNOME
-Shell 46.0 on Wayland, from a terminal. The present version is tried on the CI, in a real
-GNOME Shell 46 without a screen: texts and images in both directions, marked ones, large
-ones, and that nothing written here is reported as new. **No person has used it with images
-yet.** Please go through the manual tests below. The logic is also covered by unit tests
+Shell 46.0 on Wayland, from a terminal, and with 0.2.0 images in both directions. The
+present version is tried on the CI, in a real GNOME Shell 46 without a screen: texts and
+images in both directions, marked ones, large ones, and that nothing written here is
+reported as new. Please go through the manual tests below. The logic is also covered by unit tests
 with stand-ins for GNOME's libraries.
 
 ## Install
+
+**If you use the Debian package of the app, do not copy anything.** It contains the extension, and the
+app turns it on. A copy in the home directory would be used instead of the one from the
+package, also after an update. The app and `rclinc doctor` say if that is so, and the app can
+remove that copy.
+
+Without the package:
 
 ```bash
 mkdir -p ~/.local/share/gnome-shell/extensions/rclinc@localhost
@@ -36,7 +43,7 @@ gnome-extensions info rclinc@localhost     # State: ACTIVE (or ENABLED)
 Start `rclinc daemon` after that. It looks for the extension only while it
 starts, for up to five seconds.
 
-**Updating:** copy both files again, unless a package has done it, then **log out and in
+**Updating:** copy both files again, then **log out and in
 again**. GNOME Shell goes on using the old one until then.
 
 - A daemon of 0.2.0 with the extension of 0.1: texts work, images do not. `rclinc status`
@@ -114,7 +121,7 @@ D-Bus interfaces:
 | Daemon | `org.rclinc.Daemon1` | `/org/rclinc/Daemon1` | `org.rclinc.Daemon1.ClipboardChanging()`, `ClipboardChanged(sb)`, `ImageChanged(ay)`, `ImageTooLarge()`, `ExtensionReady()` |
 
 The description of the extension's interface also contains its version, which
-`rclinc doctor` compares: 2 with 0.2.0. It is an annotation, not a method or property.
+`rclinc doctor` compares: 2 since 0.2.0. It is an annotation, not a method or property.
 
 An image is a PNG file and an ordinary argument of a call, up to 16 MiB. Nothing is written
 to disk on the way. The extension only reads images after the daemon has asked for them with

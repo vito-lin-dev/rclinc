@@ -20,15 +20,9 @@ what has not.
 
 macOS 12 is the oldest version that the app claims to support. The CI only uses newer ones.
 
-On GNOME with Wayland, copying also needs the [extension](../gnome-extension/README.md). The
-Debian package contains it; log out and in again after installing, then turn it on:
-
-```bash
-gnome-extensions enable rclinc@localhost
-```
-
-If you had copied the extension to `~/.local/share/gnome-shell/extensions` before, remove that
-one, because GNOME prefers it. The AppImage does not contain the extension.
+On GNOME with Wayland, copying also needs an extension for GNOME. The Debian package contains it, and
+the app tells you what is left to do, see [the extension for GNOME](#the-extension-for-gnome). The
+AppImage does not contain it.
 
 ## Installing
 
@@ -131,11 +125,28 @@ again.
 - **Devices with 0.1 get no images.** "Devices" says so and leads to the download page. Texts go on
   as before, whichever computer you update first. Two new computers that are only connected through an
   old one do not get each other's images either.
-- **GNOME:** log out and in again after an update of rclinc. Until then GNOME uses the old extension,
-  which only knows texts, and "Check" says so.
+- **GNOME:** log out and in again after an update from 0.1. Until then GNOME uses the old extension,
+  which only knows texts, and the app [says so](#the-extension-for-gnome).
 - **To turn it off,** use "Share images" in the settings. This computer then neither sends images nor
   gets any. The other devices are not affected.
 - **"Hide what was copied"** also hides images, until you choose "Show".
+
+## The extension for GNOME
+
+On GNOME with Wayland, only an extension can notice what you copy. The first setup, the main page and
+"Check" say if something is missing, and each case has its own button:
+
+| The app says | Why | What the button does |
+| --- | --- | --- |
+| You need to log in again to use the new extension | GNOME looks for extensions only when you log in | **Log out now** says that this closes all programs, and then lets GNOME ask you with its own window. Save your work first |
+| An old extension is used instead of the new one | Your home folder has a copy from an earlier version, and GNOME prefers that one. Logging in again does not help | **Remove the old extension** shows the folder that will be deleted, and asks. Your devices, settings and other extensions stay. Afterwards, log out and in again once |
+| The extension for GNOME is not turned on | It is installed, but GNOME does not run it | **Turn on.** This works at once. If all extensions are turned off on this computer, the app asks first, because the others would run again as well |
+| The right extension for GNOME is not installed | There is none, or only an old one, for example with the AppImage | **Download** leads to the installers |
+
+rclinc only removes the copy in your home folder, and only if it is its own. If the folder is a link, is
+somewhere else or contains other files, the app leaves it alone, explains that, and shows where it is.
+
+After an update from a version with the old copy, there are two steps: remove it, then log in again.
 
 ## The background service
 
@@ -197,8 +208,8 @@ any 0.1. They do not know these settings and would not start, see [INSTALL.md](I
 
 ## Devices with another version
 
-0.2.0 works together with 0.1.0 and 0.1.1, so you can update one computer after the other. Texts
-travel in both directions; only [images](#images) need 0.2.0 on both sides. The details of a device
+0.2 works together with 0.1.0 and 0.1.1, so you can update one computer after the other. Texts
+travel in both directions; only [images](#images) need 0.2 on both sides. The details of a device
 show its version, except for 0.1, which does not tell it.
 
 A later version may change how the devices talk to each other in a way that no longer fits. Then "Devices" and "Check" say that a device uses

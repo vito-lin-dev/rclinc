@@ -39,7 +39,7 @@ contain malware. [docs/GUI.md](docs/GUI.md#what-macos-says-about-an-app-that-is-
 shows the warning and tells more,
 [also about Windows](docs/GUI.md#what-windows-says-about-an-app-that-is-not-signed).
 
-On GNOME, also turn on the [extension](docs/GUI.md#requirements).
+On GNOME, the app also helps you to turn on [its extension](docs/GUI.md#the-extension-for-gnome).
 
 ## First steps
 
@@ -91,7 +91,8 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
   0.1, but devices with 0.1 get no images, and images do not pass through them. "Devices" says which
   ones are older.
 - **On GNOME with Wayland, log out and in again after the update,** so that GNOME loads the new
-  extension. Until then, only texts are shared.
+  extension. Until then, only texts are shared. The app says so, and also if an old copy of the
+  extension [is in the way](docs/GUI.md#the-extension-for-gnome).
 - Each device keeps at most 64 MiB of images in memory. It fetches an older one from the others when
   you choose it. If nobody has it any more, "Recent" says so.
 - Images above 2 MB are not fetched automatically through a relay. Choose them under "Recent".
@@ -533,7 +534,7 @@ which is UDP port 5353.
 
 | Backend | Used on | Notices changes | Made to recognise as sensitive |
 | --- | --- | --- | --- |
-| `gnome` | GNOME on Wayland | through a [GNOME Shell extension](gnome-extension/README.md) that you have to install | `x-kde-passwordManagerHint` |
+| `gnome` | GNOME on Wayland | through a [GNOME Shell extension](gnome-extension/README.md) that the Debian package contains | `x-kde-passwordManagerHint` |
 | `data-control` | KDE Plasma, Sway, Hyprland and others on Wayland | events | `x-kde-passwordManagerHint` |
 | `x11` | X11, and as a fallback on Wayland | events | `x-kde-passwordManagerHint`, if the program tells its formats |
 | `windows` | Windows | events | the three formats Windows defines for this |

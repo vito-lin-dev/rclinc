@@ -18,6 +18,26 @@ to `0.2`, but not with the third.
 
 It works together with 0.2.0 and 0.1: the protocols and the `state` file are the same.
 
+**GNOME with Wayland.** After the update to 0.2.0, some computers said that images could not be
+shared, also after logging in again. An old extension for GNOME in the home directory, copied there
+by hand for an earlier version, was used instead of the new one.
+
+- The app now tells apart what is wrong and has a button for it: "Log out now" if GNOME has not loaded
+  the new extension yet, "Remove the old extension" if an old copy is in the way, and "Turn on" if it is
+  not turned on. Each of them says first what will happen.
+- The first setup also turns the extension on. No terminal is needed for any of this.
+- "Check" has one entry for it instead of two.
+- `rclinc doctor` says which case it is, and where that copy is.
+
+Also corrected:
+
+- After two images had arrived one after the other, copying the first one again had no effect the first
+  time.
+
+Changed:
+
+- `rclinc --version` also names the protocol for images, `rclinc/sync/2`.
+
 ## 0.2.0 (2026-12-31)
 
 **Images.** Copy an image or take a screenshot on one computer, and paste it on another.

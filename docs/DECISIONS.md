@@ -891,3 +891,35 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   gaps of that size stayed behind, and more were possible with more threads. The CI found that, in one of
   two runs of the same program. The alternatives were an allocator of our own for the whole program, or a
   setting of the usual one, which needs `unsafe` or a variable in the environment.
+
+## 0.2.1
+
+- **GNOME Shell is asked over D-Bus, with the interfaces that its own tools use.**
+  `org.gnome.Shell.Extensions` is what `gnome-extensions` calls, and `org.gnome.SessionManager.Logout(0)`
+  is what `gnome-session-quit --logout` calls. So neither tool has to be installed, and no dependency was
+  added. `0` is the kind with the question of the system; the two others are never used.
+- **What is on the disk and what GNOME Shell runs are compared.** GNOME Shell looks for extensions once,
+  when it starts, takes the copy of the user before those of packages, and loads the code of each only
+  once (`extensionSystem.js`, `fileUtils.js`, versions 42.9, 46.0 and 48.0). On Wayland it cannot be
+  restarted without ending the session (`runDialog.js`). So "log in again" is only right if the new
+  copy would then be the first one.
+- **rclinc removes the old copy itself, and not with `UninstallExtension`.** That function deletes
+  whatever directory GNOME Shell has loaded, with everything in it, and ends the extension at once. rclinc
+  removes what the user has been shown, file by file and only files that belong to the extension, and then
+  the empty directory. The old one goes on running until the user logs out, so texts are still shared.
+- **A copy is only removed if it is in the way.** It has to be in the home directory of the user without
+  any link on the way, older than the one it hides, and contain nothing but files of our extension. All of
+  this is checked again at the moment of removing.
+- **Only turning on a single extension happens without a second question.** It changes nothing else, and
+  the button says what it does. If all extensions are turned off, the others would run again as well, so
+  the app asks.
+- **The background service is restarted after turning on**, because it only looks for the extension while
+  it starts. What it had noticed before is only in its memory, like after any other restart.
+- **The model only looks at the extension on GNOME with Wayland**, which the environment tells, like for
+  the choice of the backend. Its effects name neither a path nor an extension (S22).
+- **The clipboards say when an image of ours has arrived.** Before, the daemon waited for a report of each
+  image that it had written. Most clipboards never send one, so the copy of an older image was taken for
+  it. Now it knows when its own image is there, and everything after that is a copy by the user. The
+  fingerprint still keeps the present image from becoming a new entry (S28).
+- **GNOME Shell is started six times in the test of an update.** Each start is a login of the same
+  made-up user, whose home directory is temporary. The old extension is the released one of 0.1.1.

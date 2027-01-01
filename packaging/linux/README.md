@@ -20,7 +20,7 @@ to try it.
 ## Before
 
 - Set the group up first, and stop a daemon that is still running.
-- On GNOME, install the [extension](../../gnome-extension/README.md) first. The daemon
+- On GNOME, the [extension](../../gnome-extension/README.md) has to be turned on first. The daemon
   looks for it only while it starts.
 - Your desktop has to use the target. This must print `active`:
 
