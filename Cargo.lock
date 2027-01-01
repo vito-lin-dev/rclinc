@@ -3229,6 +3229,7 @@ dependencies = [
  "rclinc-core",
  "rclinc-image",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.24",

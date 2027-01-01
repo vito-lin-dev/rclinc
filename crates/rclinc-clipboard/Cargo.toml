@@ -38,6 +38,7 @@ windows-sys = { workspace = true, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard.workspace = true
+serde_json.workspace = true
 wl-clipboard-rs.workspace = true
 # The version arboard uses.
 tokio-stream.workspace = true
@@ -56,4 +57,5 @@ tokio-stream.workspace = true
 # The D-Bus side of the GNOME backend is tested on every Unix system, over a
 # direct connection without a message bus.
 [target.'cfg(unix)'.dev-dependencies]
+serde_json.workspace = true
 zbus = { workspace = true, features = ["p2p"] }

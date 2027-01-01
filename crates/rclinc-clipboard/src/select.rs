@@ -152,9 +152,14 @@ fn open_one(
     }
 }
 
+/// Whether the clipboard needs the extension of GNOME Shell.
+pub(crate) fn is_gnome_on_wayland() -> bool {
+    let candidates = linux_candidates(|name| std::env::var(name).ok());
+    candidates.contains(&BackendKind::Gnome)
+}
+
 /// Order in which to try the Linux backends, given the environment variables
 /// of the session. Independent of the platform it runs on, for the tests.
-#[cfg(any(target_os = "linux", test))]
 fn linux_candidates(variable: impl Fn(&str) -> Option<String>) -> Vec<BackendKind> {
     let is_set = |name| variable(name).is_some_and(|value| !value.is_empty());
     let is_wayland = is_set("WAYLAND_DISPLAY")

@@ -36,7 +36,7 @@ use crate::{
     default_service = "org.gnome.Shell",
     default_path = "/org/gnome/Shell/Extensions/Rclinc"
 )]
-trait Extension {
+pub(crate) trait Extension {
     fn write_text(&self, text: &str) -> zbus::Result<()>;
     fn write_image(&self, png: &[u8]) -> zbus::Result<()>;
     /// Whether to report images. The extension does not until it is asked to, so one that is
@@ -46,7 +46,7 @@ trait Extension {
 
 /// The version of the interface between this program and the extension. Both go up
 /// together whenever either has to know something new.
-const EXTENSION_VERSION: u32 = 2;
+pub(crate) const EXTENSION_VERSION: u32 = 2;
 
 /// The first one that knows images.
 const VERSION_WITH_IMAGES: u32 = 2;
@@ -59,8 +59,9 @@ const NEEDS_UPDATE: &str = "the GNOME Shell extension needs an update before it 
 const VERSION_ANNOTATION: &str = "\"org.rclinc.Version\"";
 
 /// Reads the version from the description of the interface, which every object on the bus
-/// has anyway. So the extension needs no further method or property (S10).
-fn extension_version(description: &str) -> Option<u32> {
+/// has anyway. So the extension needs no further method or property (S10). The code of the
+/// extension contains the same description.
+pub(crate) fn extension_version(description: &str) -> Option<u32> {
     let mut elements = description.split('<');
     let element = elements.find(|element| {
         element.starts_with("annotation") && element.contains(VERSION_ANNOTATION)
@@ -70,13 +71,25 @@ fn extension_version(description: &str) -> Option<u32> {
 }
 
 /// The first extensions had no version.
-fn compare(version: Option<u32>) -> Extension {
+pub(crate) fn compare(version: Option<u32>) -> Extension {
     match version.unwrap_or(0).cmp(&EXTENSION_VERSION) {
         Ordering::Less => Extension::Older,
         Ordering::Equal => Extension::Fits,
         Ordering::Greater => Extension::Newer,
     }
 }
+
+/// Asks the shell which interfaces exist at the path of the extension, which does not need a
+/// method of its own in the extension. `None` if it is not running.
+pub(crate) async fn describe(extension: &ExtensionProxy<'_>) -> Option<String> {
+    let extension = extension.inner();
+    let description = timeout(PATIENCE, extension.introspect()).await.ok()?.ok()?;
+    let is_ours = description.contains(extension.interface().as_str());
+    is_ours.then_some(description)
+}
+
+/// How long the extension may take to answer.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What goes into the clipboard.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,8 +344,6 @@ pub(crate) use session::open;
 mod session {
     //! Life on the session bus.
 
-    use std::time::Duration;
-
     use tokio::{
         sync::mpsc::{UnboundedSender, unbounded_channel},
         time::{Instant, sleep},
@@ -342,9 +353,6 @@ mod session {
 
     use super::*;
     use crate::{BackendStatus, ClipboardBackend, OnChange, WriteError};
-
-    /// How long the extension may take to answer.
-    const PATIENCE: Duration = Duration::from_secs(5);
 
     const SERVICE_NAME: &str = "org.rclinc.Daemon1";
     const SERVICE_PATH: &str = "/org/rclinc/Daemon1";
@@ -479,15 +487,10 @@ mod session {
         Ok((connection, extension, fits))
     }
 
-    /// Asks the shell which interfaces exist at the path of the extension. This
-    /// does not need a method of its own in the extension.
     async fn wait_for_extension(extension: &ExtensionProxy<'_>) -> Result<String, String> {
-        let extension = extension.inner();
         let give_up = Instant::now() + PATIENCE;
         loop {
-            if let Ok(Ok(description)) = timeout(PATIENCE, extension.introspect()).await
-                && description.contains(extension.interface().as_str())
-            {
+            if let Some(description) = describe(extension).await {
                 return Ok(description);
             }
             if Instant::now() >= give_up {
