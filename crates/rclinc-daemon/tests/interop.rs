@@ -29,14 +29,20 @@ struct Old {
 
 impl Old {
     async fn start(program: PathBuf) -> Self {
+        Self::start_with(program, "none").await
+    }
+
+    async fn start_with(program: PathBuf, backend: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         // Without this, it would use the real clipboard.
-        let config = "clipboard.backend = \"none\"\n\
-                      notify.enabled = false\n\
-                      discovery.dns = false\n\
-                      discovery.mdns = false\n\
-                      relay.mode = \"disabled\"\n\
-                      network.bind = \"127.0.0.1:0\"\n";
+        let config = format!(
+            "clipboard.backend = \"{backend}\"\n\
+             notify.enabled = false\n\
+             discovery.dns = false\n\
+             discovery.mdns = false\n\
+             relay.mode = \"disabled\"\n\
+             network.bind = \"127.0.0.1:0\"\n"
+        );
         std::fs::write(directory.path().join("config.toml"), config).unwrap();
         let mut daemon = Self::command(&program, &directory, "daemon");
         let daemon = daemon.stderr(Stdio::null()).spawn().unwrap();
@@ -238,5 +244,115 @@ async fn images_pass_by_an_older_version_without_disturbing_it() {
             }
         }
         tokio::join!(a.stop(), b.stop());
+    }
+}
+
+/// Puts a PNG file into the clipboard of the virtual screen, or reads it from there.
+async fn xclip(arguments: &str, file: &std::path::Path) -> Vec<u8> {
+    let mut command = tokio::process::Command::new("xclip");
+    command
+        .args(["-selection", "clipboard", "-t", "image/png", arguments])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if arguments == "-i" {
+        // It goes on in the background, so its output must not be waited for.
+        let status = command.arg(file).status();
+        assert!(timeout(PATIENCE, status).await.unwrap().unwrap().success());
+        return Vec::new();
+    }
+    let output = command.stdout(Stdio::piped()).output();
+    timeout(PATIENCE, output).await.unwrap().unwrap().stdout
+}
+
+/// With `RCLINC_OLD_CLIPBOARD=x11`, the old program has a clipboard, which has to be that of a
+/// virtual screen, and images go there and back. Without, it is a device that takes no images.
+#[tokio::test]
+#[ignore = "started by scripts/interop.sh, which builds the old version"]
+async fn images_go_to_and_from_an_older_version_that_knows_them() {
+    let program = std::env::var_os("RCLINC_OLD_PROGRAM").expect("the path of the old program");
+    let backend = std::env::var("RCLINC_OLD_CLIPBOARD").unwrap_or("none".to_owned());
+    assert!(["none", "x11"].contains(&backend.as_str()));
+    for old_founds in [true, false] {
+        let old = Old::start_with(PathBuf::from(&program), &backend).await;
+        let status = old.json("status").await;
+        assert_eq!(status["clipboard"]["backend"], backend.as_str(), "{status}");
+        let mut new = Device::new(&MemoryLookup::new()).await;
+        new.stop().await;
+        new.images = true;
+        new.start().await;
+        let (old_address, new_address) = (old.address().await, address(&new).await);
+        if old_founds {
+            old.run("init --name old").await;
+            let added = format!("peers add {} --name new", with_address(new_address));
+            old.run(&added).await;
+            new.command(Command::Join(old_address)).await;
+        } else {
+            new.command(Command::Init { name: None }).await;
+            let (device, name) = (old_address, name("old"));
+            new.command(Command::AddMember { device, name }).await;
+            old.run(&format!("join {}", with_address(new_address)))
+                .await;
+        }
+        assert_eq!(protocol(&new, old_address.device).await, 2);
+
+        let picture = |seed: u8| {
+            let encoded = rclinc_image::encode(300, 200, false, |y, row| {
+                for (x, byte) in row.iter_mut().enumerate() {
+                    *byte = (x as u8 ^ y as u8).wrapping_mul(seed);
+                }
+                Ok(())
+            });
+            encoded.unwrap()
+        };
+        let (ours, theirs) = (picture(3), picture(5));
+        let hashes = [&theirs, &ours].map(|png| ContentHash::of_bytes(png.as_bytes()));
+        new.clipboard
+            .copy_image(ours.clone(), Sensitivity::NotSensitive);
+        let file = old.directory.path().join("picture.png");
+        if backend == "x11" {
+            let arrived = async || xclip("-o", &file).await == ours.as_bytes();
+            eventually(arrived).await;
+            std::fs::write(&file, theirs.as_bytes()).unwrap();
+            xclip("-i", &file).await;
+            let arrived = new.clipboard.wait_for_image(hashes[0]);
+            timeout(PATIENCE, arrived).await.unwrap();
+            assert_eq!(new.clipboard.image().unwrap().data(), &theirs);
+        }
+        new.clipboard.copy("from new", Sensitivity::NotSensitive);
+        eventually(async || old.json("status").await["history_length"] != 0).await;
+        old.push("from old").await;
+        new.wait_for_text("from old").await;
+
+        let here = new.history().await.into_iter();
+        let here: Vec<_> = here.map(|entry| entry.hash).collect();
+        let there = async || {
+            let history = old.json("history").await;
+            let entries = history["entries"].as_array().unwrap().iter();
+            let hashes = entries.map(|entry| entry["hash"].as_str().unwrap().to_owned());
+            hashes.collect::<Vec<_>>()
+        };
+        if backend == "x11" {
+            // Each image is there once, in the same place.
+            assert_eq!(here[2..], hashes.map(|hash| hash.short()));
+            eventually(async || there().await == here).await;
+        } else {
+            assert_eq!(here[2..], [hashes[1].short()]);
+            eventually(async || there().await == here[..2]).await;
+        }
+        let events = old.run("events --json").await.to_lowercase();
+        for complaint in ["closed the connection", "history item", "version"] {
+            assert!(!events.contains(complaint), "{events}");
+        }
+        for event in new.events().await {
+            let is_fine = match &event.kind {
+                EventKind::DeviceJoined { .. } | EventKind::ThisDeviceJoined => true,
+                // It may knock before the news of its joining has arrived.
+                EventKind::StrangerRefused { device } => device.id == old_address.device,
+                _ => false,
+            };
+            assert!(is_fine, "{event:?}");
+        }
+        new.stop().await;
     }
 }

@@ -98,19 +98,30 @@ jobs:
   # Whether this version still understands a released one, which others may keep for a long
   # time. docs/RELEASING.md says when to change the tag.
   interop:
-    name: together with an older version
+    name: together with ${{ matrix.version }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The last one without images, and the first one with them.
+        version: [v0.1.1, v0.2.0]
     env:
-      OLD_VERSION: v0.1.1
+      OLD_VERSION: ${{ matrix.version }}
     steps:
       - uses: actions/checkout@v6
       - name: Get the older version
         run: git fetch --depth=1 origin "refs/tags/$OLD_VERSION:refs/tags/$OLD_VERSION"
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
+      - name: Install a virtual screen and a program that copies images
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends xvfb xauth xclip
       - name: Pair, copy, clear and revoke, with either version as the first
-        run: scripts/interop.sh "$OLD_VERSION"
+        env:
+          RCLINC_OLD_CLIPBOARD: x11
+        run: xvfb-run --auto-servernum scripts/interop.sh "$OLD_VERSION"
 
   # The graphical interface, in a job of its own: the one above proves that the command line
   # needs none of what is installed here (D56).

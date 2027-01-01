@@ -9,6 +9,10 @@
 #
 # Builds the old version in target/interop and leaves the working directory and the branch
 # alone. The daemons use directories of their own, no clipboard, and nothing but 127.0.0.1.
+#
+# A released program can only show what it does with images if it has a clipboard. On a virtual
+# screen, such as that of `xvfb-run`, RCLINC_OLD_CLIPBOARD=x11 gives it one. That replaces what is
+# in that clipboard, so never do it on a screen in use.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -195,8 +199,17 @@ for founder in $founders; do
 done
 
 # The program here has no simulated clipboard, so images need a test.
-echo "images between two new versions, together with the old one"
+case $tag in
+    v0.1.*)
+        echo "images between two new versions, together with the old one"
+        test=images_pass_by_an_older_version_without_disturbing_it
+        ;;
+    *)
+        echo "images to and from the old version, whose clipboard is: ${RCLINC_OLD_CLIPBOARD:-none}"
+        test=images_go_to_and_from_an_older_version_that_knows_them
+        ;;
+esac
 RCLINC_OLD_PROGRAM=$work/bin/old cargo test --quiet --locked -p rclinc-daemon --test interop \
-    -- --ignored --exact images_pass_by_an_older_version_without_disturbing_it ||
+    -- --ignored --exact "$test" ||
     fail "images"
 echo "interop with $tag: ok"
