@@ -53,6 +53,8 @@ memmap2 = "0.9.12"
 postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 proptest = "1.12"
 # The version spake2 uses.
+# Draws QR codes, without any dependency of its own.
+qrcodegen = "1.8"
 rand_core = "0.6"
 # Both as iroh uses them. The certificates are those that the system trusts.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }

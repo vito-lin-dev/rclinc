@@ -6,7 +6,7 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use rclinc_core::{Command, DeviceId, DeviceName, PairingCode, PeerAddr, Selection};
+use rclinc_core::{Command, DeviceId, DeviceName, Invitation, PairingCode, PeerAddr, Selection};
 use serde::{Deserialize, Serialize};
 
 use crate::report::{
@@ -67,6 +67,14 @@ pub enum Request {
         /// New name for this device, if it should change.
         name: Option<DeviceName>,
     },
+    /// Join through a member that has shown all of this as a QR code. Its addresses are only used
+    /// for this, and not kept.
+    Accept {
+        /// What the user has scanned and agreed to.
+        invitation: Invitation,
+        /// New name for this device, if it should change.
+        name: Option<DeviceName>,
+    },
     /// Why the last [`Request::PairJoin`] has failed, for programs.
     JoinProblem,
     /// End the daemon.
@@ -95,7 +103,7 @@ impl Request {
     pub fn patience(&self) -> Duration {
         match self {
             // Includes the search for the other device.
-            Self::PairJoin { .. } => Duration::from_secs(60),
+            Self::PairJoin { .. } | Self::Accept { .. } => Duration::from_secs(60),
             _ => TIMEOUT,
         }
     }
@@ -127,7 +135,7 @@ pub enum Response {
     Pairing(PairingReport),
     /// Answer to [`Request::JoinProblem`]: nothing if there was no attempt or it worked.
     JoinProblem(Option<JoinProblem>),
-    /// Answer to [`Request::PairJoin`]: joining through this member.
+    /// Answer to [`Request::PairJoin`] and [`Request::Accept`]: joining through this member.
     Paired(DeviceId),
     /// A text of the history is in the clipboard again.
     Copied {

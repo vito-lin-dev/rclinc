@@ -17,8 +17,8 @@ use iroh::{
 };
 use rclinc_core::{
     ByeReason, CONNECT_TIMEOUT, ContentHash, DeviceId, DeviceKey, DeviceName, FetchError,
-    ImageData, MAX_RETRY_DELAY, Message, PAIR_ALPN, PairingCode, PairingError, PeerAddr, SYNC_ALPN,
-    retry_delay, v2,
+    ImageData, Invitation, MAX_RETRY_DELAY, Message, PAIR_ALPN, PairingCode, PairingError,
+    PeerAddr, SYNC_ALPN, retry_delay, v2,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -396,20 +396,45 @@ impl Network {
         code: PairingCode,
         sponsor: Option<PeerAddr>,
     ) -> impl Future<Output = Result<DeviceId, JoinError>> + Send + 'static {
-        let joiner = Joiner {
+        let joiner = self.joiner(name, code);
+        let nearby = self.nearby.clone();
+        async move {
+            match (sponsor, nearby) {
+                (Some(sponsor), _) => joiner
+                    .join(sponsor, Vec::new())
+                    .await
+                    .map(|()| sponsor.device),
+                (None, Some(nearby)) => joiner.search(nearby).await,
+                (None, None) => Err(JoinError::NoDiscovery),
+            }
+        }
+    }
+
+    /// The same for what was scanned. This device is looked for in every way there is, and at the
+    /// addresses it has named. Nothing remembers those for later.
+    pub fn join_with_invitation(
+        &self,
+        name: DeviceName,
+        invitation: &Invitation,
+    ) -> impl Future<Output = Result<DeviceId, JoinError>> + Send + 'static {
+        let joiner = self.joiner(name, invitation.code().clone());
+        let sponsor = invitation.device();
+        let addresses = invitation.addresses().to_vec();
+        async move {
+            joiner
+                .join(sponsor.into(), addresses)
+                .await
+                .map(|()| sponsor)
+        }
+    }
+
+    fn joiner(&self, name: DeviceName, code: PairingCode) -> Joiner {
+        Joiner {
             endpoint: self.router.endpoint().clone(),
             relays: self.relays.clone(),
             local: self.registry.local(),
             name,
             code,
-        };
-        let nearby = self.nearby.clone();
-        async move {
-            match (sponsor, nearby) {
-                (Some(sponsor), _) => joiner.join(sponsor).await.map(|()| sponsor.device),
-                (None, Some(nearby)) => joiner.search(nearby).await,
-                (None, None) => Err(JoinError::NoDiscovery),
-            }
         }
     }
 

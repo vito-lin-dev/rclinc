@@ -21,6 +21,7 @@ fn answer_from_engine(engine: &Engine, request: &Request) -> Response {
         | Request::PairStatus
         | Request::PairStop
         | Request::PairJoin { .. }
+        | Request::Accept { .. }
         | Request::JoinProblem
         | Request::Stop
         | Request::Diagnose

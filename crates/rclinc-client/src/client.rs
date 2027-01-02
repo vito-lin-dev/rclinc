@@ -9,7 +9,7 @@ use std::{
 
 use rclinc_clipboard::platform::{ControlStream, connect_control};
 use rclinc_core::{
-    Command, DeviceId, DeviceName, PairingCode, PeerAddr, Selection,
+    Command, DeviceId, DeviceName, Invitation, PairingCode, PeerAddr, Selection,
     codec::{FrameError, HEADER_BYTES, decode_payload, payload_length},
 };
 use thiserror::Error;
@@ -132,6 +132,9 @@ requests! {
     /// network. Returns the member that let this device in.
     pair_join(code: PairingCode, peer: Option<PeerAddr>, name: Option<DeviceName>) =
         Request::PairJoin { code, peer, name }, Response::Paired(member) => member, DeviceId;
+    /// Joins through the member that has shown this as a QR code, after the user has agreed.
+    accept(invitation: Invitation, name: Option<DeviceName>) =
+        Request::Accept { invitation, name }, Response::Paired(member) => member, DeviceId;
     /// Why the last [`Client::pair_join`] has failed.
     join_problem() = Request::JoinProblem,
         Response::JoinProblem(problem) => problem, Option<JoinProblem>;

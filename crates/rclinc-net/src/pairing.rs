@@ -3,12 +3,13 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 use iroh::{
-    Endpoint, RelayUrl,
+    Endpoint, EndpointAddr, RelayUrl,
     endpoint::{Connection, ConnectionError, RecvStream, SendStream},
     protocol::{AcceptError, ProtocolHandler},
 };
@@ -303,15 +304,24 @@ pub(crate) struct Joiner {
 }
 
 impl Joiner {
-    /// Enters the code at one device.
-    pub(crate) async fn join(&self, sponsor: PeerAddr) -> Result<(), JoinError> {
-        let connection = self.connect(sponsor).await?;
+    /// Enters the code at one device, which may also be at `more` addresses.
+    pub(crate) async fn join(
+        &self,
+        sponsor: PeerAddr,
+        more: Vec<SocketAddr>,
+    ) -> Result<(), JoinError> {
+        let connection = self.connect(sponsor, more).await?;
         self.enter_code(sponsor.device, connection).await
     }
 
     /// Connects without giving away anything about the code.
-    async fn connect(&self, sponsor: PeerAddr) -> Result<Connection, JoinError> {
+    async fn connect(
+        &self,
+        sponsor: PeerAddr,
+        more: Vec<SocketAddr>,
+    ) -> Result<Connection, JoinError> {
         let remote = endpoint_addr(&sponsor, &self.relays).ok_or(JoinError::Unreachable)?;
+        let remote = more.into_iter().fold(remote, EndpointAddr::with_ip_addr);
         let sponsor = sponsor.device;
         let connect = self.endpoint.connect(remote, PAIR_ALPN);
         timeout(CONNECT_TIMEOUT, connect)
@@ -441,7 +451,7 @@ impl Joiner {
         device: DeviceId,
     ) -> (DeviceId, Result<Connection, JoinError>) {
         sleep(pause).await;
-        (device, self.connect(device.into()).await)
+        (device, self.connect(device.into(), Vec::new()).await)
     }
 }
 

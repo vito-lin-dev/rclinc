@@ -18,6 +18,7 @@ mod hex;
 mod history;
 mod image;
 mod images;
+mod invitation;
 mod item;
 mod limiter;
 mod membership;
@@ -41,6 +42,7 @@ pub use image::{
     Image, ImageData, ImageFormat, ImageInfo, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
 };
 pub use images::{FetchError, ImageState, MAX_RELAYED_BYTES, MAX_STORED_BYTES};
+pub use invitation::{Invitation, ParseInvitationError};
 pub use item::{
     ClipText, ContentHash, HashPrefix, Item, ItemError, MAX_TEXT_BYTES, ParseHashPrefixError,
     Refusal, Sensitivity, check_local_text,

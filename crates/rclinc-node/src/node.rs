@@ -3,6 +3,7 @@
 use std::{
     collections::VecDeque,
     path::PathBuf,
+    pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -18,7 +19,8 @@ use rclinc_clipboard::{
 };
 use rclinc_core::{
     Action, Command, CommandError, ContentHash, DeviceId, DeviceName, Direction, Engine, Event,
-    GroupStatus, Input, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Selection, VersionGap,
+    GroupStatus, Input, Invitation, PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Selection,
+    VersionGap,
     v2::{AppVersion, DeviceKind},
 };
 use rclinc_net::{
@@ -249,6 +251,43 @@ struct Running {
 }
 
 /// How an attempt to pair by entering a code has ended.
+/// Through whom this device wants to join.
+enum Sponsor {
+    /// What the user has typed: a code, and perhaps a device and its address.
+    Typed(PairingCode, Option<PeerAddr>),
+    /// What the user has scanned and agreed to.
+    Scanned(Invitation),
+}
+
+impl Sponsor {
+    fn device(&self) -> Option<DeviceId> {
+        match self {
+            Self::Typed(_, peer) => peer.map(|peer| peer.device),
+            Self::Scanned(invitation) => Some(invitation.device()),
+        }
+    }
+
+    /// Enters the code. Returns the member, and its address if that is worth keeping.
+    fn join(
+        self,
+        network: &Network,
+        name: DeviceName,
+    ) -> Pin<Box<dyn Future<Output = Result<PeerAddr, JoinError>> + Send>> {
+        match self {
+            Self::Typed(code, peer) => {
+                let join = network.join_with_code(name, code, peer);
+                // The address that worked once is worth keeping.
+                Box::pin(async move { join.await.map(|device| peer.unwrap_or(device.into())) })
+            }
+            Self::Scanned(invitation) => {
+                let join = network.join_with_invitation(name, &invitation);
+                // Nobody has asked for these addresses to be kept (S36).
+                Box::pin(async move { join.await.map(PeerAddr::from) })
+            }
+        }
+    }
+}
+
 struct Joined {
     result: Result<PeerAddr, JoinError>,
     /// How this device is called now.
@@ -317,7 +356,11 @@ impl Running {
                 }
                 Some((request, sender)) = requests.recv() => match request {
                     Request::PairJoin { code, peer, name } => {
-                        self.start_joining(code, peer, name, sender);
+                        self.start_joining(Sponsor::Typed(code, peer), name, sender);
+                        Ok(())
+                    }
+                    Request::Accept { invitation, name } => {
+                        self.start_joining(Sponsor::Scanned(invitation), name, sender);
                         Ok(())
                     }
                     Request::Stop => {
@@ -559,13 +602,12 @@ impl Running {
     /// Enters a code in the background; `sender` gets the answer.
     fn start_joining(
         &mut self,
-        code: PairingCode,
-        sponsor: Option<PeerAddr>,
+        sponsor: Sponsor,
         name: Option<DeviceName>,
         sender: oneshot::Sender<Response>,
     ) {
         let problem = match self.engine.status() {
-            _ if sponsor.is_some_and(|peer| peer.device == self.engine.id()) => {
+            _ if sponsor.device() == Some(self.engine.id()) => {
                 Some(CommandError::SameDevice.to_string())
             }
             GroupStatus::Member => Some(format!(
@@ -585,15 +627,10 @@ impl Running {
             return;
         }
         let name = name.unwrap_or_else(|| self.engine.name().clone());
-        let join = self.network.join_with_code(name.clone(), code, sponsor);
+        let join = sponsor.join(&self.network, name.clone());
         self.joins.spawn(async move {
-            // The address that worked once is worth keeping.
-            let result = join.await.map(|device| match sponsor {
-                Some(sponsor) => sponsor,
-                None => device.into(),
-            });
             Joined {
-                result,
+                result: join.await,
                 name,
                 sender,
             }
@@ -881,9 +918,10 @@ impl Running {
             }
             Request::Id => Response::Id(self.engine.id()),
             // They have been dealt with before this.
-            Request::PairJoin { .. } | Request::Stop | Request::Thumbnail(_) => {
-                Response::Failed("this cannot be answered now".to_owned())
-            }
+            Request::PairJoin { .. }
+            | Request::Accept { .. }
+            | Request::Stop
+            | Request::Thumbnail(_) => Response::Failed("this cannot be answered now".to_owned()),
         })
     }
 }
