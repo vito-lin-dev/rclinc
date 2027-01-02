@@ -61,7 +61,26 @@ fail() {
     # The emulator says a lot about its graphics.
     adb logcat -d -s RustStdoutStderr:V rclinc:V AndroidRuntime:E libc:F DEBUG:F \
         chromium:V Console:V | grep -v -e 'bind attrib' -e 'child/runtime_features' | tail -150 >&2
+    case $1 in
+        *waited* | *deadline*) where_it_is >&2 || true ;;
+    esac
     exit 1
+}
+
+# What the app is doing when it does nothing any more: which threads are busy, where each of them
+# is, what it has started, and the state of the network.
+where_it_is() {
+    local process
+    adb shell dumpsys connectivity | grep -m3 -i -e 'active default network' -e 'NetworkAgentInfo{'
+    adb shell settings get global airplane_mode_on
+    process=$(adb shell pidof "$app" | tr -d '\r')
+    [ -n "$process" ] || { echo "the app is not running"; return; }
+    adb shell top -H -b -n 1 -p "$process" | head -30
+    adb shell ps -A -o PID,PPID,STAT,ARGS | grep -w "$process"
+    # Only some images let anybody look into another process.
+    adb root | head -1
+    adb wait-for-device
+    adb shell debuggerd -b "$process" | grep -v -e '^ *at ' -e '^$' | head -400
 }
 
 # Waits until the log says $2 during the self-test $1.
@@ -272,6 +291,22 @@ test_welcome() {
     start_over
     self_test welcome
     adb shell "run-as $app ls no_backup/rclinc" | finds '^identity.key'
+}
+
+# Without any network, the app starts as quickly as ever, for the first time and later.
+test_offline() {
+    local started
+    adb shell cmd connectivity airplane-mode enable
+    start_over
+    started=$SECONDS
+    self_test welcome
+    [ $((SECONDS - started)) -le 45 ] || fail "offline: waited $((SECONDS - started)) s"
+    adb shell am force-stop "$app"
+    started=$SECONDS
+    self_test check
+    [ $((SECONDS - started)) -le 45 ] || fail "offline: waited $((SECONDS - started)) s"
+    adb shell cmd connectivity airplane-mode disable
+    echo "ok   offline"
 }
 
 # A text goes in both directions. The emulator reaches this computer at 10.0.2.2.
@@ -843,7 +878,7 @@ test_local_network() {
 
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
-    tests=(screens layout pictures download welcome pair reconnect receive stay ignored return share
+    tests=(screens layout pictures download welcome offline pair reconnect receive stay ignored return share
         button tile private image send_image large_image metered
         secure check scan camera early backup key local_network)
 fi
