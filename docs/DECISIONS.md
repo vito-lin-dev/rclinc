@@ -959,3 +959,20 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   `androidx.webkit` 1.14.0, `androidx.appcompat` 1.7.1, `androidx.activity` 1.10.1 and
   `androidx.lifecycle` 2.10.0. `com.google.android.material` was removed, because nothing uses it. JUnit
   4.13.2 is only for tests. The wrapper checks the hash of the Gradle it downloads.
+- **On Android, a key in the Keystore encrypts the key of the device (S32).** AES in GCM mode, made for this app
+  alone, in the chip for that if there is one. It does not need the user, because rclinc also has to work after
+  a restart. The file begins with `rclinc-sealed-key-1`, and the format on computers has not changed.
+- **A key that cannot be read any more is not replaced without asking.** The phone would be a stranger to the
+  other devices, so the app says what has happened and offers to start over. If the Keystore only fails for the
+  moment, it says that instead.
+- **Kotlin tells the node about the network.** The part of iroh that notices a change does not exist for
+  Android, and neither does the list of servers for names. Without it, a phone would go on asking the servers
+  of its last network. A change ends all pauses between attempts and starts mDNS again, because that only
+  listens in the networks present at its start.
+- **The app hears multicasts only while it is in front.** The lock for that costs power, and two devices that
+  know each other do not need it to stay connected.
+- **Android asks about the local network only after the user has pressed "Allow"** on a page that gives the
+  reason. Nobody has to agree, because devices also meet over the internet.
+- **`FLAG_SECURE` also prevents screenshots that the user wants.** Hiding the page from the recent apps alone is
+  only possible in newer versions, and other apps could still record the screen.
+- `zeroize` 1.9 is used directly by the app now. The workspace has used it before.

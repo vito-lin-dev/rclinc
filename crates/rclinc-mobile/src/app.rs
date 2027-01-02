@@ -10,12 +10,16 @@ use std::{
 
 use rclinc_client::Client;
 use rclinc_core::v2::DeviceKind;
+use rclinc_net::SystemNetwork;
 use rclinc_shell::{DIRECTORY, Driver, Inputs, Screen, Stage, channel, updates};
-use rclinc_ui_model::{Language, Platform, Surroundings, Tray, View};
+use rclinc_ui_model::{Input, Language, Platform, Surroundings, Tray, View};
 use rclinc_update::Checker;
-use tokio::runtime::{Builder, Runtime};
+use tokio::{
+    runtime::{Builder, Runtime},
+    sync::Notify,
+};
 
-use crate::{System, keeper::Keeper, log};
+use crate::{Facts, System, keeper::Keeper, log};
 #[cfg(debug_assertions)]
 use crate::{
     page::finish,
@@ -43,6 +47,7 @@ pub struct App {
     pub inputs: Inputs,
     client: Client,
     watched: Arc<AtomicBool>,
+    changes: Arc<Notify>,
     /// Everything runs in here. Ends together with this.
     runtime: Runtime,
 }
@@ -80,17 +85,23 @@ impl App {
             needs_extension: false,
             updates: updates(&directory),
         };
-        let keeper = Arc::new(Keeper::new(&about.data_dir, kind, system.clone()));
+        let network = SystemNetwork::default();
+        let keeper = Keeper::new(&about.data_dir, kind, system.clone(), network.clone());
+        let keeper = Arc::new(keeper);
         let screen = Arc::new(Screen::default());
         let watched = Arc::<AtomicBool>::default();
+        let changes = Arc::<Notify>::default();
+        // The first look is before the node starts.
+        changes.notify_one();
         let stage = PhoneStage {
             screen: screen.clone(),
-            system,
+            system: system.clone(),
             watched: watched.clone(),
         };
         let (inputs, inbox) = channel();
         let connection = (inputs.clone(), inbox);
         let client = keeper.client();
+        runtime.spawn(follow(system, changes.clone(), network, inputs.clone()));
         let stage = Arc::new(stage);
         runtime.spawn(Driver::run(
             surroundings,
@@ -105,8 +116,15 @@ impl App {
             inputs,
             client,
             watched,
+            changes,
             runtime,
         })
+    }
+
+    /// Something about the phone may be different now: its network, what the user allows, or
+    /// whether the app is in front.
+    pub fn changed(&self) {
+        self.changes.notify_one();
     }
 
     /// Asks the node, like the page does.
@@ -132,6 +150,33 @@ impl App {
             finish(result.map_err(|error| format!("{error:#}")));
         });
         trial
+    }
+}
+
+/// Passes on what is new about the phone.
+async fn follow(
+    system: Arc<dyn System>,
+    changes: Arc<Notify>,
+    network: SystemNetwork,
+    inputs: Inputs,
+) {
+    let mut before = Facts::default();
+    loop {
+        // Several changes at once are one.
+        changes.notified().await;
+        let system = system.clone();
+        let Ok(facts) = tokio::task::spawn_blocking(move || system.facts()).await else {
+            continue;
+        };
+        // Whoever gets the permission may do more in the same network as well.
+        if (&facts.network, &facts.phone) != (&before.network, &before.phone) {
+            let nameservers = facts.network.as_ref().map(|now| now.nameservers.clone());
+            network.changed(nameservers.unwrap_or_default());
+        }
+        if facts.phone != before.phone {
+            inputs.send(Input::Phone(facts.phone.clone()));
+        }
+        before = facts;
     }
 }
 

@@ -18,6 +18,9 @@ object Native {
         tablet: Boolean,
     ): String?
 
+    /** The network, the permissions or something else may be different now. */
+    external fun changed()
+
     /** The next window is for the self-test with this name. */
     external fun selfTest(name: String)
 }

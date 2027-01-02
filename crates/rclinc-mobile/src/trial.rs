@@ -4,8 +4,9 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use rclinc_client::Client;
+use rclinc_core::{ClipText, Command, PeerAddr};
 use rclinc_shell::{Inputs, Report, Screen, compare};
-use rclinc_ui_model::{Action, Fields, Input, Step, View};
+use rclinc_ui_model::{Action, Fields, Input, Permit, Step, Tab, View};
 use tokio::{sync::watch, time::timeout};
 
 /// What was on the page the last time it told: the view, or what was wrong with it.
@@ -23,6 +24,11 @@ impl Trial {
             let result = compare(&view, report).map(|()| view);
             self.0.send_replace(Some(result));
         }
+    }
+
+    /// What the page shows, if that is right.
+    fn latest(&self) -> Option<View> {
+        self.0.borrow().clone()?.ok()
     }
 
     /// Waits until the page shows something like that.
@@ -59,10 +65,19 @@ impl Hands {
     }
 }
 
-/// Carries out the trial with this name. Returns what it has seen.
+/// Carries out the trial with this name, which may have something behind it. Returns what it has
+/// seen.
 pub async fn run(name: &str, hands: Hands) -> anyhow::Result<String> {
+    let (name, with) = name.split_once(' ').unwrap_or((name, ""));
     match name {
         "welcome" => welcome(hands).await,
+        "pair" => pair(hands, with).await,
+        "reconnect" => reconnect(hands).await,
+        "show" => show(hands).await,
+        "check" => check(hands).await,
+        "lose_key" => lose_key(hands).await,
+        "key_lost" => key_lost(hands).await,
+        "local_network" => local_network(hands).await,
         name => bail!("there is no self-test called {name:?}"),
     }
 }
@@ -81,6 +96,173 @@ async fn welcome(hands: Hands) -> anyhow::Result<String> {
     Ok("the first pages are there and the node runs".to_owned())
 }
 
+/// Joins the device `with` a code and an address, and shares a text with it in both directions.
+async fn pair(hands: Hands, with: &str) -> anyhow::Result<String> {
+    let (code, peer) = with.split_once(' ').context("no address")?;
+    let peer: PeerAddr = peer.parse()?;
+    hands
+        .trial
+        .page("the first page", is_step("Welcome"))
+        .await?;
+    hands.press(Action::Setup(Step::Name));
+    let id = eventually("an answer of the node", async || {
+        hands.client.id().await.ok()
+    });
+    id.await?;
+    let join = hands.client.pair_join(code.parse()?, Some(peer), None);
+    join.await?;
+    online(&hands, 1).await?;
+    let text = ClipText::new(format!("{MARKER}from the phone"));
+    hands.client.execute(Command::Push(text)).await?;
+    has(&hands, "from the computer").await?;
+    Ok("paired, and both texts have arrived".to_owned())
+}
+
+/// Loses the connection and gets it back, without anybody doing something here. What was copied
+/// in between arrives as well.
+async fn reconnect(hands: Hands) -> anyhow::Result<String> {
+    online(&hands, 1).await?;
+    at("connected");
+    online(&hands, 0).await?;
+    at("offline");
+    let lost = std::time::Instant::now();
+    has(&hands, "while the phone was offline").await?;
+    Ok(format!(
+        "it was connected again after {} s",
+        lost.elapsed().as_secs()
+    ))
+}
+
+/// Shows the recent copies until somebody ends the app.
+async fn show(hands: Hands) -> anyhow::Result<String> {
+    hands.trial.page("the copies", contains(MARKER)).await?;
+    at("shown");
+    std::future::pending().await
+}
+
+/// Lets the app look at itself.
+async fn check(hands: Hands) -> anyhow::Result<String> {
+    hands.press(Action::Check);
+    let page = hands.trial.page("the findings", contains("WebView"));
+    let page = serde_json::to_value(page.await?)?;
+    let mut report = Vec::new();
+    lines(&page, &mut report);
+    let start = report.iter().position(|line| line.starts_with("rclinc "));
+    for line in &report[start.unwrap_or(report.len())..] {
+        // Nothing in it identifies anybody.
+        println!("self-test: report: {line}");
+    }
+    Ok("the app has looked at itself".to_owned())
+}
+
+/// All texts in a part of a view.
+fn lines(value: &serde_json::Value, found: &mut Vec<String>) {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => found.push(text.clone()),
+        Value::Array(parts) => parts.iter().for_each(|part| lines(part, found)),
+        Value::Object(parts) => parts.values().for_each(|part| lines(part, found)),
+        _ => {}
+    }
+}
+
+/// The part in Kotlin has just removed the key from the Keystore. That only matters next time.
+async fn lose_key(hands: Hands) -> anyhow::Result<String> {
+    let id = eventually("an answer of the node", async || {
+        hands.client.id().await.ok()
+    });
+    id.await?;
+    Ok("the key is gone".to_owned())
+}
+
+/// The app explains that it cannot go on, and starts over if the user wants that.
+async fn key_lost(hands: Hands) -> anyhow::Result<String> {
+    let trial = &hands.trial;
+    trial
+        .page(
+            "what has happened",
+            contains("secret key of this device is lost"),
+        )
+        .await?;
+    hands.press(Action::AskStartOver);
+    trial.page("the question", is_step("StartingOver")).await?;
+    hands.press(Action::StartOver);
+    let id = eventually("a new device", async || hands.client.id().await.ok());
+    id.await?;
+    trial.page("the first setup", is_step("Setup")).await?;
+    Ok("it was explained, and there is a new key".to_owned())
+}
+
+/// Android asks whether the app may talk to others in the same network. Whoever runs this says no
+/// twice.
+async fn local_network(hands: Hands) -> anyhow::Result<String> {
+    const OPEN: &str = "may not talk to devices in your network yet";
+    const REFUSED: &str = "Open the system settings";
+    let trial = &hands.trial;
+    trial.page("the first page", is_step("Welcome")).await?;
+    hands.press(Action::Setup(Step::Name));
+    trial.page("the name", is_step("Name")).await?;
+    hands.press(Action::Setup(Step::Join));
+    trial.page("the reason", contains(OPEN)).await?;
+    for time in ["asked once", "asked twice"] {
+        hands.press(Action::Allow(Permit::LocalNetwork));
+        at(time);
+        // The page is covered as long as Android asks.
+        let answered = async || {
+            hands
+                .trial
+                .latest()
+                .is_some_and(|view| contains(REFUSED)(&view))
+        };
+        if time == "asked twice" {
+            eventually("a hint at the settings", async || {
+                answered().await.then_some(())
+            })
+            .await?;
+        }
+    }
+    hands.press(Action::Go(Tab::Check));
+    hands.press(Action::Check);
+    trial
+        .page("the finding", contains("may not talk to devices"))
+        .await?;
+    Ok("the app goes on and tells how to change that".to_owned())
+}
+
+/// In every text that a test copies, so that it can look for it anywhere.
+const MARKER: &str = "RCLINC_TEST_MARKER_";
+
+/// Tells whoever runs this that it can go on.
+fn at(point: &str) {
+    println!("self-test: at: {point}");
+}
+
+async fn online(hands: &Hands, count: usize) -> anyhow::Result<()> {
+    let what = format!("a status with {count} connected");
+    let status = async || hands.client.status().await.ok();
+    let poll = eventually_within(LONG, &what, async || {
+        status().await.filter(|now| now.online == count).map(|_| ())
+    });
+    poll.await
+}
+
+/// Waits for a text that ends like that.
+async fn has(hands: &Hands, end: &str) -> anyhow::Result<()> {
+    let wanted = format!("{MARKER}{end}");
+    let poll = eventually_within(LONG, "the text", async || {
+        let copies = hands.client.history(true).await.ok()?;
+        let mut texts = copies.iter().filter_map(|copy| copy.text.as_ref());
+        texts.any(|text| text.as_str() == wanted).then_some(())
+    });
+    poll.await
+}
+
+/// Whether a text is somewhere on the page.
+fn contains(text: &str) -> impl Fn(&View) -> bool {
+    let text = text.to_owned();
+    move |view| serde_json::to_string(view).is_ok_and(|view| view.contains(&text))
+}
+
 /// Whether it is this page.
 fn is_step(name: &str) -> impl Fn(&View) -> bool {
     move |view| view.page.contains(name)
@@ -88,6 +270,17 @@ fn is_step(name: &str) -> impl Fn(&View) -> bool {
 
 /// Asks again and again until there is something, for half a minute.
 pub async fn eventually<T>(what: &str, get: impl AsyncFn() -> Option<T>) -> anyhow::Result<T> {
+    eventually_within(Duration::from_secs(30), what, get).await
+}
+
+/// Enough for a network that comes and goes.
+const LONG: Duration = Duration::from_secs(90);
+
+async fn eventually_within<T>(
+    limit: Duration,
+    what: &str,
+    get: impl AsyncFn() -> Option<T>,
+) -> anyhow::Result<T> {
     let poll = async {
         let mut ticks = tokio::time::interval(Duration::from_millis(100));
         loop {
@@ -97,10 +290,14 @@ pub async fn eventually<T>(what: &str, get: impl AsyncFn() -> Option<T>) -> anyh
             ticks.tick().await;
         }
     };
-    within(what, poll).await
+    within(limit, what, poll).await
 }
 
-async fn within<T>(what: &str, work: impl Future<Output = T>) -> anyhow::Result<T> {
-    let result = timeout(Duration::from_secs(30), work).await;
+async fn within<T>(
+    limit: Duration,
+    what: &str,
+    work: impl Future<Output = T>,
+) -> anyhow::Result<T> {
+    let result = timeout(limit, work).await;
     result.with_context(|| format!("there was never {what}"))
 }

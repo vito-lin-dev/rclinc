@@ -8,6 +8,7 @@
 #[cfg(target_os = "android")]
 mod android;
 mod app;
+mod check;
 mod clipboard;
 mod keeper;
 mod log;
@@ -18,4 +19,4 @@ pub mod trial;
 
 pub use app::{About, App};
 pub use page::{Test, WINDOW, build};
-pub use system::System;
+pub use system::{Facts, NetworkFacts, System, Unreadable};

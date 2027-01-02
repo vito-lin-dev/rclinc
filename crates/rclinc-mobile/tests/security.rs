@@ -136,12 +136,74 @@ fn the_manifest_asks_for_no_more_than_it_has_to() {
         .into_iter()
         .filter_map(|name| name.strip_prefix("android.permission."))
         .collect();
-    assert_eq!(permissions, ["INTERNET"]);
+    assert_eq!(
+        permissions,
+        [
+            "INTERNET",
+            "ACCESS_NETWORK_STATE",
+            "CHANGE_WIFI_MULTICAST_STATE",
+            "ACCESS_LOCAL_NETWORK",
+        ]
+    );
+    let reasons = file("../../docs/ANDROID.md");
+    for permission in permissions {
+        let row = format!("| `{permission}` |");
+        assert!(reasons.contains(&row), "no reason for {permission}");
+    }
     let exported = values(&manifest, "android:exported");
     assert_eq!(exported, ["true"], "only the window");
     assert_eq!(values(&manifest, "android:usesCleartextTraffic"), ["false"]);
     assert_eq!(values(&manifest, "android:allowBackup"), ["false"]);
     assert!(!manifest.contains("FileProvider"));
+}
+
+/// Neither backups nor the transfer to a new phone contain anything of this app.
+#[test]
+fn invariant_s32_nothing_is_part_of_a_backup() {
+    let manifest = file(&format!("{ANDROID}/AndroidManifest.xml"));
+    assert_eq!(values(&manifest, "android:allowBackup"), ["false"]);
+    assert_eq!(values(&manifest, "android:fullBackupContent"), ["false"]);
+    assert_eq!(
+        values(&manifest, "android:dataExtractionRules"),
+        ["@xml/backup"]
+    );
+    let rules = file(&format!("{ANDROID}/res/xml/backup.xml"));
+    assert!(!rules.contains("<include"));
+    for part in ["<cloud-backup", "<device-transfer"] {
+        let (_, rest) = rules.split_once(part).unwrap();
+        let end = part.replace('<', "</");
+        let rules = rest.split_once(&end).unwrap().0;
+        for domain in ["root", "file", "database", "sharedpref", "external"] {
+            let excluded = format!("<exclude domain=\"{domain}\"");
+            assert!(rules.contains(&excluded), "{domain} in {part}");
+        }
+    }
+    let kotlin = kotlin();
+    let app = kotlin
+        .iter()
+        .find(|(path, _)| path.ends_with("RclincApp.kt"));
+    assert!(
+        app.unwrap()
+            .1
+            .contains("File(noBackupFilesDir, \"rclinc\")")
+    );
+}
+
+#[test]
+fn invariant_s33_the_system_takes_no_pictures_of_the_window() {
+    let mut windows = 0;
+    for (path, content) in kotlin() {
+        // Whoever opens another window has to protect it as well.
+        for class in ["Activity() {", "Dialog("] {
+            if content.contains(class) {
+                windows += 1;
+                let protects = content.contains("addFlags(WindowManager.LayoutParams.FLAG_SECURE)");
+                assert!(protects, "{path:?}");
+            }
+        }
+        assert!(!content.contains("clearFlags"), "{path:?}");
+    }
+    assert_eq!(windows, 1);
 }
 
 fn call(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Result<Value, Value> {

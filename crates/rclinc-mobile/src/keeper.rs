@@ -10,11 +10,12 @@ use anyhow::bail;
 use rclinc_client::{Answer, Client, ClientError, LocalNode, Request};
 use rclinc_clipboard::{BackendKind, ClipboardBackend, NoClipboard, notify, platform};
 use rclinc_core::v2::DeviceKind;
-use rclinc_node::{Config, DataDir, Node, NodeSetup, Requests};
+use rclinc_net::SystemNetwork;
+use rclinc_node::{Config, DataDir, KeyGuard, KeyLost, Node, NodeSetup, Requests};
 use rclinc_shell::{Host, Inputs, Later};
 use rclinc_ui_model::{Effect, Failure, Input, Seen, Trouble};
 
-use crate::{System, clipboard::PhoneClipboard};
+use crate::{System, check::check, clipboard::PhoneClipboard, system::Keystore};
 
 /// Passes requests to whatever node is running at the moment.
 #[derive(Debug, Default)]
@@ -45,16 +46,26 @@ pub(crate) struct Keeper {
     data_dir: PathBuf,
     kind: DeviceKind,
     system: Arc<dyn System>,
+    guard: Arc<dyn KeyGuard>,
+    /// What the system says about the network.
+    network: SystemNetwork,
     present: Arc<Present>,
     node: tokio::sync::Mutex<Option<Node>>,
 }
 
 impl Keeper {
-    pub(crate) fn new(data_dir: &Path, kind: DeviceKind, system: Arc<dyn System>) -> Self {
+    pub(crate) fn new(
+        data_dir: &Path,
+        kind: DeviceKind,
+        system: Arc<dyn System>,
+        network: SystemNetwork,
+    ) -> Self {
         Self {
             data_dir: data_dir.to_owned(),
             kind,
+            guard: Arc::new(Keystore(system.clone())),
             system,
+            network,
             present: Arc::default(),
             node: tokio::sync::Mutex::default(),
         }
@@ -69,7 +80,8 @@ impl Keeper {
     async fn start(&self) -> anyhow::Result<()> {
         let mut node = self.node.lock().await;
         self.stop(&mut node).await;
-        let Ok(data_dir) = DataDir::open_patiently(&self.data_dir).await? else {
+        let opened = DataDir::open_guarded_patiently(&self.data_dir, &self.guard);
+        let Ok(data_dir) = opened.await? else {
             bail!("the data directory is still in use");
         };
         let config = data_dir.load_config()?;
@@ -83,16 +95,28 @@ impl Keeper {
             Some(BackendKind::None) => Box::new(NoClipboard),
             _ => Box::new(PhoneClipboard::new(self.system.clone())),
         };
+        let mut network = config.network()?;
+        network.system = Some(self.network.clone());
         Ok(NodeSetup {
             kind: self.kind,
             data_dir: Arc::new(data_dir),
             clipboard: Box::new(|_| clipboard),
-            network: config.network()?,
+            network,
             direction: config.sync.direction,
             images: config.sync.images,
             // The interface is always there and tells the user in the right language.
             notifier: notify::disabled(),
         })
+    }
+
+    /// How things are now. What the user decides comes later, through [`App::changed`].
+    ///
+    /// [`App::changed`]: crate::App::changed
+    fn tell(&self, done: Result<(), String>) -> Input {
+        if let Err(problem) = done {
+            tracing::warn!("the system has not shown what it should: {problem}");
+        }
+        Input::Phone(self.system.facts().phone)
     }
 
     async fn stop(&self, node: &mut Option<Node>) {
@@ -104,11 +128,11 @@ impl Keeper {
         }
     }
 
-    /// Makes this a new device, like `rclinc reset`. Only the settings stay.
+    /// Makes this a new device, like `rclinc reset`, and runs it. Only the settings stay.
     async fn start_over(&self) -> anyhow::Result<()> {
         let mut node = self.node.lock().await;
         self.stop(&mut node).await;
-        let Ok(_lock) = DataDir::open_unchecked_patiently(&self.data_dir).await? else {
+        let Ok(lock) = DataDir::open_unchecked_patiently(&self.data_dir).await? else {
             bail!("the data directory is still in use");
         };
         // The key goes first. If this is interrupted, no node starts with what is left (S23).
@@ -116,7 +140,9 @@ impl Keeper {
             fs::remove_file(file)?;
             platform::sync_directory(&self.data_dir)?;
         }
-        Ok(())
+        drop((lock, node));
+        // The interface waits for the new device.
+        self.start().await
     }
 }
 
@@ -142,10 +168,15 @@ impl Host for Keeper {
                     let done = self.start_over().await;
                     Input::StartedOver(done.map_err(|error| format!("{error:#}")))
                 }
-                Effect::Check => Input::Checked(Err("not yet".to_owned())),
+                Effect::Check => Input::Checked(Ok(check(&self.client(), &*self.system).await)),
+                Effect::AskPermit(permit) => self.tell(self.system.ask(permit)),
+                Effect::OpenSystem => self.tell(self.system.open_settings()),
                 // Starting is all that is left of what a phone has.
                 _ => Input::Started(self.start().await.map_err(|error| Failure {
-                    trouble: Trouble::ServiceFailed,
+                    trouble: match error.downcast_ref::<KeyLost>() {
+                        Some(_) => Trouble::KeyLost,
+                        None => Trouble::ServiceFailed,
+                    },
                     details: format!("{error:#}"),
                 })),
             }

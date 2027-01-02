@@ -7,15 +7,17 @@ use std::{
 
 use jni::{
     Env, JValue, JavaVM, jni_sig, jni_str, native_method,
-    objects::{Global, JObject, JString},
+    objects::{Global, JByteArray, JObject, JString},
     strings::JNIStr,
 };
 use rclinc_shell::SelfTest;
-use rclinc_ui_model::Platform;
+use rclinc_ui_model::{Permit, Platform};
 use rclinc_update::Checker;
 use tauri::{AppHandle, RunEvent, WebviewWindowBuilder, Wry};
 
-use crate::{About, App, System, Test, WINDOW, build};
+use zeroize::Zeroizing;
+
+use crate::{About, App, Facts, System, Test, Unreadable, WINDOW, build};
 
 /// Starts with the process and ends with it.
 static APP: OnceLock<App> = OnceLock::new();
@@ -54,7 +56,69 @@ impl Phone {
     }
 }
 
+impl Phone {
+    /// Calls a method that turns bytes into others. The first one of the answer says whether that
+    /// has worked, and the rest is the result or the reason.
+    fn convert(&self, method: &JNIStr, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, Unreadable> {
+        let call = |env: &mut Env<'_>| {
+            let bytes = env.byte_array_from_slice(bytes)?;
+            let signature = jni_sig!((bytes: jbyte[]) -> jbyte[]);
+            let answer = env.call_method(&self.0, method, signature, &[(&bytes).into()])?;
+            let answer = env.cast_local::<JByteArray>(answer.l()?)?;
+            env.convert_byte_array(answer).map(Zeroizing::new)
+        };
+        let answer = JavaVM::singleton().and_then(|vm| vm.attach_current_thread(call));
+        let answer = answer.map_err(|error| Unreadable::Failed(error.to_string()))?;
+        let reason = |text| String::from_utf8_lossy(text).into_owned();
+        match answer.split_first() {
+            Some((b'+', result)) => Ok(Zeroizing::new(result.to_vec())),
+            Some((b'!', text)) => Err(Unreadable::Lost(reason(text))),
+            Some((_, text)) => Err(Unreadable::Failed(reason(text))),
+            None => Err(Unreadable::Failed("no answer".to_owned())),
+        }
+    }
+}
+
 impl System for Phone {
+    fn seal(&self, key: &[u8]) -> Result<Vec<u8>, String> {
+        match self.convert(jni_str!("seal"), key) {
+            Ok(sealed) => Ok(sealed.to_vec()),
+            Err(Unreadable::Lost(reason) | Unreadable::Failed(reason)) => Err(reason),
+        }
+    }
+
+    fn unseal(&self, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, Unreadable> {
+        self.convert(jni_str!("unseal"), sealed)
+    }
+
+    fn facts(&self) -> Facts {
+        let call = |env: &mut Env<'_>| {
+            let facts = env.call_method(&self.0, jni_str!("facts"), jni_sig!(() -> JString), &[]);
+            env.cast_local::<JString>(facts?.l()?)?.try_to_string(env)
+        };
+        let facts = JavaVM::singleton().and_then(|vm| vm.attach_current_thread(call));
+        let facts = facts.map_err(|error| error.to_string());
+        let facts =
+            facts.and_then(|facts| serde_json::from_str(&facts).map_err(|error| error.to_string()));
+        facts.unwrap_or_else(|problem| {
+            tracing::error!("the system does not say how things are: {problem}");
+            Facts::default()
+        })
+    }
+
+    fn ask(&self, permit: Permit) -> Result<(), String> {
+        self.call(
+            jni_str!("ask"),
+            &[match permit {
+                Permit::LocalNetwork => "local_network",
+            }],
+        )
+    }
+
+    fn open_settings(&self) -> Result<(), String> {
+        self.call(jni_str!("openSettings"), &[])
+    }
+
     fn write_text(&self, text: &str) -> Result<(), String> {
         self.call(jni_str!("writeText"), &[text])
     }
@@ -82,6 +146,19 @@ const _: jni::NativeMethod = native_method! {
     java_type = "io.github.vito_lin_dev.rclinc.Native",
     extern fn self_test(name: JString),
 };
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn changed(),
+};
+
+/// See [`App::changed`].
+fn changed<'local>(_env: &mut Env<'local>, _this: JObject<'local>) -> jni::errors::Result<()> {
+    if let Some(app) = APP.get() {
+        app.changed();
+    }
+    Ok(())
+}
 
 /// Starts the app without a window. Returns what has gone wrong, or null.
 fn start<'local>(

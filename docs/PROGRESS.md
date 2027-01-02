@@ -948,3 +948,16 @@ The branch is `phase-8`. The specification is not part of the repository.
   Android 14, 15 and 17.
 - On the Mac, `scripts/check.sh` passed with 664 tests and 18 ignored. `scripts/cross-check.sh` and
   `scripts/check-android.sh aarch64` passed.
+
+## J3 Key, network and permissions
+
+- The key is encrypted with a key in the Keystore (S32). Backups and the transfer to a new phone leave
+  everything out. The system takes no pictures of the window (S33).
+- The node follows the network of the phone: names, mDNS and the pauses between attempts.
+- The page "Check" says how things are with the system, the key, the network, the permission for the local
+  network and the search for devices. The report has no names and no addresses.
+- `scripts/test-android.sh` has new tests: pairing by address and a text in both directions, airplane mode,
+  pictures of the screen, the page "Check", backups, a lost key and the question of Android 17. The other
+  device is the program for computers, on the same machine as the emulator.
+- On the Mac, `scripts/check.sh`, `scripts/cross-check.sh`, `scripts/check-gui.sh` and
+  `scripts/check-android.sh aarch64` passed.
