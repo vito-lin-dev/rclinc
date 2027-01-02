@@ -174,8 +174,9 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
   silicon and pasted them on Ubuntu with GNOME 46, and the other way round. Which programs these were
   was not written down, so it is not known which common programs can paste what rclinc writes, or in
   which formats they offer what they copy.
-- **Nobody has used the buttons for the GNOME extension yet** on a computer with a screen. They are new
-  in 0.2.1. The CI turns the extension on and removes an old copy in a real GNOME Shell 46.
+- **The buttons for the GNOME extension** are new in 0.2.1. On 2027-01-02, the owner turned the extension
+  on with one on Ubuntu with GNOME 46. Nobody has used the other ones on a computer with a screen. The
+  CI turns the extension on and removes an old copy in a real GNOME Shell 46.
 - **Real service on CI:** the test sets up a real service on a virtual machine, sees that
   the system starts the daemon, and removes it again. Nobody has logged out and in there.
 - **Real message bus on CI:** the test takes the place of the desktop and receives the

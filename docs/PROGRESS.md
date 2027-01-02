@@ -873,13 +873,16 @@ one. Measurements in a real GNOME Shell on the CI found two causes, both right a
   1600 after it. The daemon then waited for the report, so a later copy of the same text by the user would
   not have been shared the first time.
 
+On 2027-01-02, the owner tried the candidate `v0.2.1-rc.1` (`7c0a6e3`) on Ubuntu with GNOME 46: texts and
+images went to the Mac and back, each image made only one entry under "Recent", and "Turn on" brought
+copying back after the extension had been turned off. `v0.2.1` was then released from the same commit.
+
 Known problems:
 
-- Nobody has used the new buttons on a computer with a screen. The dialog of GNOME for logging out is
-  unconfirmed, because the CI has no session that could end.
-- It is unconfirmed whether each image makes only one entry under "Recent" on real computers, and how
-  browsers, office programs, photos as JPEG, transparent and large images behave. See part 21 of
-  `docs/VERIFY.md`.
+- Of the new buttons, only "Turn on" was used on a computer with a screen. The dialog of GNOME for
+  logging out is unconfirmed, because the CI has no session that could end.
+- It is unconfirmed how browsers, office programs, photos as JPEG, transparent and large images
+  behave. See part 21 of `docs/VERIFY.md`.
 - On GNOME, if another program offers an older image of ours again in the same moment in which a newer
   one arrives, that could be taken for a late report. This has not been seen.
 - On GNOME, if a program ends at about the same time at which another one copies something, GNOME itself
