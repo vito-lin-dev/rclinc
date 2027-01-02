@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -101,6 +102,8 @@ abstract class ResultActivity : ComponentActivity() {
 
     private fun show(receipt: JSONObject) {
         findViewById<View>(R.id.busy).visibility = View.GONE
+        // It never says what was copied (S34).
+        Log.i(TAG, "the result: ${receipt.getString("title")}")
         show(R.id.title, receipt.getString("title"))
         show(R.id.body, receipt.getString("body"))
         val open = receipt.optString("open").takeUnless { receipt.isNull("open") }

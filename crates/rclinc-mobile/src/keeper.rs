@@ -228,12 +228,15 @@ impl Host for Keeper {
                 },
                 Effect::OpenSystem => self.tell(self.system.open_settings()),
                 // Starting is all that is left of what a phone has.
-                _ => Input::Started(self.start().await.map_err(|error| Failure {
-                    trouble: match error.downcast_ref::<KeyLost>() {
-                        Some(_) => Trouble::KeyLost,
-                        None => Trouble::ServiceFailed,
-                    },
-                    details: format!("{error:#}"),
+                _ => Input::Started(self.start().await.map_err(|error| {
+                    tracing::warn!("the node does not start: {error:#}");
+                    Failure {
+                        trouble: match error.downcast_ref::<KeyLost>() {
+                            Some(_) => Trouble::KeyLost,
+                            None => Trouble::ServiceFailed,
+                        },
+                        details: format!("{error:#}"),
+                    }
                 })),
             }
         });
