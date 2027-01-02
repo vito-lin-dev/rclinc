@@ -348,6 +348,23 @@ function describe({ width, height }, context) {
   return `(picture ${width}x${height} #${digits.join("")})`;
 }
 
+/** What is wider than the page, or than the element around it. */
+function tooWide(elements) {
+  const { clientWidth, scrollWidth } = document.documentElement;
+  const found = scrollWidth > clientWidth ? [`a page of ${scrollWidth} pixels`] : [];
+  for (const element of elements) {
+    const { left, right, width } = element.getBoundingClientRect();
+    // Fields can be scrolled, and what is in closed details has no size.
+    const isField = ["input", "textarea"].includes(element.localName);
+    const isFuller = !isField && element.scrollWidth > element.clientWidth + 1;
+    const isInline = getComputedStyle(element).display === "inline";
+    if (width > 0 && (left < -1 || right > clientWidth + 1 || (isFuller && !isInline))) {
+      found.push(`<${element.localName}> ${element.textContent.slice(0, 40)}`);
+    }
+  }
+  return found;
+}
+
 /** Tells a test what can be read on the page. */
 async function report(revision) {
   const texts = [];
@@ -390,6 +407,7 @@ async function report(revision) {
       names: elements.map((element) => element.localName),
       marked: window.RCLINC_SCRIPT_RAN !== undefined,
       problems,
+      cut: tooWide(elements),
     },
   });
 }

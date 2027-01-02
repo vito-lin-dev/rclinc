@@ -33,6 +33,8 @@ pub struct Report {
     pub marked: bool,
     /// Errors and violations of the security policy.
     pub problems: Vec<String>,
+    /// What does not fit into the window from left to right.
+    pub cut: Vec<String>,
 }
 
 /// Holds the present view and wakes up the page when it changes.

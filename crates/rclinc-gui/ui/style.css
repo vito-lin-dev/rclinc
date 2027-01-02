@@ -295,3 +295,56 @@ details p {
   font-size: 13px;
   white-space: pre-wrap;
 }
+
+/* Fingers need more room than a mouse, and phones have bigger letters. */
+@media (pointer: coarse) {
+  :root {
+    font-size: 16px;
+  }
+
+  .hint,
+  .line,
+  summary,
+  details p {
+    font-size: 14px;
+  }
+
+  button,
+  input[type="text"] {
+    min-height: 48px;
+  }
+
+  summary {
+    padding: 12px 0;
+  }
+
+  .switch label {
+    min-height: 48px;
+  }
+
+  .switch input {
+    width: 24px;
+    height: 24px;
+  }
+
+  .switch .hint {
+    margin-left: 32px;
+  }
+
+  nav {
+    flex-wrap: wrap;
+  }
+
+  nav button {
+    flex: 1 0 auto;
+    max-width: 100%;
+    padding: 4px 8px;
+  }
+}
+
+/* On its side, a phone has no height to give away. */
+@media (pointer: coarse) and (max-height: 480px) {
+  nav {
+    position: static;
+  }
+}

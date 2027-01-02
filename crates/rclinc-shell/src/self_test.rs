@@ -98,6 +98,9 @@ pub fn compare(view: &View, report: &Report) -> Result<(), String> {
     if !report.problems.is_empty() {
         return Err(format!("the page has problems: {:?}", report.problems));
     }
+    if !report.cut.is_empty() {
+        return Err(format!("the window is too narrow for {:?}", report.cut));
+    }
     let mut names = report.names.iter();
     if let Some(name) = names.find(|name| !ELEMENTS.contains(&name.as_str())) {
         return Err(format!("there is an unexpected element <{name}>"));
