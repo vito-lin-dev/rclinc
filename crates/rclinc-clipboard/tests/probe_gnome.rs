@@ -16,7 +16,7 @@ use rclinc_clipboard::{
     BackendOptions, ClipboardBackend, ClipboardChange, Health, open,
     testing::{Copied, Marking, copy},
 };
-use rclinc_core::Sensitivity;
+use rclinc_core::{ClipText, Sensitivity};
 
 const ENOUGH: Duration = Duration::from_millis(500);
 
@@ -113,27 +113,37 @@ fn a_program_ends_before() {
     }
 }
 
-/// No program ends, and rclinc runs all the time.
+/// One program ends, and rclinc itself writes a text right then.
 #[test]
 #[ignore = "only for the CI"]
-fn nobody_ends() {
-    for pause in [0, 20] {
-        let (_backend, reports) = open_well();
-        let mut programs = Vec::new();
-        let mut lost = 0;
-        for round in 0..400 {
-            let text = format!("text {round}");
-            programs.push(copy(&text, Marking::None).unwrap());
-            if !expect(&reports, &text, "while all go on running") {
-                lost += 1;
+fn rclinc_writes_when_a_program_has_ended() {
+    let (backend, reports) = open_well();
+    for marking in [Marking::Sensitive, Marking::None] {
+        for delay in [0, 200, 1000, 3000] {
+            let mut lost = 0;
+            for round in 0..200 {
+                let other = format!("other {round}");
+                let program = copy(&other, marking).unwrap();
+                let wanted = match marking {
+                    Marking::Sensitive => "(sensitive)",
+                    _ => &other,
+                };
+                expect(&reports, wanted, "before the program ends");
+                drop(program);
+                let end = Instant::now() + Duration::from_micros(delay);
+                while Instant::now() < end {
+                    std::hint::spin_loop();
+                }
+                let own = format!("own {round}");
+                backend.write(&ClipText::new(own.as_str())).unwrap();
+                if !expect(&reports, &own, "written by rclinc") {
+                    lost += 1;
+                }
+                sleep(Duration::from_millis(5));
+                reports.try_iter().count();
             }
-            sleep(Duration::from_millis(pause));
-            // Long after it had the clipboard.
-            if programs.len() > 20 {
-                programs.remove(0);
-            }
+            println!("RESULT {marking:?} ended {delay} us before our write: {lost} of 200 lost");
         }
-        println!("RESULT nobody ends, {pause} ms in between: {lost} of 400 lost");
     }
 }
 
