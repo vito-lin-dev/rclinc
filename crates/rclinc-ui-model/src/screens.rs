@@ -15,6 +15,7 @@ use crate::{
     effect::{Action, Check, Extension, Owner, Page, Platform, Step, Tab},
     model::{CODE, ID, Link, Model, NAME, Offer, Problem, SEARCH, Stage, milliseconds},
     notes,
+    qr::halves,
     text::{Language, Text, Trouble},
     updates::Search,
     view::{Block, Button, Details, Icon, Item, Line, Mood, Picture, Style, Tray, TrayItem, View},
@@ -133,6 +134,10 @@ impl Model {
             Page::Moving => {
                 self.moving(now, &mut blocks);
                 "Moving".to_owned()
+            }
+            Page::Accepting => {
+                self.accepting(&mut blocks);
+                "Accepting".to_owned()
             }
             Page::Removing(device) => {
                 self.removing(*device, &mut blocks);
@@ -864,6 +869,7 @@ impl Model {
         }
         self.about_local_network(blocks);
         let buttons = if stage == Some(Stage::Stranded) {
+            self.scanning(blocks);
             blocks.push(text(self.say_text(Text::MoveHow)));
             self.joining(Some(Action::Join), blocks);
             vec![
@@ -872,6 +878,7 @@ impl Model {
             ]
         } else {
             self.before_moving(blocks);
+            self.scanning(blocks);
             blocks.push(text(self.say_text(Text::MoveHow)));
             // Return must not be enough to leave the others.
             self.joining(None, blocks);
@@ -982,12 +989,9 @@ impl Model {
 
     fn offer(&self, offer: &Offer, now: Duration, blocks: &mut Vec<Block>) {
         blocks.push(text(self.say_text(Text::AddHow)));
-        // In two halves, which are easier to read and type.
-        let digits = offer.code.to_string();
-        let (first, second) = digits.split_at(digits.len() / 2);
         blocks.push(Block::Code {
             label: line(self.say_text(Text::CodeLabel)),
-            text: line(format!("{first} {second}")),
+            text: line(halves(&offer.code.to_string())),
         });
         let left = offer.until.saturating_sub(now).as_secs();
         let time = match left {
@@ -996,6 +1000,9 @@ impl Model {
         };
         let expires = self.words().fill(Text::AddExpires, &[("time", &time)]);
         blocks.push(hint(expires));
+        if let Some(invitation) = &offer.invitation {
+            self.to_scan(invitation, blocks);
+        }
         blocks.push(hint(self.say_text(Text::AddSetUp)));
         if let Some(status) = &self.status {
             blocks.push(Block::Details {
@@ -1251,6 +1258,7 @@ impl Model {
             "members" => (Text::CheckDeviceGood, Text::CheckDeviceBad),
             "local_network" => (Text::CheckNearbyGood, Text::CheckNearbyBad),
             "discovery" => (Text::CheckSearchGood, Text::CheckSearchBad),
+            "camera" => (Text::CheckCameraGood, Text::CheckCameraBad),
             "firewall" => (Text::CheckFirewallGood, Text::CheckFirewallBad),
             "clock" => (Text::CheckClockGood, Text::CheckClockBad),
             _ => (Text::CheckOtherGood, Text::CheckOtherBad),
@@ -1592,6 +1600,7 @@ impl Model {
             }
             Step::Join => {
                 self.about_local_network(blocks);
+                self.scanning(blocks);
                 blocks.push(text(self.say_text(Text::JoinHow)));
                 self.joining(Some(Action::Join), blocks);
                 vec![back(Step::Kind), main(Text::JoinStart, Action::Join)]

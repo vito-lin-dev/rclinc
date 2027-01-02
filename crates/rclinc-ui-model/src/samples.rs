@@ -1,7 +1,7 @@
 //! Every page in every state, with made-up content, for tests and the self-test of the
 //! graphical interface.
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use rclinc_client::{
     AboutReport, ClipboardReport, DeviceLabel, Diagnosis, EventKind, ExtensionReport, GroupReport,
@@ -9,8 +9,8 @@ use rclinc_client::{
     PathReport, PeerReport, Response, StatusReport, Thumbnail,
 };
 use rclinc_core::{
-    ClipText, ContentHash, DeviceId, DeviceName, Direction, ImageData, LamportTs, PairingCode,
-    Pause, VersionGap,
+    ClipText, ContentHash, DeviceId, DeviceName, Direction, ImageData, Invitation, LamportTs,
+    PairingCode, Pause, VersionGap,
 };
 use rclinc_update::Problem as NoAnswer;
 
@@ -365,13 +365,14 @@ impl Samples {
             "clock",
             "local_network",
             "discovery",
+            "camera",
             "something new",
         ];
         // The rest is about the two programs of a computer.
         let is_there = |kind: &&str| {
             let others: &[&str] = match self.is_phone() {
                 true => &["version", "control", "extension", "firewall"],
-                false => &["local_network", "discovery"],
+                false => &["local_network", "discovery", "camera"],
             };
             !others.contains(kind)
         };
@@ -514,6 +515,13 @@ impl Samples {
         let code = Input::Answered(Purpose::Code, Ok(Response::PairingCode(code)));
         let offered = Self::after(model, [code]);
         all.push(("adding code".into(), offered.clone()));
+        let addresses = Response::Addresses {
+            device: device(1),
+            addresses: vec![SocketAddr::from(([192, 0, 2, 7], 7420))],
+        };
+        let addresses = Input::Answered(Purpose::Addresses, Ok(addresses));
+        let offered = Self::after(offered, [addresses]);
+        all.push(("adding scan".into(), offered.clone()));
         for (name, outcome) in [
             (
                 "done",
@@ -856,6 +864,34 @@ impl Samples {
             Input::Started(Err(lost)),
         ];
         all.push(("key lost".into(), Self::after(self.start(), lost)));
+        let join = Self::acting(self.new_device(), [Action::Setup(Step::Join)]);
+        let moving = Self::acting(self.with(|_| {}), [Action::AskMove]);
+        // Never fails, because it is less than a million.
+        let code = PairingCode::try_from(12_345).ok();
+        let other = code.map(|code| Invitation::new(device(2), code, &[]).to_string());
+        for (name, page) in [("setup", &join), ("moving", &moving)] {
+            let scanned = Input::Scanned(other.clone().unwrap_or_default());
+            let model = Self::after(page.clone(), [scanned]);
+            all.push((format!("{name}, scanned"), model));
+        }
+        let own = code_of(&moving);
+        for (name, text) in [
+            ("foreign", self.reason.clone()),
+            ("newer", "RCLINC 2 something".to_owned()),
+            ("damaged", "RCLINC 1 something".to_owned()),
+            ("own", own),
+        ] {
+            let model = Self::after(moving.clone(), [Input::Scanned(text)]);
+            all.push((format!("moving, scanned {name}"), model));
+        }
+        let broken = Self::after(join.clone(), [Input::NotScanned(self.reason.clone())]);
+        all.push(("setup, no camera".into(), broken));
+        for grant in [Grant::Open, Grant::Refused] {
+            let permits = [(Permit::Camera, grant)].into();
+            let model = Self::acting(join.clone(), [Action::Scan]);
+            let model = Self::after(model, [Input::Phone(Phone { permits })]);
+            all.push((format!("setup, camera {grant:?}"), model));
+        }
         for grant in [Grant::Given, Grant::Open, Grant::Refused] {
             let permits = [(Permit::LocalNetwork, grant)].into();
             let phone = Input::Phone(Phone { permits });
@@ -1172,4 +1208,13 @@ impl Samples {
         }
         all
     }
+}
+
+/// A QR code of the device itself.
+fn code_of(model: &Model) -> String {
+    let status = model.status.as_ref();
+    let code = PairingCode::try_from(0).ok();
+    let own = status.zip(code);
+    own.map(|(status, code)| Invitation::new(status.id, code, &[]).to_string())
+        .unwrap_or_default()
 }

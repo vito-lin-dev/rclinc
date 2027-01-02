@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+qrcodegen.workspace = true
 rclinc-client.workspace = true
 rclinc-core.workspace = true
 rclinc-image.workspace = true
@@ -18,4 +19,5 @@ serde.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+rqrr = { version = "0.12", default-features = false }
 serde_json.workspace = true

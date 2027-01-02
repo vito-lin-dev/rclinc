@@ -11,6 +11,7 @@ mod effect;
 mod model;
 mod notes;
 mod phone;
+mod qr;
 pub mod samples;
 mod screens;
 mod service;
@@ -25,6 +26,7 @@ pub use effect::{
 };
 pub use model::Model;
 pub use phone::{Grant, Permit, Phone};
+pub use qr::Squares;
 pub use screens::blocked;
 pub use service::{Loss, Origin, Plan, Situation, decide};
 pub use settings::{Change, Settings, SettingsError};

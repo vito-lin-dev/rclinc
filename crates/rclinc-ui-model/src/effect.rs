@@ -123,6 +123,10 @@ pub enum Action {
     /// Show the page with the newest version in the browser.
     Download,
 
+    /// Scan a QR code.
+    Scan,
+    /// Join the device whose QR code was scanned, after reading the question about that.
+    Accept,
     /// Let the system of a phone ask the user about this.
     Allow(Permit),
     /// Show what a phone allows this app.
@@ -177,6 +181,8 @@ pub enum Page {
     Adding,
     /// Connecting this computer to other devices than before.
     Moving,
+    /// Whether to join the device whose QR code was scanned.
+    Accepting,
     /// Whether to remove a device.
     Removing(DeviceId),
     /// Whether to clear all recent copies.
@@ -246,6 +252,10 @@ pub enum Input {
     Newest(Result<Option<Version>, NoAnswer>),
     /// How things are with the phone. Comes whenever that may have changed.
     Phone(Phone),
+    /// What the user has scanned. It can be anything.
+    Scanned(String),
+    /// The camera could not be used, and why.
+    NotScanned(String),
     /// The browser could not be opened, and why.
     NoBrowser(String),
     /// A notification could not be shown.
@@ -398,6 +408,14 @@ pub enum Effect {
     OpenDownloads,
     /// Let the system of a phone ask the user about this.
     AskPermit(Permit),
+    /// Let the user scan a QR code. The answer is [`Input::Scanned`], [`Input::NotScanned`] or
+    /// nothing, if the user has changed their mind.
+    Scan {
+        /// What to do, shown above what the camera sees.
+        hint: String,
+        /// On the button that leads back.
+        cancel: String,
+    },
     /// Show what a phone allows this app.
     OpenSystem,
     /// Do not explain again that closing the window does not end the program.
@@ -437,6 +455,8 @@ pub enum Purpose {
     Found,
     /// To get a pairing code.
     Code,
+    /// To draw the code for phones, which needs addresses of this device.
+    Addresses,
     /// To know what has become of the code.
     CodeState,
     /// To make the code void.

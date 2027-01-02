@@ -16,6 +16,8 @@ use crate::{
 pub enum Permit {
     /// Talking to devices in the same network.
     LocalNetwork,
+    /// Using the camera, only to scan a QR code.
+    Camera,
 }
 
 /// What the user has said about it.
@@ -42,7 +44,7 @@ impl Model {
     /// What is missing, if the user has not agreed.
     pub(crate) fn missing(&self, permit: Permit) -> Option<Trouble> {
         match (permit, self.phone.permits.get(&permit)?) {
-            (_, Grant::Given) => None,
+            (_, Grant::Given) | (Permit::Camera, _) => None,
             (Permit::LocalNetwork, Grant::Open) => Some(Trouble::LocalNetworkOpen),
             (Permit::LocalNetwork, Grant::Refused) => Some(Trouble::LocalNetworkRefused),
         }
@@ -60,6 +62,10 @@ impl Model {
     pub(crate) fn with_permit(&self, kind: &str, item: Item) -> Item {
         let trouble = match kind {
             "local_network" => self.missing(Permit::LocalNetwork),
+            "camera" => match self.phone.permits.get(&Permit::Camera) {
+                Some(Grant::Refused) => Some(Trouble::CameraRefused),
+                _ => None,
+            },
             _ => None,
         };
         match trouble {
@@ -73,7 +79,15 @@ impl Model {
         Some(vec![match trouble {
             Trouble::KeyLost => (Text::StartOver, Action::AskStartOver),
             Trouble::LocalNetworkOpen => (Text::Allow, Action::Allow(Permit::LocalNetwork)),
-            Trouble::LocalNetworkRefused => (Text::OpenSystem, Action::OpenSystem),
+            Trouble::LocalNetworkRefused | Trouble::CameraRefused => {
+                (Text::OpenSystem, Action::OpenSystem)
+            }
+            Trouble::CameraOpen
+            | Trouble::CameraFailed
+            | Trouble::ScanForeign
+            | Trouble::ScanNewer
+            | Trouble::ScanDamaged
+            | Trouble::ScanOwn => (Text::ScanAgain, Action::Scan),
             _ => return None,
         }])
     }

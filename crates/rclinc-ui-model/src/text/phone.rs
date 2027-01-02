@@ -18,8 +18,8 @@ pub(super) fn text(text: Text) -> Option<[&'static str; 2]> {
             "如果已經在電腦上設定過 rclinc，請把這台連接過去。",
         ],
         Text::JoinHow => [
-            "On a device where rclinc is set up already, open \"Devices\" and choose \"Add a device\". Then enter the six digits shown there.",
-            "在已經設定好 rclinc 的裝置上，開啟「裝置」並選「加入新裝置」，再把那裡顯示的六位數字輸入到這裡。",
+            "If you cannot scan it, enter the six digits shown there:",
+            "無法掃描時，也可以輸入那裡顯示的六位數字：",
         ],
         Text::JoinOther => [
             "The other device is in another network",
@@ -67,8 +67,8 @@ pub(super) fn text(text: Text) -> Option<[&'static str; 2]> {
             "如果沒有連接其他裝置的是另一台，在那台做比較簡單：在這台選「加入新裝置」，再到那台輸入配對碼。",
         ],
         Text::MoveHow => [
-            "On the device you want to connect to, open \"Devices\" and choose \"Add a device\". Then enter the six digits shown there.",
-            "在要連接過去的那台裝置，開啟「裝置」並選「加入新裝置」，再把那裡顯示的六位數字輸入到這裡。",
+            "If you cannot scan it, enter the six digits shown there:",
+            "無法掃描時，也可以輸入那裡顯示的六位數字：",
         ],
         Text::MoveLeft => [
             "This device has left the devices it had, but is not connected to the others yet. Get a new code on the other device and try again.",

@@ -260,6 +260,10 @@ impl Expected {
                 self.text(label);
                 self.text(text);
             }
+            Block::Scan { label, squares } => {
+                self.text(label);
+                self.state(&format!("{} squares {}", squares.size, squares.dark));
+            }
             Block::Details { details } => self.details(details),
         }
     }

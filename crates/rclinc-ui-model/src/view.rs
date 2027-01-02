@@ -6,7 +6,7 @@ use rclinc_core::{
 };
 use serde::Serialize;
 
-use crate::effect::Action;
+use crate::{effect::Action, qr::Squares};
 
 /// The title of the window, the same in every language.
 pub const WINDOW_TITLE: &str = "rclinc";
@@ -184,6 +184,13 @@ pub enum Block {
         label: Line,
         /// The digits.
         text: Line,
+    },
+    /// A QR code.
+    Scan {
+        /// For assistive technology.
+        label: Line,
+        /// What it looks like.
+        squares: Squares,
     },
     /// Something long to select and copy.
     Report {

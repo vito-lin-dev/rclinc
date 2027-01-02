@@ -103,6 +103,18 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::AddSetUp => {
             "如果那台電腦已經設定過 rclinc，請在它的「裝置」頁選「把這台連接到我的其他裝置」。"
         }
+        // The same with a QR code
+        Text::AddScan => "手機或平板可以改為掃描這個 QR code：",
+        Text::ScanLabel => "連接其他裝置用的 QR code",
+        Text::ScanHow => {
+            "在已經設定好 rclinc 的裝置上，開啟「裝置」並選「加入新裝置」，再掃描那裡顯示的 QR code。"
+        }
+        Text::ScanStart => "掃描 QR code",
+        Text::ScanAgain => "重新掃描",
+        Text::AcceptTitle => "要連接到這台裝置嗎？",
+        Text::AcceptWhat => "請確認你掃描的是自己的裝置上顯示的 QR code，那裡也會顯示這組配對碼：",
+        Text::AcceptWarning => "加入別人的裝置，等於把你複製的內容交給對方。",
+        Text::AcceptLeaves => "這台裝置會離開目前連接的其他裝置。",
         // Connecting to other devices than before
         Text::MoveStart => "把這台連接到我的其他裝置",
         Text::MoveTitle => "連接到我的其他裝置",
@@ -308,6 +320,8 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckNearbyGood => "rclinc 可以與同一個網路的裝置連線。",
         Text::CheckNearbyBad => "rclinc 不能與同一個網路的裝置連線。",
+        Text::CheckCameraGood => "掃描 QR code 沒有問題。",
+        Text::CheckCameraBad => "相機無法掃描 QR code。你可以改為輸入配對碼與 ID。",
         Text::CheckSearchGood => "這台裝置會在同一個網路尋找你的其他裝置。",
         Text::CheckSearchBad => {
             "這台裝置沒有在同一個網路尋找其他裝置。仍然可以用 QR code 或 ID 連接。"
@@ -458,6 +472,41 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "沒有與同一個網路的裝置連線的權限",
             "這項權限沒有被允許，所以你的裝置只能透過網際網路連線。",
             "請開啟 rclinc 的系統設定，選「權限」中的「鄰近裝置」，然後允許。",
+        ],
+        Trouble::CameraOpen => [
+            "還不能使用相機",
+            "相機只用來掃描 QR code，但剛才沒有允許。",
+            "請選「重新掃描」，並在系統詢問時同意；也可以改為輸入六位數配對碼。",
+        ],
+        Trouble::CameraRefused => [
+            "沒有使用相機的權限",
+            "相機只用來掃描 QR code。這項權限沒有被允許，系統也不會再詢問。",
+            "請開啟 rclinc 的系統設定，選「權限」中的「相機」，然後允許；也可以改為輸入六位數配對碼。",
+        ],
+        Trouble::CameraFailed => [
+            "無法使用相機",
+            "可能有其他 app 正在使用相機，或這台裝置沒有相機。",
+            "請關閉其他使用相機的 app 再試一次，或改為輸入六位數配對碼。",
+        ],
+        Trouble::ScanForeign => [
+            "這不是 rclinc 的 QR code",
+            "它屬於別的用途，rclinc 沒有使用它。",
+            "請在你的另一台裝置開啟 rclinc 的「裝置」，選「加入新裝置」，再掃描那裡顯示的 QR code。",
+        ],
+        Trouble::ScanNewer => [
+            "這個 QR code 來自較新版的 rclinc",
+            "這個版本看不懂它的內容。",
+            "請更新這台裝置上的 rclinc，或改為輸入六位數配對碼。",
+        ],
+        Trouble::ScanDamaged => [
+            "這個 QR code 無法使用",
+            "它看起來是 rclinc 的 QR code，但內容不完整或有錯。",
+            "請在另一台裝置取得新的配對碼再掃描，或改為輸入六位數配對碼。",
+        ],
+        Trouble::ScanOwn => [
+            "這是這台裝置自己的 QR code",
+            "裝置不能連接到自己。",
+            "請掃描另一台裝置上顯示的 QR code。",
         ],
         Trouble::ServiceOlder => [
             "背景服務的版本太舊",

@@ -111,6 +111,22 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::AddSetUp => {
             "If rclinc is set up on that computer already, open \"Devices\" there and choose \"Connect this computer to my other devices\"."
         }
+        // The same with a QR code
+        Text::AddScan => "A phone or a tablet can scan this instead:",
+        Text::ScanLabel => "QR code for connecting another device",
+        Text::ScanHow => {
+            "On a device where rclinc is set up already, open \"Devices\" and choose \"Add a device\". Then scan the QR code shown there."
+        }
+        Text::ScanStart => "Scan the QR code",
+        Text::ScanAgain => "Scan again",
+        Text::AcceptTitle => "Connect to this device?",
+        Text::AcceptWhat => {
+            "Make sure that you have scanned the QR code on the screen of your own device. This code has to be shown there as well:"
+        }
+        Text::AcceptWarning => {
+            "If you connect to the device of somebody else, you hand over what you copy."
+        }
+        Text::AcceptLeaves => "This device then leaves the ones it is connected to now.",
         // Connecting to other devices than before
         Text::MoveStart => "Connect this computer to my other devices",
         Text::MoveTitle => "Connect to my other devices",
@@ -368,6 +384,10 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckNearbyGood => "rclinc may talk to devices in the same network.",
         Text::CheckNearbyBad => "rclinc may not talk to devices in the same network.",
+        Text::CheckCameraGood => "Nothing keeps rclinc from scanning QR codes.",
+        Text::CheckCameraBad => {
+            "The camera cannot scan QR codes. You can type the code and the ID instead."
+        }
         Text::CheckSearchGood => "This device looks for your other devices in the same network.",
         Text::CheckSearchBad => {
             "This device does not look for others in the same network. They can still connect with a QR code or an ID."
@@ -542,6 +562,41 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "rclinc may not talk to devices in your network",
             "This was not allowed, so your devices only reach each other over the internet.",
             "Open the system settings of rclinc, choose \"Permissions\" and \"Nearby devices\", and allow it.",
+        ],
+        Trouble::CameraOpen => [
+            "rclinc may not use the camera",
+            "The camera is only used to scan a QR code, and that was not allowed.",
+            "Choose \"Scan again\" and agree when the system asks, or enter the six digits instead.",
+        ],
+        Trouble::CameraRefused => [
+            "rclinc may not use the camera",
+            "The camera is only used to scan a QR code. That was not allowed, and the system does not ask again.",
+            "Open the system settings of rclinc, choose \"Permissions\" and \"Camera\", and allow it. Or enter the six digits instead.",
+        ],
+        Trouble::CameraFailed => [
+            "The camera cannot be used",
+            "Another app may be using it, or this device has none.",
+            "Close other apps with a camera and try again, or enter the six digits instead.",
+        ],
+        Trouble::ScanForeign => [
+            "This QR code is not from rclinc",
+            "It belongs to something else. Nothing was done with it.",
+            "On your other device, open \"Devices\" in rclinc, choose \"Add a device\", and scan the QR code shown there.",
+        ],
+        Trouble::ScanNewer => [
+            "This QR code is from a newer version of rclinc",
+            "This version does not know how to read it.",
+            "Update rclinc on this device, or enter the six digits instead.",
+        ],
+        Trouble::ScanDamaged => [
+            "This QR code cannot be used",
+            "It looks like one of rclinc, but something in it is missing or wrong.",
+            "Get a new code on the other device and scan that, or enter the six digits instead.",
+        ],
+        Trouble::ScanOwn => [
+            "This is the QR code of this device",
+            "A device cannot connect to itself.",
+            "Scan the QR code on your other device.",
         ],
         Trouble::ServiceOlder => [
             "The background service is too old for this app",

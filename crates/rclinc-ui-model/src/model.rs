@@ -2,6 +2,7 @@
 
 mod extension;
 mod moving;
+mod scanning;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,8 +14,8 @@ use rclinc_client::{
     PeerReport, Request, Response, StatusReport, Topic,
 };
 use rclinc_core::{
-    ClipText, Command, DeviceId, DeviceName, HashPrefix, ImageData, Limiter, PAIRING_WINDOW,
-    PairingCode, Pause, PeerAddr, Selection,
+    ClipText, Command, DeviceId, DeviceName, HashPrefix, ImageData, Invitation, Limiter,
+    PAIRING_WINDOW, PairingCode, Pause, PeerAddr, Selection,
 };
 
 use crate::{
@@ -77,6 +78,8 @@ pub(crate) struct Offer {
     /// When it expires.
     pub(crate) until: Duration,
     pub(crate) outcome: PairingReport,
+    /// The same for a phone to scan, as soon as the addresses are known.
+    pub(crate) invitation: Option<Invitation>,
 }
 
 /// The state of the interface. Times are given as the time since 1970.
@@ -127,6 +130,10 @@ pub struct Model {
     /// How far connecting this computer to other devices than before has come.
     pub(crate) moving: Option<Moving>,
     pub(crate) offer: Option<Offer>,
+    /// What was scanned, until the user has decided about it.
+    pub(crate) invitation: Option<Invitation>,
+    /// The user has pressed the button for scanning, and the system may ask something first.
+    pub(crate) wants_camera: bool,
     pub(crate) search: String,
     /// Hidden texts the user wanted to see, by the beginning of their hash.
     pub(crate) revealed: BTreeMap<String, ClipText>,
@@ -195,6 +202,8 @@ impl Model {
             joining: None,
             moving: None,
             offer: None,
+            invitation: None,
+            wants_camera: false,
             search: String::new(),
             revealed: BTreeMap::new(),
             revealed_images: BTreeSet::new(),
@@ -464,6 +473,15 @@ impl Model {
             Input::Newest(newest) => self.take_newest(newest),
             Input::Phone(phone) => {
                 self.phone = phone;
+                self.explain_camera();
+                Vec::new()
+            }
+            Input::Scanned(text) => {
+                self.take_scanned(&text);
+                Vec::new()
+            }
+            Input::NotScanned(reason) => {
+                self.has_not_scanned(reason);
                 Vec::new()
             }
             Input::NoBrowser(reason) => {
@@ -689,7 +707,15 @@ impl Model {
                     code,
                     until: now + PAIRING_WINDOW,
                     outcome: PairingReport::Waiting,
+                    invitation: None,
                 });
+                return vec![Effect::Ask(Purpose::Addresses, Request::Addresses)];
+            }
+            (Purpose::Addresses, Response::Addresses { device, addresses }) => {
+                if let Some(offer) = &mut self.offer {
+                    let code = offer.code.clone();
+                    offer.invitation = Some(Invitation::new(device, code, &addresses));
+                }
             }
             (Purpose::CodeState, Response::Pairing(outcome)) => {
                 if let Some(offer) = &mut self.offer {
@@ -735,6 +761,8 @@ impl Model {
         match purpose {
             // The next change or the next connection asks again.
             Purpose::Refresh | Purpose::CodeState | Purpose::EndCode | Purpose::Program => {}
+            // The six digits are enough.
+            Purpose::Addresses => {}
             Purpose::JoinProblem => {
                 self.explain_failure(None, now);
             }
@@ -873,7 +901,9 @@ impl Model {
             | Page::Replacing
             | Page::RemovingExtension
             | Page::AllowingExtensions
-            | Page::LoggingOut => {
+            | Page::LoggingOut
+            | Page::Accepting => {
+                self.invitation = None;
                 self.go_back();
                 Vec::new()
             }
@@ -1076,6 +1106,8 @@ impl Model {
             Action::CheckUpdate => return self.look_at_once(now),
             Action::SkipUpdate => return self.skip_update(),
             Action::Download => return vec![Effect::OpenDownloads],
+            Action::Scan => return self.scan(),
+            Action::Accept => return self.accept_invitation(now),
             Action::Allow(permit) => return vec![Effect::AskPermit(permit)],
             Action::OpenSystem => return vec![Effect::OpenSystem],
 

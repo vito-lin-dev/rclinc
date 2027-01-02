@@ -134,6 +134,39 @@ function picture({ id }) {
   return canvas;
 }
 
+/** How many dots a square of a QR code has, and how many squares wide the margin is. */
+const [DOTS, MARGIN] = [6, 4];
+/** The elements with a QR code, and its size in squares. */
+const codes = new WeakMap();
+
+/** Drawn without any style sheet, because a camera needs black on white in every theme. */
+function scan({ label, squares: { size, dark } }) {
+  const width = (size + 2 * MARGIN) * DOTS;
+  const canvas = make("canvas", { kind: "scan", label, role: "img", width, height: width });
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, width);
+  context.fillStyle = "#000000";
+  Array.from(dark).forEach((square, index) => {
+    if (square === "1") {
+      const [x, y] = [index % size, Math.floor(index / size)];
+      context.fillRect((x + MARGIN) * DOTS, (y + MARGIN) * DOTS, DOTS, DOTS);
+    }
+  });
+  codes.set(canvas, size);
+  return canvas;
+}
+
+/** What a camera would see, read from the middle of each square. */
+function squares(canvas, size) {
+  const { data, width } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  const isDark = (_, index) => {
+    const [x, y] = [index % size, Math.floor(index / size)].map((at) => (at + MARGIN + 0.5) * DOTS);
+    return data[(y * width + x) * 4] < 128 ? "1" : "0";
+  };
+  return `(${size} squares ${Array.from({ length: size * size }, isDark).join("")})`;
+}
+
 function item({ mood, picture: look, title, lines, open, buttons: list, details: more }) {
   const text = [
     look && picture(look),
@@ -190,6 +223,7 @@ const kinds = {
     return list;
   },
   code: ({ label, text }) => make("div", { kind: "code", label, role: "group" }, [make("p", { text })]),
+  scan,
   report: ({ label, text }) => {
     const area = make("textarea", { label, readonly: "", rows: 12 });
     area.value = text;
@@ -323,6 +357,10 @@ async function report(revision) {
   for (const element of elements) {
     if (drawn.has(element)) {
       texts.push(describe(element, element.getContext("2d")));
+      continue;
+    }
+    if (codes.has(element)) {
+      texts.push(element.getAttribute("aria-label"), squares(element, codes.get(element)));
       continue;
     }
     const isLeaf = element.childElementCount === 0;
