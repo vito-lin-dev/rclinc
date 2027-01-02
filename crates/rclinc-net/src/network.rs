@@ -21,7 +21,7 @@ use rclinc_core::{
     retry_delay, v2,
 };
 use tokio::{
-    sync::mpsc,
+    sync::{mpsc, watch},
     task::AbortHandle,
     time::{Instant, sleep, sleep_until, timeout},
 };
@@ -36,6 +36,7 @@ use crate::{
     pairing::{JoinError, Joiner, Nearby, PairingHandler, Sponsor},
     path::{PathKind, PeerPath},
     registry::{Events, Outgoing, Registry},
+    system::Mdns,
 };
 
 /// Events that may wait for the consumer before the network slows down.
@@ -133,6 +134,20 @@ pub struct Network {
     /// Only if it is used.
     public_dns: Option<PublicDns>,
     only_first_version: bool,
+    /// Ends the pauses of all dialers.
+    hurry: watch::Sender<()>,
+    /// Passes on what the system says about the network.
+    _system: Option<Following>,
+}
+
+/// A task that ends together with this.
+#[derive(Debug)]
+struct Following(AbortHandle);
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 impl Network {
@@ -161,7 +176,15 @@ impl Network {
             .bind()
             .await
             .map_err(|error| NetError::Start(error.to_string()))?;
-        let nearby = if config.mdns {
+        let hurry = watch::Sender::default();
+        let mut mdns = None;
+        let nearby = if config.mdns && config.system.is_some() {
+            let started = Mdns::start(&endpoint).await.ok();
+            started.map(|(started, nearby)| {
+                mdns = Some(started);
+                nearby
+            })
+        } else if config.mdns {
             // Fails without a usable network interface; everything else still
             // works.
             start_mdns(&endpoint)
@@ -173,6 +196,10 @@ impl Network {
         } else {
             None
         };
+        let system = config.system.as_ref().map(|system| {
+            let follow = system.clone().follow(endpoint.clone(), hurry.clone(), mdns);
+            Following(tokio::spawn(follow).abort_handle())
+        });
         let pairing_handler = PairingHandler {
             local: key.id(),
             sponsor: sponsor.clone(),
@@ -203,6 +230,8 @@ impl Network {
             relays: config.relay.own().to_vec(),
             public_dns: config.dns.then(|| config.public_dns.clone()),
             only_first_version: config.only_first_version,
+            hurry,
+            _system: system,
         };
         Ok((network, events))
     }
@@ -267,6 +296,7 @@ impl Network {
                 let ways = Ways {
                     relays: self.relays.clone(),
                     only_first_version: self.only_first_version,
+                    hurry: self.hurry.subscribe(),
                 };
                 let task = tokio::spawn(keep_connected(endpoint, registry, gate, ways, *peer));
                 Dialer {
@@ -414,6 +444,8 @@ impl ProtocolHandler for SyncHandler {
 struct Ways {
     relays: Vec<RelayUrl>,
     only_first_version: bool,
+    /// Says when trying again makes sense at once.
+    hurry: watch::Receiver<()>,
 }
 
 /// Dials a device and offers both versions of the protocol. The other side chooses.
@@ -441,7 +473,7 @@ async fn keep_connected(
     endpoint: Endpoint,
     registry: Arc<Registry>,
     gate: Gate,
-    ways: Ways,
+    mut ways: Ways,
     peer: PeerAddr,
 ) {
     let (Some(remote), Some(remote_elsewhere)) = (
@@ -511,7 +543,10 @@ async fn keep_connected(
         if duplicate {
             tracing::debug!(peer = %peer.short(), "the other side still has a connection");
         }
-        sleep(pause(hopeless, failures)).await;
+        tokio::select! {
+            () = sleep(pause(hopeless, failures)) => {}
+            Ok(()) = ways.hurry.changed() => failures = 0,
+        }
     }
 }
 

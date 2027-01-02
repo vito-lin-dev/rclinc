@@ -17,6 +17,7 @@ mod publishing;
 mod registry;
 #[cfg(test)]
 mod relay_test;
+mod system;
 
 // Lets the helpers in `tests/support` serve the unit tests as well.
 #[cfg(test)]
@@ -30,3 +31,4 @@ pub use pairing::JoinError;
 pub use path::{PathKind, PeerPath};
 pub use publishing::PublicDns;
 pub use registry::Events;
+pub use system::SystemNetwork;

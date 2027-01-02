@@ -1,6 +1,6 @@
 //! What the endpoint is allowed to use to find and reach other devices.
 
-use std::{collections::BTreeSet, net::SocketAddr};
+use std::{collections::BTreeSet, net::SocketAddr, sync::Arc};
 
 use iroh::{
     Endpoint, EndpointId, RelayMode, RelayUrl, SecretKey,
@@ -13,7 +13,7 @@ use thiserror::Error;
 use tokio::sync::watch;
 use tokio_stream::StreamExt;
 
-use crate::{PublicDns, images::MAX_STREAMS, pairing::Nearby};
+use crate::{PublicDns, SystemNetwork, images::MAX_STREAMS, pairing::Nearby};
 
 /// Name under which devices announce themselves on the local network.
 const MDNS_SERVICE: &str = "rclinc";
@@ -68,6 +68,9 @@ pub struct NetConfig {
     /// Speak only the first version of the sync protocol, like rclinc 0.1. For tests; there is no
     /// setting for it.
     pub only_first_version: bool,
+    /// What the system says about the network, where nobody can find it out without help: on
+    /// Android.
+    pub system: Option<SystemNetwork>,
 }
 
 impl Default for NetConfig {
@@ -81,6 +84,7 @@ impl Default for NetConfig {
             bind: None,
             known_addresses: None,
             only_first_version: false,
+            system: None,
         }
     }
 }
@@ -98,6 +102,7 @@ impl NetConfig {
             bind: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
             known_addresses: Some(known_addresses),
             only_first_version: false,
+            system: None,
         }
     }
 
@@ -112,6 +117,9 @@ impl NetConfig {
             .secret_key(SecretKey::from_bytes(&key.to_bytes()))
             .transport_config(transport)
             .relay_mode(self.relay.mode());
+        if let Some(system) = &self.system {
+            builder = builder.dns_resolver(system.resolver());
+        }
         match &self.dns_server {
             _ if !self.dns => {}
             Some(server) => {
@@ -147,16 +155,27 @@ impl NetConfig {
 /// Starts announcing and looking for devices on the local network. The own
 /// service name keeps other iroh programs out of the results.
 pub(crate) async fn start_mdns(endpoint: &Endpoint) -> Result<Nearby, String> {
-    let mdns = MdnsAddressLookup::builder()
-        .service_name(MDNS_SERVICE)
-        .build(endpoint.id())
-        .map_err(|error| error.to_string())?;
+    let mdns = build_mdns(endpoint.id())?;
     let services = endpoint
         .address_lookup()
         .map_err(|error| error.to_string())?;
     services.add(mdns.clone());
 
     let (sender, nearby) = watch::channel(BTreeSet::new());
+    follow_mdns(&mdns, Arc::new(sender)).await;
+    Ok(nearby)
+}
+
+pub(crate) fn build_mdns(id: EndpointId) -> Result<MdnsAddressLookup, String> {
+    let mdns = MdnsAddressLookup::builder().service_name(MDNS_SERVICE);
+    mdns.build(id).map_err(|error| error.to_string())
+}
+
+/// Keeps track of who is there as long as this one is used.
+pub(crate) async fn follow_mdns(
+    mdns: &MdnsAddressLookup,
+    sender: Arc<watch::Sender<BTreeSet<DeviceId>>>,
+) {
     let mut events = mdns.subscribe().await;
     tokio::spawn(async move {
         // Ends when nobody wants to know any more or the endpoint is gone.
@@ -167,7 +186,6 @@ pub(crate) async fn start_mdns(endpoint: &Endpoint) -> Result<Nearby, String> {
             }
         }
     });
-    Ok(nearby)
 }
 
 fn note_nearby(nearby: &watch::Sender<BTreeSet<DeviceId>>, event: &DiscoveryEvent) {

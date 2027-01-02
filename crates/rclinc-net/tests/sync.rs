@@ -12,6 +12,7 @@ use iroh::{
 use rclinc_core::{ClipText, Command, DeviceId, Event, GroupStatus, PeerAddr, SYNC_ALPN};
 use rclinc_net::{
     EndpointAddr, Events, MemoryLookup, NetConfig, NetEvent, Network, PathKind, Peers, RelayChoice,
+    SystemNetwork,
 };
 use support::{Node, PATIENCE, drive, join, key};
 use tokio::time::timeout;
@@ -191,6 +192,44 @@ async fn a_device_refused_as_a_duplicate_keeps_trying() {
     };
     // With growing pauses the fifth attempt would come after 15 seconds.
     timeout(Duration::from_secs(10), refuse_five_times)
+        .await
+        .unwrap();
+}
+
+/// Nobody should have to wait for the next attempt after the phone has found another network.
+#[tokio::test]
+async fn a_change_of_the_network_ends_the_pauses_between_attempts() {
+    let refuser = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&key(1).to_bytes()))
+        .alpns(vec![SYNC_ALPN.to_vec()])
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .unwrap()
+        .bind()
+        .await
+        .unwrap();
+    let system = SystemNetwork::default();
+    let config = NetConfig {
+        system: Some(system.clone()),
+        ..NetConfig::loopback(MemoryLookup::new())
+    };
+    let (network, _events) = Network::start(&key(2), &config).await.unwrap();
+    network.set_peers(&Peers {
+        devices: vec![PeerAddr {
+            device: key(1).id(),
+            address: Some(refuser.bound_sockets()[0]),
+        }],
+        accept_incoming: true,
+    });
+    let refuse_six_times = async {
+        for _ in 0..6 {
+            let connection = refuser.accept().await.unwrap().await.unwrap();
+            connection.close(99u32.into(), b"no");
+            system.changed(Vec::new());
+        }
+    };
+    // With growing pauses, the sixth attempt would come after 31 seconds.
+    timeout(Duration::from_secs(15), refuse_six_times)
         .await
         .unwrap();
 }
