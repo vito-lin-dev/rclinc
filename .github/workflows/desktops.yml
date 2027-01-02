@@ -57,8 +57,3 @@ jobs:
         run: >
           scripts/on-desktop.sh gnome-logins
           cargo test -p rclinc-clipboard --test real_extension --locked
-      - name: Probe
-        if: ${{ !cancelled() && matrix.desktop == 'gnome' }}
-        run: |
-          scripts/on-desktop.sh gnome \
-          bash -c 'cargo test -p rclinc-clipboard --test probe_gnome --locked -- --ignored --nocapture --test-threads 1; false'
