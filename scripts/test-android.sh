@@ -40,6 +40,11 @@ start_over() {
         adb shell "run-as $app sh -c 'cat > no_backup/rclinc/config.toml'"
 }
 
+# Like `grep -q`, which ends at the first match. Then the program in front of it fails.
+finds() {
+    grep "$@" >/dev/null
+}
+
 # What the app has written to the log of the system and matters here.
 log() {
     adb logcat -d -s RustStdoutStderr:I rclinc:V AndroidRuntime:E libc:F
@@ -53,8 +58,9 @@ launch() {
 
 fail() {
     echo "FAIL $1" >&2
-    adb logcat -d -t 400 -s RustStdoutStderr:V rclinc:V AndroidRuntime:E libc:F DEBUG:F \
-        chromium:V Console:V >&2
+    # The emulator says a lot about its graphics.
+    adb logcat -d -s RustStdoutStderr:V rclinc:V AndroidRuntime:E libc:F DEBUG:F \
+        chromium:V Console:V | grep -v -e 'bind attrib' -e 'child/runtime_features' | tail -150 >&2
     exit 1
 }
 
@@ -62,7 +68,8 @@ fail() {
 await() {
     local end=$((SECONDS + 120))
     while true; do
-        line=$(log | grep -m1 -E "$2|self-test: failed|FATAL EXCEPTION|Fatal signal" || true)
+        # Other apps may crash as they like.
+        line=$(log | grep -m1 -E "$2|self-test: failed|Process: $app,|Fatal signal.*rclinc" || true)
         case $line in
             *"$2"*)
                 line=${line##*self-test: }
@@ -86,7 +93,8 @@ self_test() {
 
 # Nothing that was copied is in the log of the system, in a notification (S34) or in a file (S3, S21).
 leaves_nothing() {
-    if adb logcat -d | grep -F RCLINC_TEST_MARKER_; then
+    # The one that carries out the commands of this script writes them there.
+    if adb logcat -d | grep -F RCLINC_TEST_MARKER_ | grep -v ' adbd *: '; then
         fail "$1: what was copied is in the log of the system"
     fi
     if adb shell dumpsys notification --noredact | grep -F RCLINC_TEST_MARKER_; then
@@ -156,7 +164,7 @@ eventually() {
 }
 
 computer_has() {
-    computer history --show | grep -qF "$1"
+    computer history --show | finds -F "$1"
 }
 
 has_code() {
@@ -172,11 +180,98 @@ test_screens() {
     leaves_nothing screens
 }
 
+# Gives the emulator a screen with this size and density, and letters of this size.
+pretend() {
+    adb shell wm size "$1"
+    adb shell wm density "$2"
+    adb shell settings put system font_scale "$3"
+}
+
+pretend_nothing() {
+    adb shell wm size reset
+    adb shell wm density reset
+    adb shell settings put system font_scale 1.0
+}
+
+# Every screen fits into phones and tablets, upright and on their side, also with the largest
+# letters there are. The app starts anew each time, as on another device.
+test_layout() {
+    local kind size density letters
+    start_over
+    while read -r kind size density letters; do
+        adb shell am force-stop "$app"
+        pretend "$size" "$density" "$letters" </dev/null
+        launch layout </dev/null
+        await "layout on a $kind $size with letters of $letters" 'self-test: passed' </dev/null
+        log </dev/null | finds "starts as a $kind" || fail "layout: $size is no $kind"
+        echo "ok   layout on a $kind $size with letters of $letters: $line"
+    done <<'SCREENS'
+Phone 1080x2400 420 1.0
+Phone 2400x1080 420 1.0
+Phone 720x1280 320 2.0
+Phone 1280x720 320 2.0
+Tablet 1600x2560 320 1.0
+Tablet 2560x1600 320 1.0
+SCREENS
+    pretend_nothing
+}
+
+# Pictures with made-up content for the documents, if RCLINC_PICTURES names a directory. The
+# system refuses to take any of the real app (S33).
+test_pictures() {
+    local kind size density letters language screen name
+    [ -n "${RCLINC_PICTURES:-}" ] || { echo "--   pictures: not wanted"; return; }
+    # Before, nobody can choose the language of one app.
+    [ "$api" -ge 33 ] || { echo "--   pictures: needs Android 13"; return; }
+    mkdir -p "$RCLINC_PICTURES"
+    start_over
+    while read -r kind size density letters language screen; do
+        adb shell am force-stop "$app"
+        pretend "$size" "$density" "$letters" </dev/null
+        adb shell cmd locale set-app-locales "$app" --locales "$language" </dev/null
+        launch "picture $screen" </dev/null
+        await "picture $screen" 'self-test: passed' </dev/null
+        name=$kind-$language-$(tr -c 'a-zA-Z\n' - <<<"$screen").png
+        adb exec-out screencap -p </dev/null >"$RCLINC_PICTURES/$name"
+        echo "ok   picture $name"
+    done <<'SCREENS'
+phone 1080x2400 420 1.0 en-US setup Welcome
+phone 1080x2400 420 1.0 en-US images
+phone 1080x2400 420 1.0 zh-Hant-TW images
+phone 1080x2400 420 1.0 zh-Hant-TW adding scan
+phone 1080x2400 420 1.0 zh-Hant-TW Settings
+phone 1080x2400 420 1.0 ja-JP Devices
+phone-side 2400x1080 420 1.0 zh-Hant-TW images
+phone-letters 1080x2400 420 2.0 zh-Hant-TW images
+tablet 1600x2560 320 1.0 zh-Hant-TW images
+tablet-side 2560x1600 320 1.0 en-US checked warn
+SCREENS
+    adb shell cmd locale set-app-locales "$app" --locales '' </dev/null
+    pretend_nothing
+}
+
+# The button for a newer version opens one page, always the same. Nothing gets there: the
+# emulator is offline.
+test_download() {
+    start_over
+    adb shell cmd connectivity airplane-mode enable
+    launch download
+    await download 'self-test: passed'
+    eventually "the page in the browser" opens_releases
+    adb shell cmd connectivity airplane-mode disable
+    echo "ok   download"
+}
+
+opens_releases() {
+    adb logcat -d -s ActivityTaskManager:I |
+        finds 'act=android.intent.action.VIEW dat=https://github.com/'
+}
+
 # A new device, with a node inside the app.
 test_welcome() {
     start_over
     self_test welcome
-    adb shell "run-as $app ls no_backup/rclinc" | grep -q '^identity.key'
+    adb shell "run-as $app ls no_backup/rclinc" | finds '^identity.key'
 }
 
 # A text goes in both directions. The emulator reaches this computer at 10.0.2.2.
@@ -227,7 +322,7 @@ test_camera() {
 }
 
 in_front() {
-    adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q "$1"
+    adb shell dumpsys activity activities | grep -E 'ResumedActivity' | finds "$1"
 }
 
 # The network goes away and comes back (needs "pair").
@@ -285,7 +380,7 @@ is_kept() {
 
 # Stays connected while another app is in front (D88, needs "pair").
 test_stay() {
-    local started
+    local started truth
     adb shell am force-stop "$app"
     [ "$api" -lt 33 ] || adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
     # Android 15 ends some kinds of services after hours. Here it would be after seconds.
@@ -295,7 +390,7 @@ test_stay() {
     await stay 'at: kept'
     started=$SECONDS
     is_kept || { cat "$work/services" >&2; fail "stay: there is no service"; }
-    adb shell dumpsys notification --noredact | grep -q 'rclinc stays connected' ||
+    adb shell dumpsys notification --noredact | finds 'rclinc stays connected' ||
         fail "stay: there is no notification"
     go_home
     await stay 'at: behind'
@@ -304,10 +399,19 @@ test_stay() {
     await stay 'at: arrived'
     is_kept || fail "stay: the service has ended"
     leaves_nothing stay
+    # What another app finds there is the truth. The app has to come to the same conclusion.
+    tester paste 'pastes a text'
+    case $line in
+        *"$(printf 'RCLINC_TEST_MARKER_in the background' | sha256sum | cut -d' ' -f1)"*)
+            truth='works; in the background as well' ;;
+        *) truth='ignored in the background' ;;
+    esac
+    go_home
     come_back
     await stay 'self-test: passed'
+    [[ $line == *"$truth"* ]] || fail "stay: it $truth, but the app says: $line"
     ! is_kept || fail "stay: the service is still there"
-    ! adb shell dumpsys notification --noredact | grep -q 'rclinc stays connected' ||
+    ! adb shell dumpsys notification --noredact | finds 'rclinc stays connected' ||
         fail "stay: the notification is still there"
     [ "$api" -lt 35 ] ||
         adb shell device_config delete activity_manager data_sync_fgs_timeout_duration >/dev/null
@@ -345,7 +449,7 @@ test_ignored() {
 }
 
 has_pressed() {
-    log | grep -q 'what has arrived is in the clipboard'
+    log | finds 'what has arrived is in the clipboard'
 }
 
 not_in_front() {
@@ -381,9 +485,9 @@ tester() {
         am start -W -n $app.tester/.TesterActivity --es do $doing $*" >/dev/null
     while true; do
         line=$(adb logcat -d -s tester:I AndroidRuntime:E |
-            grep -m1 -E "$wanted|FATAL EXCEPTION" || true)
+            grep -m1 -E "$wanted|Process: $app.tester," || true)
         case $line in
-            *'FATAL EXCEPTION'*) fail "the other app, for $doing" ;;
+            *"Process: $app.tester,"*) fail "the other app, for $doing" ;;
             ?*) return ;;
         esac
         [ "$SECONDS" -lt "$end" ] || fail "the other app never said \"$wanted\" for $doing"
@@ -416,9 +520,10 @@ test_button() {
     adb shell am force-stop "$app"
     launch button
     await button 'at: offered'
-    ! log | grep 'the clipboard is read' || fail "button: the clipboard was read before"
+    ! log | sed '/at: offered/q' | grep 'the clipboard is read' ||
+        fail "button: the clipboard was read before"
     await button 'self-test: passed'
-    log | grep -q 'the clipboard is read' || fail "button: nobody has read the clipboard"
+    log | finds 'the clipboard is read' || fail "button: nobody has read the clipboard"
     eventually "the text" computer_has 'RCLINC_TEST_MARKER_with the button'
     leaves_nothing button
     echo "ok   button: $line"
@@ -554,20 +659,25 @@ test_send_image() {
 
 # An image that is too large leads to a question (needs "pair").
 test_large_image() {
-    local copies size
+    local copies size swipe
     no_screen large_image && return
     copies=$(count_copies)
+    # The worst that can happen to the question: a small phone on its side, and large letters.
+    pretend 1280x720 320 2.0
+    swipe='640 500 640 250'
     tester share_image offers '--es kind large'
     # It would remember the answer.
     tap remember
     tap no
     eventually "the answer" not_in_front
+    swipe=
+    pretend_nothing
     [ "$(count_copies)" -eq "$copies" ] || fail "large_image: it was sent"
     tester share_image offers '--es kind large'
     tap yes
     eventually "a smaller copy" is_smaller_copy
     size=$(computer_image_size)
-    adb shell "run-as $app cat no_backup/rclinc/config.toml" | grep -q 'large_images = "shrink"' ||
+    adb shell "run-as $app cat no_backup/rclinc/config.toml" | finds 'large_images = "shrink"' ||
         fail "large_image: the answer was forgotten"
     # Now it does not ask any more.
     tester share_image offers '--es kind large'
@@ -621,7 +731,7 @@ test_secure() {
     adb shell am force-stop "$app"
     launch show
     await secure 'at: shown'
-    adb shell dumpsys window windows | grep -A30 "$app/$app.MainActivity" | grep -q SECURE ||
+    adb shell dumpsys window windows | grep -A30 "$app/$app.MainActivity" | finds SECURE ||
         fail "secure: the window is not protected"
     is_blank front || fail "secure: a picture of the screen shows the page"
     adb shell input keyevent KEYCODE_APP_SWITCH
@@ -699,7 +809,17 @@ tap_what() {
             adb shell input tap "$x" "$y"
             return
         fi
-        [ "$SECONDS" -lt "$end" ] || fail "there was nothing to tap: $1"
+        if [ "$SECONDS" -ge "$end" ]; then
+            # Without the texts.
+            adb shell cat /data/local/tmp/window.xml | grep -o 'resource-id="[^"]*"' | sort -u >&2
+            adb shell dumpsys activity activities | grep ResumedActivity >&2
+            fail "there was nothing to tap: $1"
+        fi
+        if [ -n "${swipe:-}" ]; then
+            # It may be further down.
+            # shellcheck disable=SC2086 # four numbers
+            adb shell input swipe $swipe
+        fi
         sleep 1
     done
 }
@@ -723,8 +843,8 @@ test_local_network() {
 
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
-    tests=(screens welcome pair reconnect receive stay ignored return share button tile private
-        image send_image large_image metered
+    tests=(screens layout pictures download welcome pair reconnect receive stay ignored return share
+        button tile private image send_image large_image metered
         secure check scan camera early backup key local_network)
 fi
 adb install -r -g "$apk" >/dev/null
@@ -740,7 +860,15 @@ for test in "${tests[@]}"; do
     (set -e; "test_$test")
     code=$?
     set -e
-    [ "$code" -eq 0 ] || failed+=("$test")
+    if [ "$code" -ne 0 ]; then
+        failed+=("$test")
+        # It may have left these behind.
+        adb shell am force-stop "$app"
+        adb shell "run-as $app sed -i /keep_connected/d no_backup/rclinc/config.toml"
+        adb shell cmd appops set "$app" WRITE_CLIPBOARD allow
+        adb shell cmd connectivity airplane-mode disable
+        pretend_nothing
+    fi
 done
 if [ ${#failed[@]} -gt 0 ]; then
     echo "FAILED: ${failed[*]}" >&2

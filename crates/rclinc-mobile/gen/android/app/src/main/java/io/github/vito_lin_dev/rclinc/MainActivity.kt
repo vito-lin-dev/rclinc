@@ -30,16 +30,18 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (BuildConfig.DEBUG) {
-            intent.getStringExtra("self_test")?.let {
-                if (it == "lose_key") {
-                    KeyVault.forget()
-                }
-                Native.selfTest(it)
+        val test = if (BuildConfig.DEBUG) intent.getStringExtra("self_test") else null
+        if (test != null) {
+            if (test == "lose_key") {
+                KeyVault.forget()
             }
+            Native.selfTest(test)
         }
         // The system must not take pictures of what was copied, such as for the recent apps (S33).
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // The test "picture" only shows made-up content.
+        if (test?.startsWith("picture ") != true) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         val light = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(light, light)
         super.onCreate(savedInstanceState)

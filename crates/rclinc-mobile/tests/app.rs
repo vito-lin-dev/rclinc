@@ -12,7 +12,7 @@ use std::{
 };
 
 use rclinc_client::{Client, ClientError};
-use rclinc_core::{ClipText, Command, ImageData};
+use rclinc_core::{ClipText, Command, ImageData, v2::DeviceKind};
 use rclinc_mobile_lib::{
     About, App, Facts, Glance, NetworkFacts, System, Unreadable,
     scanner::{self, Picture},
@@ -152,12 +152,16 @@ impl System for FakePhone {
 }
 
 fn start(directory: &Path, phone: &Arc<FakePhone>) -> App {
+    start_as(directory, phone, false)
+}
+
+fn start_as(directory: &Path, phone: &Arc<FakePhone>, is_tablet: bool) -> App {
     fs::write(directory.join("config.toml"), SETTINGS).unwrap();
     let about = About {
         data_dir: directory.to_owned(),
         device: "Zenfone".to_owned(),
         locale: "en-US".to_owned(),
-        is_tablet: false,
+        is_tablet,
     };
     let nobody = Checker::at("http://127.0.0.1:1/", Duration::from_secs(1));
     App::start(about, phone.clone(), nobody).unwrap()
@@ -303,7 +307,7 @@ fn two() -> Two {
     let directories = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (phone, other) = (Arc::<FakePhone>::default(), Arc::<FakePhone>::default());
     let computer = start(directories.0.path(), &other);
-    let app = start(directories.1.path(), &phone);
+    let app = start_as(directories.1.path(), &phone, true);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         for app in [&computer, &app] {
@@ -343,7 +347,8 @@ fn pair(two: &Two) {
         ..
     } = two;
     two.runtime.block_on(async {
-        press(computer, Action::Add);
+        // The first device shows a code by itself. Asking for another one here would make this one
+        // useless, perhaps just after it was read.
         eventually(async || squares(computer).is_some()).await;
         let luma = picture(&squares(computer).unwrap());
         let width = luma.len().isqrt();
@@ -373,6 +378,21 @@ fn pair(two: &Two) {
 #[test]
 fn whoever_scans_and_agrees_is_paired() {
     pair(&two());
+}
+
+#[test]
+fn others_see_whether_it_is_a_phone_or_a_tablet() {
+    let two = two();
+    pair(&two);
+    let kinds = async |app: &App| {
+        let status = app.client().status().await.unwrap();
+        let others = status.peers.iter().filter(|peer| peer.online.is_some());
+        others.map(|peer| peer.kind).collect::<Vec<_>>()
+    };
+    two.runtime.block_on(async {
+        eventually(async || kinds(&two.computer).await == [DeviceKind::Tablet]).await;
+        eventually(async || kinds(&two.app).await == [DeviceKind::Phone]).await;
+    });
 }
 
 fn text(text: &str) -> Parcel {

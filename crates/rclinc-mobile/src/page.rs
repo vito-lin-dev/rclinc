@@ -17,6 +17,9 @@ pub enum Test {
     None,
     /// Whoever shows all screens there are.
     Screens(SelfTest),
+    /// Whoever takes a picture of one screen with made-up content.
+    #[cfg(debug_assertions)]
+    Picture(SelfTest),
     /// Whoever uses the app like a person.
     #[cfg(debug_assertions)]
     Trial(Arc<crate::trial::Trial>),
@@ -70,6 +73,14 @@ fn report<R: Runtime>(
     let result = match &*test {
         Test::None => None,
         Test::Screens(test) => test.check(&report, &screen),
+        #[cfg(debug_assertions)]
+        Test::Picture(test) => {
+            // It stays until somebody has looked at it.
+            if let Some(result) = test.check(&report, &screen) {
+                finish(result.map(|_| "the screen is there".to_owned()));
+            }
+            None
+        }
         #[cfg(debug_assertions)]
         Test::Trial(trial) => {
             trial.reported(&report, &screen);

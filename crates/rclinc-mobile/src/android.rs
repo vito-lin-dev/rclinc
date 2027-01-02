@@ -530,7 +530,9 @@ fn show(app: &App) -> anyhow::Result<()> {
     let wanted = SELF_TEST.lock().unwrap_or_else(PoisonError::into_inner);
     let wanted = wanted.clone();
     let screen = match wanted.as_deref() {
-        Some("screens") => Arc::default(),
+        Some("screens" | "layout") => Arc::default(),
+        // Nothing real is ever on a screen that others may take a picture of.
+        Some(name) if name.starts_with("picture ") => Arc::default(),
         _ => app.screen.clone(),
     };
     let test = match wanted.as_deref() {
@@ -539,6 +541,12 @@ fn show(app: &App) -> anyhow::Result<()> {
         Some("screens") => {
             let platforms = [Platform::Linux, Platform::Android];
             Test::Screens(SelfTest::start(&platforms, &screen)?)
+        }
+        Some("layout") => Test::Screens(SelfTest::start(&[Platform::Android], &screen)?),
+        #[cfg(debug_assertions)]
+        Some(name) if name.starts_with("picture ") => {
+            let name = name.trim_start_matches("picture ");
+            Test::Picture(crate::trial::sample(name, app.language(), &screen)?)
         }
         #[cfg(debug_assertions)]
         Some(name) => Test::Trial(app.try_out(name.to_owned())),

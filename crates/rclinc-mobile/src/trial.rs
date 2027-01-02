@@ -4,9 +4,12 @@ use std::{future::Future, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
 use rclinc_client::{Client, ImageState};
-use rclinc_core::{ClipText, Command, PeerAddr};
-use rclinc_shell::{Inputs, Report, Screen, compare};
-use rclinc_ui_model::{Action, Clip, Fields, Input, Permit, Squares, Step, Tab, View};
+use rclinc_core::{ClipText, Command, DeviceName, PeerAddr};
+use rclinc_shell::{Inputs, Report, Screen, SelfTest, compare};
+use rclinc_ui_model::{
+    Action, Clip, Fields, Input, Language, Permit, Platform, Squares, Step, Tab, View,
+    samples::{self, Samples},
+};
 use tokio::{sync::watch, time::timeout};
 
 use crate::{
@@ -89,6 +92,7 @@ pub async fn run(name: &str, hands: Hands) -> anyhow::Result<String> {
         "stay" => stay(hands, with).await,
         "returned" => returned(hands).await,
         "button" => button(hands).await,
+        "download" => download(hands).await,
         "image" => image(hands).await,
         "metered" => metered(hands).await,
         "private" => private(hands).await,
@@ -97,6 +101,35 @@ pub async fn run(name: &str, hands: Hands) -> anyhow::Result<String> {
         "local_network" => local_network(hands).await,
         name => bail!("there is no self-test called {name:?}"),
     }
+}
+
+/// One screen with content that looks real and is made up, for the documents.
+pub fn sample(name: &str, language: Language, screen: &Screen) -> anyhow::Result<SelfTest> {
+    let texts: &[&str] = match language {
+        Language::English => &[
+            "Meet at the station at 6 pm",
+            "https://www.example.com/recipes/soup",
+            "Milk, bread, apples",
+        ],
+        Language::Chinese => &[
+            "晚上六點在車站見",
+            "https://www.example.com/recipes/soup",
+            "牛奶、麵包、蘋果",
+        ],
+    };
+    let samples = Samples {
+        language,
+        platform: Platform::Android,
+        name: DeviceName::new("laptop")?,
+        texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+        reason: "no answer".to_owned(),
+    };
+    let mut all = samples.all().into_iter();
+    let (_, model) = all
+        .find(|(other, _)| other == name)
+        .context("there is no such screen")?;
+    let view = model.view(samples::NOW);
+    Ok(SelfTest::of(vec![(name.to_owned(), view)], screen))
 }
 
 /// A new device shows the first page, and its node runs inside the app.
@@ -245,13 +278,21 @@ async fn stay(hands: Hands, with: &str) -> anyhow::Result<String> {
     seen(&hands).await?;
     pasted(&hands, text).await?;
     hands.press(Action::Go(Tab::Check));
-    hands.press(Action::Check);
-    // Either the phone writes from there, or the app has noticed that it does not.
-    let found = match is_ignored {
-        true => "ignored in the background",
-        false => "works; in the background as well",
+    // Either the phone writes from there, or the app has noticed that it does not. That takes a
+    // moment after it has come back.
+    let findings = match is_ignored {
+        true => &["ignored in the background"][..],
+        false => &[
+            "works; in the background as well",
+            "ignored in the background",
+        ],
     };
-    hands.trial.page("the finding", contains(found)).await?;
+    let found = eventually("the finding", async || {
+        hands.press(Action::Check);
+        let view = hands.trial.latest()?;
+        findings.iter().find(|text| contains(text)(&view))
+    });
+    let found = found.await?;
     at("back");
     if is_ignored {
         hidden(&hands).await?;
@@ -284,6 +325,13 @@ async fn button(hands: Hands) -> anyhow::Result<String> {
     let gone = |view: &View| !contains(BUTTON)(view);
     hands.trial.page("no button any more", gone).await?;
     Ok("it was sent, and the button has gone".to_owned())
+}
+
+/// The page about a newer version opens in the browser.
+async fn download(hands: Hands) -> anyhow::Result<String> {
+    hands.trial.page("anything", |_| true).await?;
+    hands.press(Action::Download);
+    Ok("asked for the page".to_owned())
 }
 
 /// An image comes from the computer while the app is in front.

@@ -268,10 +268,18 @@ jobs:
           RCLINC_TESTER_APK: apk/tester-debug.apk
           RCLINC_PROGRAM: computer/rclinc
           RCLINC_EMULATOR_MEMORY: 4096
+          RCLINC_PICTURES: pictures
         # An artifact forgets which files are programs.
         run: |
           chmod +x "$RCLINC_PROGRAM"
           scripts/emulator.sh ${{ matrix.api }} scripts/test-android.sh
+      # With made-up content, for the documents.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-android-${{ matrix.api }}
+          path: pictures
+          if-no-files-found: ignore
 
   # The programs as a release would have them, kept with the run.
   build:

@@ -294,3 +294,14 @@ fn invariant_s35_only_what_has_to_be_is_open_to_others() {
         assert!(!reads || may_read.contains(&name), "{path:?}");
     }
 }
+
+/// As on computers, the only page that the app opens is the one with the newest release.
+#[test]
+fn only_the_page_with_the_downloads_opens_in_a_browser() {
+    let mut pages = Vec::new();
+    for (_, code) in kotlin() {
+        let parts = code.split('"').map(str::to_owned);
+        pages.extend(parts.filter(|part| part.starts_with("http")));
+    }
+    assert_eq!(pages, [rclinc_update::DOWNLOADS]);
+}

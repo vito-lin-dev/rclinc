@@ -82,6 +82,8 @@ impl App {
             false => DeviceKind::Phone,
         };
         let language = Language::of_system(&about.locale);
+        // The tests look for this.
+        tracing::info!("starts as a {kind:?}");
         let words = Words::new(about.data_dir.clone(), language);
         let board = Board::new(
             system.clone(),
@@ -222,6 +224,12 @@ impl App {
             tracing::info!("what has arrived is in the clipboard");
         }
         copied(self.words.language(), written)
+    }
+
+    /// The language of the page.
+    #[cfg(all(target_os = "android", debug_assertions))]
+    pub(crate) fn language(&self) -> Language {
+        self.words.language()
     }
 
     /// Carries out the trial with this name, which follows what the page shows.
