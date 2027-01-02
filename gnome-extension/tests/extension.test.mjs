@@ -77,8 +77,13 @@ globalThis.fakes = {
         Clipboard: {
             get_default: () => ({
                 get_text: (type, callback) => shell.reads.push({type, callback}),
-                set_text: (type, text) => shell.written.push({type, text}),
-                // Mutter tells about the new owner before this returns.
+                // Mutter tells about the new owner before these return.
+                set_text: (type, text) => {
+                    shell.written.push({type, text});
+                    shell.formats = ['text/plain;charset=utf-8'];
+                    const source = new fakes.Meta.SelectionSourceMemory();
+                    shell.ownerChanged(null, fakes.Meta.SelectionType.SELECTION_CLIPBOARD, source);
+                },
                 set_content: (type, mime, bytes) => {
                     shell.written.push({type, mime, bytes});
                     shell.formats = [mime];
@@ -310,6 +315,20 @@ test('a program can copy in the moment in which another one ends', () => {
         assert.deepEqual(reports().at(-1), ['new', false]);
     }
     assert.equal(reports().length, 3);
+});
+
+test('the daemon can write in the moment in which a program ends', () => {
+    startDaemon();
+    copy('old')();
+    // With and without something that Mutter has kept.
+    for (const format of [null, 'text/plain']) {
+        end(format);
+        extension.WriteTextAsync(['ours'], invocation(DAEMON));
+        shell.reads.shift()?.callback(null, 'ours');
+        assert.deepEqual(reports().at(-1), ['ours', false]);
+        copy('old')();
+    }
+    assert.equal(reports().length, 5);
 });
 
 test('a password without its mark is not passed on when its program ends', () => {

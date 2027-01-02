@@ -243,6 +243,9 @@ export default class RclincExtension extends Extension {
     WriteTextAsync([text], invocation) {
         if (!this._isAllowed(invocation))
             return;
+        // Our text is in the memory of the shell as well, but is not what it has put back.
+        // That has happened before we were called, if at all.
+        this._forgetEnd();
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
         invocation.return_value(null);
     }
