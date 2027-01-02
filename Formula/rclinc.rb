@@ -6,8 +6,8 @@
 class Rclinc < Formula
   desc "Share the text clipboard between your own computers"
   homepage "https://github.com/vito-lin-dev/rclinc"
-  url "https://github.com/vito-lin-dev/rclinc/archive/refs/tags/v0.2.0.tar.gz"
-  sha256 "b0b64e4b49299e615a76a3a2818819d9eaa2f128ebbc91d2538c41c80c9b29e8"
+  url "https://github.com/vito-lin-dev/rclinc/archive/refs/tags/v0.2.1.tar.gz"
+  sha256 "2633faf5c525a1335b29b70ad1833985754d0f141b006aefac65c71c0794ab8f"
   license any_of: ["MIT", "Apache-2.0"]
   head "https://github.com/vito-lin-dev/rclinc.git", branch: "main"
 
