@@ -553,14 +553,14 @@ mod tests {
         let mut state = data.load_state(&key).unwrap();
         state.counter = 1;
         data.save_state(&state).unwrap();
+        assert_eq!(data.load_or_create_key().unwrap().id(), key.id());
+        drop(data);
         for (name, content) in files(directory.path(), "") {
             // Not even the beginning of it, in any file.
             let start = &key.to_bytes()[..8];
             let found = content.windows(start.len()).any(|part| part == start);
             assert!(!found, "in {name}");
         }
-        assert_eq!(data.load_or_create_key().unwrap().id(), key.id());
-        drop(data);
         let data = open(&guard).unwrap().unwrap();
         assert_eq!(data.load_or_create_key().unwrap().id(), key.id());
         drop(data);

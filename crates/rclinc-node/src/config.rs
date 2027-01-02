@@ -21,6 +21,8 @@ pub struct Config {
     pub discovery: DiscoveryConfig,
     /// `[gui]`
     pub gui: GuiConfig,
+    /// `[mobile]`
+    pub mobile: MobileConfig,
     /// `[network]`
     pub network: NetworkConfig,
     /// `[notify]`
@@ -115,6 +117,16 @@ impl Default for GuiConfig {
             check_updates: true,
         }
     }
+}
+
+/// Settings that only mean something on a phone. Everywhere else they are only checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MobileConfig {
+    /// Stay connected while the app is not in front.
+    pub keep_connected: bool,
+    /// Send what is in the clipboard when the app is opened.
+    pub send_on_open: bool,
 }
 
 /// A language of the graphical interface.
