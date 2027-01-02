@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
         let commit = rclinc_client::COMMIT;
         let expected = format!(
-            "rclinc 0.2.1\n\
+            "rclinc 0.3.0\n\
              synchronisation protocol rclinc/sync/1\n\
              synchronisation protocol rclinc/sync/2\n\
              pairing protocol rclinc/pair/1\n\

@@ -10,9 +10,15 @@ to `0.2`, but not with the third.
   `rclinc --version` shows.
 - 0.2 and 0.1 work together: 0.2 also speaks the protocol of 0.1. Devices of both can be in one
   group and share texts as before. Images only travel between devices with 0.2.
+- 0.3 and 0.2 work together in every way: the protocols and the `state` file are the same. With 0.1,
+  0.3 shares texts, like 0.2.
 - A newer version converts the `state` file of any older one and keeps the old file as
   `state.format-<number>.backup` next to it. An older version refuses to start with a
   newer file and leaves it as it is.
+
+## 0.3.0 (not released yet)
+
+It works together with 0.2 and 0.1: the protocols and the `state` file stay the same.
 
 ## 0.2.1 (2027-01-02)
 

@@ -887,3 +887,21 @@ Known problems:
   one arrives, that could be taken for a late report. This has not been seen.
 - On GNOME, if a program ends at about the same time at which another one copies something, GNOME itself
   may put back what the first one had. The new copy is then lost for all programs, also for rclinc.
+
+# Phase 8: Android
+
+The branch is `phase-8`. The specification is not part of the repository.
+
+## J0 Environment, branch and baseline
+
+- `phase-8` starts at `e0d129f7af96d24dd1718ebbe56bb8bd824bc69b`, the newest commit of `main`. It has
+  three commits on top of `v0.2.1`. One of them also changes a line of the CI, which adds `v0.2.1` to the
+  older versions that are tested. The owner accepted this starting point on 2027-01-03. The other checks
+  before the start passed.
+- Baseline of the tests of that commit, run 53314610526: macOS 665 passed and 19 ignored, Linux 664 and
+  28, Windows 623 and 20. In addition 40 passed and 13 ignored for the graphical interface on each of
+  them. These are all tests of a job, including those that run in further steps.
+- Tools for Android on the development computer, a Mac with Apple silicon and 8 GB of memory: platform
+  37.0, build tools 36.0.0, NDK 30.0.16248370, emulator 37.3.10, JDK Temurin 17.0.20.1 and the 25.0.4.1 of
+  Android Studio, `tauri-cli` 2.13.1.
+- The version is `0.3.0`. The tests between versions use `v0.1.1`, `v0.2.0` and `v0.2.1`.
