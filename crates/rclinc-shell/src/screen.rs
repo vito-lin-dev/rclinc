@@ -8,7 +8,7 @@ use tokio::sync::watch;
 
 /// A view on its way to the page.
 #[derive(Debug, Clone, Default, Serialize)]
-pub(crate) struct Shown {
+pub struct Shown {
     /// Goes up with every view.
     revision: u64,
     view: View,
@@ -57,7 +57,7 @@ impl Screen {
     }
 
     /// Waits until there is something newer than the revision `seen`.
-    pub(crate) async fn next(&self, seen: u64) -> Shown {
+    pub async fn next(&self, seen: u64) -> Shown {
         let mut shown = self.0.subscribe();
         if shown.wait_for(|shown| shown.revision > seen).await.is_err() {
             // The program is ending.
@@ -67,7 +67,7 @@ impl Screen {
     }
 
     /// The thumbnail with this name, if it is in the present view.
-    pub(crate) fn picture(&self, id: &str) -> Option<ImageData> {
+    pub fn picture(&self, id: &str) -> Option<ImageData> {
         self.0.borrow().view.picture(id).cloned()
     }
 

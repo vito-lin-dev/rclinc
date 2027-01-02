@@ -2939,6 +2939,7 @@ dependencies = [
  "rclinc-client",
  "rclinc-clipboard",
  "rclinc-core",
+ "rclinc-shell",
  "rclinc-ui-model",
  "rclinc-update",
  "serde",
@@ -2960,6 +2961,22 @@ dependencies = [
  "rclinc-core",
  "thiserror 2.0.24",
  "zeroize",
+]
+
+[[package]]
+name = "rclinc-shell"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "rclinc-client",
+ "rclinc-clipboard",
+ "rclinc-core",
+ "rclinc-ui-model",
+ "rclinc-update",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

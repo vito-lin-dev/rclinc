@@ -5,11 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../crates/rclinc-gui"
 
 echo "== format"
-cargo fmt -- --check
+cargo fmt --all -- --check
 echo "== lints"
-cargo clippy --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 echo "== tests, and what can be checked about the security without a window"
-cargo test --locked
+cargo test --workspace --locked
 echo "== the interface together with the real background service"
 (cd ../.. && cargo build -p rclinc-daemon --locked)
 cargo test --locked --test driver -- --ignored the_interface

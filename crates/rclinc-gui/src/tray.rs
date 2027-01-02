@@ -9,7 +9,7 @@ use tauri::{
     tray::{TrayIcon, TrayIconBuilder},
 };
 
-use crate::driver::Inputs;
+use rclinc_shell::Inputs;
 
 /// The name of an entry that only tells something.
 const NOTHING: &str = "nothing";

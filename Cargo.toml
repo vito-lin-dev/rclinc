@@ -13,7 +13,7 @@ members = [
 ]
 # It needs graphics libraries, which nobody who only wants the command line should have to
 # install. See scripts/check-gui.sh.
-exclude = ["crates/rclinc-gui"]
+exclude = ["crates/rclinc-gui", "crates/rclinc-mobile", "crates/rclinc-shell"]
 
 [workspace.package]
 version = "0.3.0"

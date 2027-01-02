@@ -13,7 +13,9 @@ use tauri::{
     utils::config::BackgroundThrottlingPolicy,
 };
 
-use crate::{driver::Stage, screen::Screen, system, tray};
+use rclinc_shell::{Screen, Stage};
+
+use crate::{system, tray};
 
 /// The only window. The page may only call our commands from there.
 pub const WINDOW: &str = "main";

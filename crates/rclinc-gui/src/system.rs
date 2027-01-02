@@ -13,7 +13,7 @@ use rclinc_clipboard::{extension, service::is_build_output};
 use rclinc_ui_model::{Language, Platform, Surroundings};
 use rclinc_update::DOWNLOADS;
 
-use crate::driver::{knows_closing, updates};
+use rclinc_shell::{knows_closing, updates};
 
 /// The option that starts the interface without its window.
 pub(crate) const IN_BACKGROUND: &str = "--background";

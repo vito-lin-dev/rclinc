@@ -9,12 +9,16 @@ publish = false
 # A workspace of its own: `cargo build --workspace` in the main one must not need any
 # graphics library (D56).
 [workspace]
+members = ["../rclinc-shell"]
 
-[lints.clippy]
+[workspace.lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
 todo = "deny"
 unimplemented = "deny"
+
+[lints]
+workspace = true
 
 [dependencies]
 anyhow = "1.0"
@@ -29,6 +33,7 @@ notify-rust = "4.19"
 rclinc-client = { path = "../rclinc-client" }
 rclinc-clipboard = { path = "../rclinc-clipboard" }
 rclinc-core = { path = "../rclinc-core" }
+rclinc-shell = { path = "../rclinc-shell" }
 rclinc-ui-model = { path = "../rclinc-ui-model" }
 rclinc-update = { path = "../rclinc-update", features = ["request"] }
 serde = { version = "1.0", features = ["derive"] }

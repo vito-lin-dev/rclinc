@@ -8,14 +8,18 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
 use rclinc_client::Client;
 use rclinc_clipboard::{platform, service::LOG_FILE};
-use rclinc_ui_model::{CheckReport, Failure, Owner, Seen, Trouble};
+use rclinc_shell::{Host, Inputs, Later};
+use rclinc_ui_model::{CheckReport, Effect, Failure, Input, Owner, Seen, Trouble};
 use serde::Deserialize;
 use tokio::{sync::Mutex, time::Instant};
+
+use crate::extension;
 
 /// How long the background service may take to start or to end.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -296,6 +300,45 @@ impl Keeper {
     fn not_started(&self, error: &io::Error) -> String {
         format!("{}: {error}", self.program.display())
     }
+}
+
+impl Host for Keeper {
+    fn seen(&self) -> Later<'_, Seen> {
+        Box::pin(Self::seen(self))
+    }
+
+    fn look_again(&self) -> Later<'_, ()> {
+        Box::pin(Self::look_again(self))
+    }
+
+    fn carry_out(self: Arc<Self>, effect: Effect, inputs: Inputs) {
+        inputs.clone().send_later(async move {
+            match effect {
+                Effect::Start(owner) => Input::Started(self.start(owner).await),
+                Effect::Restart(owner) => Input::Started(self.restart(owner).await),
+                Effect::SetLogin(on) => Input::LoginChanged(self.set_login(on).await),
+                Effect::Replace => Input::Replaced(self.replace().await),
+                Effect::Check => Input::Checked(self.check().await),
+                Effect::StartOver => Input::StartedOver(self.start_over().await),
+                Effect::RemoveExtension => look_after(extension::remove_old(), &inputs).await,
+                Effect::EnableExtension => look_after(extension::enable(), &inputs).await,
+                Effect::LogOut => extension::log_out().await,
+                // That is all there is.
+                _ => extension::look().await,
+            }
+        });
+    }
+
+    fn end(&self) -> Later<'_, ()> {
+        Box::pin(Self::end(self))
+    }
+}
+
+/// Afterwards, the model first hears how things are now, and then whether it has worked.
+async fn look_after(work: impl Future<Output = Input>, inputs: &Inputs) -> Input {
+    let result = work.await;
+    inputs.send(extension::look().await);
+    result
 }
 
 impl State {

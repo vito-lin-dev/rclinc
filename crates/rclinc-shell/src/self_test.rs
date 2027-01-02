@@ -13,7 +13,7 @@ use crate::screen::{Report, Screen};
 
 /// The window has to show everything within this time. Usually that is a second or two, but
 /// machines of the CI with Windows have needed 17.
-pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Appears in all made-up clipboard text, so that a test can look for it on the disk.
 pub const MARKER: &str = "RCLINC_TEST_MARKER_";
@@ -46,13 +46,13 @@ struct Progress {
 }
 
 impl SelfTest {
-    /// Shows the first screen.
-    pub fn start(screen: &Screen) -> anyhow::Result<Self> {
-        Ok(Self::of(views()?, screen))
+    /// Shows the first screen of all there are on these kinds of systems.
+    pub fn start(platforms: &[Platform], screen: &Screen) -> anyhow::Result<Self> {
+        Ok(Self::of(views(platforms)?, screen))
     }
 
     /// The same with other views than all.
-    pub(crate) fn of(views: Vec<(String, View)>, screen: &Screen) -> Self {
+    pub fn of(views: Vec<(String, View)>, screen: &Screen) -> Self {
         let mut left = views.into_iter();
         let (name, current) = left.next().unwrap_or_default();
         screen.show(current.clone(), true);
@@ -65,14 +65,14 @@ impl SelfTest {
     }
 
     /// Which screen the page has not answered for yet.
-    pub(crate) fn present(&self) -> String {
+    pub fn present(&self) -> String {
         let progress = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         format!("{}, number {}", progress.name, progress.count)
     }
 
     /// Compares the present screen with what the page says and shows the next one. Returns
     /// how many there were after the last one.
-    pub(crate) fn check(&self, report: &Report, screen: &Screen) -> Option<Result<usize, String>> {
+    pub fn check(&self, report: &Report, screen: &Screen) -> Option<Result<usize, String>> {
         let mut progress = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if report.revision != screen.revision() {
             return None;
@@ -265,18 +265,22 @@ impl Expected {
 }
 
 /// Every page in every state, in both languages.
-fn views() -> anyhow::Result<Vec<(String, View)>> {
+fn views(platforms: &[Platform]) -> anyhow::Result<Vec<(String, View)>> {
+    let languages = [Language::English, Language::Chinese];
+    let kinds = platforms
+        .iter()
+        .flat_map(|platform| languages.map(|language| (*platform, language)));
     let mut views = Vec::new();
-    for language in [Language::English, Language::Chinese] {
+    for (platform, language) in kinds {
         let samples = samples::Samples {
             language,
-            platform: Platform::Linux,
+            platform,
             name: DeviceName::new(HOSTILE[0])?,
             texts: HOSTILE.map(|text| format!("{MARKER}{text}")).to_vec(),
             reason: HOSTILE[2].to_owned(),
         };
         for (name, model) in samples.all() {
-            let name = format!("{name} ({})", language.code());
+            let name = format!("{name} ({platform:?}, {})", language.code());
             views.push((name, model.view(samples::NOW)));
         }
     }

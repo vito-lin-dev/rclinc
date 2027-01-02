@@ -7,12 +7,9 @@
 //! window, a process or a connection.
 #![forbid(unsafe_code)]
 
-mod driver;
 mod extension;
 mod instance;
 mod keeper;
-mod screen;
-mod self_test;
 mod system;
 mod tray;
 mod window;
@@ -27,21 +24,19 @@ use std::{
 use anyhow::Context;
 use clap::Parser;
 use rclinc_client::Client;
-use rclinc_ui_model::{Action, Fields, Input, Language, blocked};
+use rclinc_ui_model::{Action, Fields, Input, Language, Platform, blocked};
 use rclinc_update::Checker;
 use tauri::{App, AppHandle, RunEvent, Runtime, WindowEvent};
 
-pub use driver::{Driver, Inbox, Inputs, Stage, channel, knows_closing, updates};
 pub use instance::{Instance, Wish, claim, quit};
 pub use keeper::{Keeper, OpenAtLogin};
-pub use screen::{Report, Screen};
-use self_test::SelfTest;
+use rclinc_shell::{DIRECTORY, PATIENCE, SelfTest, Shown};
+pub use rclinc_shell::{
+    Driver, Inbox, Inputs, Report, Screen, Stage, channel, knows_closing, updates,
+};
 pub use system::open_at_login;
 pub use tray::{choose, name};
 pub use window::WINDOW;
-
-/// Everything of the graphical interface is in this directory below the data directory.
-const DIRECTORY: &str = "gui";
 
 /// The graphical interface of rclinc.
 #[derive(Debug, Parser)]
@@ -103,7 +98,7 @@ pub fn main() -> anyhow::Result<()> {
     let screen = Arc::new(Screen::default());
     let (inputs, inbox) = channel();
     if arguments.self_test {
-        let self_test = SelfTest::start(&screen)?;
+        let self_test = SelfTest::start(&[Platform::Linux], &screen)?;
         return run_self_test(self_test, screen, inputs, &directory);
     }
 
@@ -126,7 +121,7 @@ pub fn main() -> anyhow::Result<()> {
     tauri::async_runtime::spawn(Driver::run(
         surroundings,
         Client::new(&data_dir),
-        Arc::clone(&keeper),
+        keeper.clone(),
         stage,
         Checker::default(),
         (inputs.clone(), inbox),
@@ -170,7 +165,7 @@ fn run_self_test(
 ) -> anyhow::Result<()> {
     let watched = self_test.clone();
     thread::spawn(move || {
-        thread::sleep(self_test::PATIENCE);
+        thread::sleep(PATIENCE);
         let present = watched.present();
         eprintln!("self-test: the window did not show everything in time ({present})");
         std::process::exit(1);
@@ -261,10 +256,7 @@ pub fn build<R: Runtime>(
 /// What the page asks again and again. It gets an answer as soon as there is something other
 /// to show than `seen`, or after a while without one.
 #[tauri::command]
-async fn next_view(
-    seen: u64,
-    screen: tauri::State<'_, Arc<Screen>>,
-) -> Result<Option<screen::Shown>, ()> {
+async fn next_view(seen: u64, screen: tauri::State<'_, Arc<Screen>>) -> Result<Option<Shown>, ()> {
     // Not longer, because a system may give up a request that takes too long.
     let next = tokio::time::timeout(Duration::from_secs(20), screen.next(seen));
     Ok(next.await.ok())

@@ -5,6 +5,7 @@ use std::{
     fs,
     io::{self, Write},
     path::Path,
+    pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -12,7 +13,7 @@ use std::{
 use rclinc_client::{CONTROL_VERSION, Client, ClientError, ConnectionError, Request, Response};
 use rclinc_clipboard::platform;
 use rclinc_ui_model::{
-    Change, Effect, Input, Loss, Model, Purpose, Settings, Surroundings, Tray, Updates, View,
+    Change, Effect, Input, Loss, Model, Purpose, Seen, Settings, Surroundings, Tray, Updates, View,
 };
 use rclinc_update::Checker;
 use tokio::{
@@ -21,7 +22,8 @@ use tokio::{
     time::{MissedTickBehavior, interval, sleep},
 };
 
-use crate::{extension, keeper::Keeper};
+/// Everything of the graphical interface is in this directory below the data directory.
+pub const DIRECTORY: &str = "gui";
 
 /// Between two attempts to connect.
 const PAUSE: Duration = Duration::from_secs(1);
@@ -52,6 +54,22 @@ pub trait Stage: Send + Sync + 'static {
     fn quit(&self);
 }
 
+/// Something that is ready later.
+pub type Later<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What runs the background service, and does what depends on the kind of system.
+pub trait Host: Send + Sync + 'static {
+    /// How the background service is run at the moment.
+    fn seen(&self) -> Later<'_, Seen>;
+    /// Forgets what somebody else may have changed.
+    fn look_again(&self) -> Later<'_, ()>;
+    /// Does what the driver cannot do itself, and tells the model what has come of it. Must not
+    /// wait for anything here. Gets nothing that makes no sense on this kind of system.
+    fn carry_out(self: Arc<Self>, effect: Effect, inputs: Inputs);
+    /// Ends the background service if this program has started it.
+    fn end(&self) -> Later<'_, ()>;
+}
+
 /// Something for the model.
 enum Message {
     Input(Input),
@@ -69,6 +87,11 @@ impl Inputs {
         // Without a receiver, the program is ending.
         let _ = self.0.send(Message::Input(input));
     }
+
+    /// Tells it what comes of `work`, without waiting for that here.
+    pub fn send_later(self, work: impl Future<Output = Input> + Send + 'static) {
+        tokio::spawn(async move { self.send(work.await) });
+    }
 }
 
 /// The other end of [`Inputs`].
@@ -76,7 +99,7 @@ pub struct Inbox(mpsc::UnboundedReceiver<Message>);
 
 impl Inbox {
     /// Waits for anything, for a window that needs no [`Driver`].
-    pub(crate) async fn next(&mut self) {
+    pub async fn next(&mut self) {
         self.0.recv().await;
     }
 }
@@ -107,7 +130,7 @@ fn remember_updates(directory: &Path, updates: &Updates) -> io::Result<()> {
 /// Keeps the model, the background service and the window together.
 pub struct Driver {
     client: Client,
-    keeper: Arc<Keeper>,
+    host: Arc<dyn Host>,
     stage: Arc<dyn Stage>,
     checker: Checker,
     inputs: Inputs,
@@ -123,7 +146,7 @@ impl Driver {
     pub async fn run(
         surroundings: Surroundings,
         client: Client,
-        keeper: Arc<Keeper>,
+        host: Arc<dyn Host>,
         stage: Arc<dyn Stage>,
         checker: Checker,
         (inputs, mut inbox): (Inputs, Inbox),
@@ -134,7 +157,7 @@ impl Driver {
         let (mut model, mut effects) = Model::start(surroundings, settings);
         let mut driver = Self {
             client,
-            keeper,
+            host,
             stage,
             checker,
             inputs,
@@ -173,13 +196,12 @@ impl Driver {
         if let Some(connection) = self.connection.take() {
             connection.abort();
         }
-        self.keeper.end().await;
+        self.host.end().await;
         self.stage.quit();
     }
 
     /// Never waits for anything that may take long.
     fn carry_out(&mut self, effect: Effect) {
-        let keeper = Arc::clone(&self.keeper);
         let data_dir = self.client.data_dir();
         match effect {
             Effect::Connect { later } => self.connect(later),
@@ -192,29 +214,9 @@ impl Driver {
             Effect::Ask(purpose, request) => {
                 let _ = self.questions.send((purpose, request));
             }
-            Effect::Start(owner) => {
-                self.start(async move { Input::Started(keeper.start(owner).await) });
-            }
-            Effect::Restart(owner) => {
-                self.start(async move { Input::Started(keeper.restart(owner).await) });
-            }
-            Effect::SetLogin(on) => {
-                self.start(async move { Input::LoginChanged(keeper.set_login(on).await) });
-            }
-            Effect::Replace => {
-                self.start(async move { Input::Replaced(keeper.replace().await) });
-            }
             Effect::Save(change) => {
                 let result = save(data_dir, change);
                 self.inputs.send(Input::Saved(change, result));
-            }
-            Effect::Check => self.start(async move { Input::Checked(keeper.check().await) }),
-            Effect::LookAtExtension => self.start(extension::look()),
-            Effect::RemoveExtension => self.change_extension(extension::remove_old()),
-            Effect::EnableExtension => self.change_extension(extension::enable()),
-            Effect::LogOut => self.start(extension::log_out()),
-            Effect::StartOver => {
-                self.start(async move { Input::StartedOver(keeper.start_over().await) });
             }
             Effect::Notify { title, body, event } => {
                 let (stage, inputs) = (Arc::clone(&self.stage), self.inputs.clone());
@@ -235,7 +237,7 @@ impl Driver {
             }
             Effect::RememberUpdates(updates) => {
                 // If that fails, GitHub is asked again after the next start.
-                let _ = remember_updates(&data_dir.join(crate::DIRECTORY), &updates);
+                let _ = remember_updates(&data_dir.join(DIRECTORY), &updates);
             }
             Effect::OpenDownloads => {
                 let (stage, inputs) = (Arc::clone(&self.stage), self.inputs.clone());
@@ -249,25 +251,15 @@ impl Driver {
             Effect::HideWindow => self.stage.hide(),
             Effect::RememberClosing => {
                 // If that fails, the user reads it once more.
-                let _ = fs::write(data_dir.join(crate::DIRECTORY).join(KNOWS_CLOSING), "");
+                let _ = fs::write(data_dir.join(DIRECTORY).join(KNOWS_CLOSING), "");
             }
             Effect::Quit => {}
+            effect => Arc::clone(&self.host).carry_out(effect, self.inputs.clone()),
         }
     }
 
     fn start(&self, work: impl Future<Output = Input> + Send + 'static) {
-        let inputs = self.inputs.clone();
-        tokio::spawn(async move { inputs.send(work.await) });
-    }
-
-    /// Afterwards, the model first hears how things are now, and then whether it has worked.
-    fn change_extension(&self, work: impl Future<Output = Input> + Send + 'static) {
-        let inputs = self.inputs.clone();
-        tokio::spawn(async move {
-            let result = work.await;
-            inputs.send(extension::look().await);
-            inputs.send(result);
-        });
+        self.inputs.clone().send_later(work);
     }
 
     /// Tries to connect, instead of what it did so far.
@@ -281,7 +273,7 @@ impl Driver {
         let send = move |input| {
             let _ = sender.send(Message::Connection(attempt, input));
         };
-        let (client, keeper) = (self.client.clone(), Arc::clone(&self.keeper));
+        let (client, host) = (self.client.clone(), Arc::clone(&self.host));
         self.connection = Some(tokio::spawn(async move {
             if later {
                 sleep(PAUSE).await;
@@ -290,8 +282,8 @@ impl Driver {
                 Ok(mut news) => {
                     let events = news.events();
                     // Somebody may have changed it to make this connection possible.
-                    keeper.look_again().await;
-                    let seen = keeper.seen().await;
+                    host.look_again().await;
+                    let seen = host.seen().await;
                     send(Input::Connected { events, seen });
                     while let Ok(topic) = news.next().await {
                         send(Input::Changed(topic));
@@ -301,7 +293,7 @@ impl Driver {
                 }
                 Err(error) => loss(&error),
             };
-            send(Input::NoConnection(loss, keeper.seen().await));
+            send(Input::NoConnection(loss, host.seen().await));
         }));
     }
 }
