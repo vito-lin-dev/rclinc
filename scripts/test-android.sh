@@ -73,6 +73,9 @@ where_it_is() {
     local process
     adb shell dumpsys connectivity | grep -m3 -i -e 'active default network' -e 'NetworkAgentInfo{'
     adb shell settings get global airplane_mode_on
+    # If the system has ended it, this is why.
+    adb logcat -d -b events,system | grep -F "$app" |
+        grep -i -e am_kill -e am_proc_died -e am_anr -e 'killing' -e 'has died' | tail -5
     process=$(adb shell pidof "$app" | tr -d '\r')
     [ -n "$process" ] || { echo "the app is not running"; return; }
     adb shell top -H -b -n 1 -p "$process" | head -30

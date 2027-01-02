@@ -50,10 +50,16 @@ cd gen/android
     -x rustBuildUniversalDebug -x rustBuildArm64Debug -x rustBuildX86_64Debug \
     -x rustBuildArmDebug -x rustBuildX86Debug
 apk=$PWD/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+echo "== the version"
+newest=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+version=$(../../../../scripts/version.sh)
+"$newest/aapt2" dump badging "$apk" | grep "^package: .* versionName='$version' " || {
+    echo "the APK does not say that it is version $version" >&2
+    exit 1
+}
 echo "== what other apps can reach (S35)"
 # The APK also has what all the libraries bring along.
-found=$(newest=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-    "$newest/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | python3 -I -c '
+found=$("$newest/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | python3 -I -c '
 import re, sys
 name = None
 for line in sys.stdin:

@@ -105,7 +105,7 @@ gh release delete v0.1.0-rc.2 --cleanup-tag
 2. 在 GitHub 的 Actions 頁面確認 `main` 最新的 commit **每一個工作**都是綠色，包含四個 `binary` 與四個 `installer` 工作。被取消的不算通過。
 3. 依 [VERIFY.md](VERIFY.md) 至少在自己的電腦做完第 14 部分（升級）與第 11 部分（自動啟動）。
 4. `CHANGELOG.md` 這一版的標題有日期，格式是 `(2026-12-28)`。這要在最後一個候選版之前做好。
-5. 版本號在 `Cargo.toml` 的 `[workspace.package]`。這次已經是 `0.1.0`；以後更改時，執行一次 `cargo build` 更新 `Cargo.lock`，一起 commit。
+5. 版本號在 `Cargo.toml` 的 `[workspace.package]`，以及 `crates/rclinc-gui/Cargo.toml`、`crates/rclinc-mobile/Cargo.toml`、`crates/rclinc-shell/Cargo.toml` 與 `crates/rclinc-mobile/tauri.conf.json`。`scripts/version.sh` 會拒絕不一致的版本。這次已經是 `0.1.0`；以後更改時，執行一次 `cargo build` 更新 `Cargo.lock`，一起 commit。
 6. 第 4 與第 5 步若有修改，提交並推送，等 CI 通過，再發佈一個候選版。
 
 7. 讓這一版與已經發佈的版本互相同步一次。它會先建置舊版，所以第一次要好幾分鐘；兩個角色各做一次，最後加上圖片的測試，印出 `interop with <版本>: ok`。它只使用暫存目錄，不會動到正在使用的 rclinc：

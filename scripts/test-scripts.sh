@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Tests scripts/version.sh, scripts/update-formula.sh, scripts/test-formula.sh (only whether there
 # is a version to install), scripts/publish.sh with scripts/release-notes.sh and
-# scripts/check-apk.sh, the search for the
-# commit, and the site with scripts/check-site.py in a copy, without the network.
+# scripts/check-apk.sh, the search for the commit, and the site with scripts/check-site.py in a
+# copy, without the network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 cp -R scripts docs site Cargo.toml CHANGELOG.md "$copy"
-for crate in rclinc-gui rclinc-mobile; do
+for crate in rclinc-gui rclinc-mobile rclinc-shell; do
     mkdir -p "$copy/crates/$crate"
     cp "crates/$crate/Cargo.toml" "$copy/crates/$crate"
 done
+cp crates/rclinc-mobile/tauri.conf.json "$copy/crates/rclinc-mobile"
 cp -R Formula "$copy"
 mkdir -p "$copy/crates/rclinc-client"
 rustc --edition 2024 crates/rclinc-client/build.rs -o "$copy/commit"
@@ -51,6 +52,11 @@ cp "$gui" before
 sed 's/^version = .*/version = "9.9.9"/' before > "$gui"
 ! scripts/version.sh 2> /dev/null || fail "the interface may have another version"
 mv before "$gui"
+phone=crates/rclinc-mobile/tauri.conf.json
+cp "$phone" before
+sed 's/"version": .*/"version": "9.9.9",/' before > "$phone"
+! scripts/version.sh 2> /dev/null || fail "the app for Android may have another version"
+mv before "$phone"
 
 original=$(cat "$formula")
 # shasum of these five bytes is known.

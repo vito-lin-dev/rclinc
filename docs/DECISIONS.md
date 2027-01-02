@@ -1044,3 +1044,13 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   which older programs ignore, and the output of `--json` has not changed.
 - **Pictures for the documents come from a debug build with made-up content.** Only the window of that test may be
   photographed, and it never shows anything of the real node (S33).
+- **The signed app is built by a job of its own, and never by Gradle with the key.** Gradle and the build scripts of
+  all crates run before, without the key among their variables. Only `apksigner` gets to see it.
+- **`scripts/check-apk.sh` decides what people may get,** in the build and again when publishing. It refuses what
+  has no signature, the key for tests, a build for debugging, another version and another app.
+- **A release without the app for Android is a normal one.** The owner has no key yet, and the computers should not
+  have to wait for it. The run and the notes say so.
+- **The release has the app for 64-bit ARM only.** The one for tests also contains the part for emulators, which makes
+  it larger and is useless on phones.
+- **`tauri.conf.json` of the app names the version.** Tauri takes the one of the crate for installers, but not for
+  Android, where the app called itself 1.0. `scripts/version.sh` and `scripts/check-android.sh` check it.
