@@ -144,6 +144,9 @@ fn the_manifest_asks_for_no_more_than_it_has_to() {
             "CHANGE_WIFI_MULTICAST_STATE",
             "ACCESS_LOCAL_NETWORK",
             "CAMERA",
+            "FOREGROUND_SERVICE",
+            "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+            "POST_NOTIFICATIONS",
         ]
     );
     let reasons = file("../../docs/ANDROID.md");
@@ -151,9 +154,6 @@ fn the_manifest_asks_for_no_more_than_it_has_to() {
         let row = format!("| `{permission}` |");
         assert!(reasons.contains(&row), "no reason for {permission}");
     }
-    let exported = values(&manifest, "android:exported");
-    // The window, and not the one for the camera.
-    assert_eq!(exported, ["true", "false"]);
     assert!(
         !manifest.contains("android:scheme"),
         "nothing opens the app with a link (D89)"
@@ -200,8 +200,11 @@ fn invariant_s33_the_system_takes_no_pictures_of_the_window() {
     let mut windows = 0;
     for (path, content) in kotlin() {
         // Whoever opens another window has to protect it as well.
-        for class in ["Activity() {", "Dialog("] {
-            if content.contains(class) {
+        let is_activity = content.contains("Activity() {");
+        // What is built on another window of ours gets that from there.
+        let is_covered = content.contains(": ResultActivity() {");
+        for is_window in [is_activity && !is_covered, content.contains("Dialog(")] {
+            if is_window {
                 windows += 1;
                 let protects = content.contains("addFlags(WindowManager.LayoutParams.FLAG_SECURE)");
                 assert!(protects, "{path:?}");
@@ -209,7 +212,7 @@ fn invariant_s33_the_system_takes_no_pictures_of_the_window() {
         }
         assert!(!content.contains("clearFlags"), "{path:?}");
     }
-    assert_eq!(windows, 2);
+    assert_eq!(windows, 3);
 }
 
 fn call(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Result<Value, Value> {
@@ -249,5 +252,40 @@ fn invariant_s22_tauri_refuses_everything_else() {
         let refusal = call(&window, command, json!({})).unwrap_err().to_string();
         let is_refused = refusal.contains("not allowed") || refusal.contains("not found");
         assert!(is_refused, "{command}: {refusal}");
+    }
+}
+
+/// Other apps and the system reach nothing but the window and the three ways to send. That is also
+/// checked with the finished APK, in scripts/check-android.sh.
+#[test]
+fn invariant_s35_only_what_has_to_be_is_open_to_others() {
+    let manifest = file(&format!("{ANDROID}/AndroidManifest.xml"));
+    let mut open = Vec::new();
+    for kind in ["activity", "service", "receiver", "provider"] {
+        for part in manifest.split(&format!("<{kind}\n")).skip(1) {
+            let head = part.split('>').next().unwrap();
+            if head.contains("tools:node=\"remove\"") {
+                continue;
+            }
+            let name = values(head, "android:name")[0];
+            match values(head, "android:exported")[..] {
+                ["true"] => open.push((name, head.to_owned())),
+                ["false"] => {}
+                _ => panic!("{name} does not say whether others may use it"),
+            }
+        }
+    }
+    let names: Vec<_> = open.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, [".MainActivity", ".SendActivity", ".SendTile"]);
+    // Only the system may bind to the tile.
+    let permission = "android:permission=\"android.permission.BIND_QUICK_SETTINGS_TILE\"";
+    assert!(open[2].1.contains(permission));
+    // What others can open gives nothing back, and only our own window reads the clipboard.
+    for (path, code) in kotlin() {
+        assert!(!code.contains("setResult"), "{path:?}");
+        let reads = code.contains("clipboard.read()") || code.contains("primaryClip\n");
+        let may_read = ["Clipboard.kt", "ClipActivity.kt", "Phone.kt"];
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(!reads || may_read.contains(&name), "{path:?}");
     }
 }

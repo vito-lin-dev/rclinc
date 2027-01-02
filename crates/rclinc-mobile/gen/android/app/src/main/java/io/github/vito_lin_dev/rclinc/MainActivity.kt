@@ -37,6 +37,9 @@ class MainActivity : TauriActivity() {
                 }
                 Native.selfTest(it)
             }
+            intent.getStringExtra("copy")?.let {
+                phone.clipboard.copyAsOther(it, intent.getBooleanExtra("private", false))
+            }
         }
         // The system must not take pictures of what was copied, such as for the recent apps (S33).
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -49,6 +52,11 @@ class MainActivity : TauriActivity() {
     override fun onStart() {
         super.onStart()
         phone.appear(this)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        phone.focus(hasFocus)
     }
 
     override fun onStop() {

@@ -1,8 +1,6 @@
 package io.github.vito_lin_dev.rclinc
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -25,30 +23,74 @@ class Phone(private val context: Context) {
     internal val network = NetworkWatch(context, Native::changed)
     internal val ears = Ears(context)
     internal val permits = Permits(context)
+    internal val clipboard = Clipboard(context)
+    internal val notices = Notices(context)
+    internal val keeping = Keeping(context, notices)
 
     /** Shows what only a window can show, while there is one. */
     @Volatile
     private var window = WeakReference<MainActivity>(null)
 
+    /** Whether one of our windows is the one that the user is in. */
+    @Volatile
+    internal var isFocused = false
+        private set
+
+    /** Whether a window of ours is there only to use the clipboard. */
+    @Volatile
+    private var isBorrowed = false
+
     /** The user has the app in front. */
     internal fun appear(activity: MainActivity) {
         window = WeakReference(activity)
         ears.open()
+        attempt { keeping.appear() }?.let { Log.w(TAG, "cannot stay connected: $it") }
         Native.changed()
     }
 
     internal fun disappear() {
         window.clear()
         ears.close()
+        Native.changed()
     }
 
-    fun writeText(text: String): String? = attempt {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("rclinc", text))
+    /** The user is in the window of the app now, or has left it. */
+    internal fun focus(isFocused: Boolean) {
+        this.isFocused = isFocused
+        Native.changed()
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    fun showNotice(title: String, body: String): String? = "not yet"
+    /** For a window that is not the one of the app. */
+    internal fun <T> borrowFocus(work: () -> T): T {
+        isBorrowed = true
+        return try {
+            work()
+        } finally {
+            isBorrowed = false
+        }
+    }
+
+    fun writeText(text: String, mark: String): String? = attempt { clipboard.write(text, mark) }
+
+    fun glance(): String {
+        val isVisible = window.get() != null || isBorrowed
+        return clipboard.glance(isVisible, isFocused || isBorrowed).toString()
+    }
+
+    fun readClipboard(): String = clipboard.read().toString()
+
+    fun showNotice(title: String, body: String): String? = attempt { notices.tell(title, body) }
+
+    fun offer(title: String, body: String, button: String): String? =
+        attempt { notices.offer(Notice(title, body, button)) }
+
+    fun withdraw(): String? = attempt { notices.withdraw() }
+
+    /** Stays connected and shows this. */
+    fun keep(title: String, body: String, button: String): String? =
+        attempt { keeping.start(Notice(title, body, button), window.get() != null) }
+
+    fun letGo(): String? = attempt { keeping.stop() }
 
     fun openDownloads(): String? = attempt {
         val page = Intent(Intent.ACTION_VIEW, DOWNLOADS.toUri())
@@ -78,6 +120,8 @@ class Phone(private val context: Context) {
 
     /** See `Facts` in `src/system.rs`. */
     fun facts(): String = JSONObject()
+        .put("build", Build.FINGERPRINT)
+        .put("background", keeping.describe())
         .put("android", Build.VERSION.RELEASE)
         .put("api", Build.VERSION.SDK_INT)
         .put("model", "${Build.MANUFACTURER} ${Build.MODEL}")

@@ -59,7 +59,7 @@ fail() {
 
 # Waits until the log says $2 during the self-test $1.
 await() {
-    local end=$((SECONDS + 180)) line
+    local end=$((SECONDS + 120))
     while true; do
         line=$(log | grep -m1 -E "$2|self-test: failed|FATAL EXCEPTION|Fatal signal" || true)
         case $line in
@@ -70,7 +70,7 @@ await() {
             '') ;;
             *) fail "$1: $line" ;;
         esac
-        [ "$SECONDS" -lt "$end" ] || fail "$1: waited 3 minutes for \"$2\""
+        [ "$SECONDS" -lt "$end" ] || fail "$1: waited 2 minutes for \"$2\""
         sleep 1
     done
 }
@@ -83,10 +83,13 @@ self_test() {
     echo "ok   ${1%% *} ($((SECONDS - started)) s): $(log | sed -n 's/.*self-test: passed: //p')"
 }
 
-# Nothing that was copied is in the log of the system (S34) or in a file (S3, S21).
+# Nothing that was copied is in the log of the system, in a notification (S34) or in a file (S3, S21).
 leaves_nothing() {
     if adb logcat -d | grep -F RCLINC_TEST_MARKER_; then
         fail "$1: what was copied is in the log of the system"
+    fi
+    if adb shell dumpsys notification --noredact | grep -F RCLINC_TEST_MARKER_; then
+        fail "$1: what was copied is in a notification"
     fi
     if adb shell "run-as $app grep -rl RCLINC_TEST_MARKER_ . 2>/dev/null" | grep .; then
         fail "$1: what was copied is in a file"
@@ -226,6 +229,204 @@ test_reconnect() {
     echo "ok   reconnect ($((SECONDS - started)) s): $line"
 }
 
+from_computer() {
+    printf 'RCLINC_TEST_MARKER_%s' "$1" | computer push >/dev/null
+}
+
+go_home() {
+    adb shell input keyevent KEYCODE_HOME
+}
+
+# Brings the app back as the user would.
+come_back() {
+    adb shell am start -W -n "$app/.MainActivity" >/dev/null
+}
+
+is_running() {
+    adb shell pidof "$app" >/dev/null
+}
+
+is_gone() {
+    ! is_running
+}
+
+# In front, what comes from the computer is in the clipboard (needs "pair").
+test_receive() {
+    adb shell am force-stop "$app"
+    launch receive
+    await receive 'at: in front'
+    from_computer 'while in front'
+    await receive 'self-test: passed'
+    echo "ok   receive: $line"
+    leaves_nothing receive
+}
+
+# Whether the service for staying connected is there, as the kind that has no time limit.
+is_kept() {
+    adb shell dumpsys activity services "$app" >"$work/services"
+    grep -q 'KeepService' "$work/services" && grep -q 'isForeground=true' "$work/services" &&
+        grep -Eq 'types=(0x)?0*10( |$)' "$work/services"
+}
+
+# Stays connected while another app is in front (D88, needs "pair").
+test_stay() {
+    local started
+    adb shell am force-stop "$app"
+    [ "$api" -lt 33 ] || adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+    # Android 15 ends some kinds of services after hours. Here it would be after seconds.
+    [ "$api" -lt 35 ] ||
+        adb shell device_config put activity_manager data_sync_fgs_timeout_duration 3000
+    launch stay
+    await stay 'at: kept'
+    started=$SECONDS
+    is_kept || { cat "$work/services" >&2; fail "stay: there is no service"; }
+    adb shell dumpsys notification --noredact | grep -q 'rclinc stays connected' ||
+        fail "stay: there is no notification"
+    go_home
+    await stay 'at: behind'
+    eventually "the time limit of other services" past $((started + 10))
+    from_computer 'in the background'
+    await stay 'at: arrived'
+    is_kept || fail "stay: the service has ended"
+    leaves_nothing stay
+    come_back
+    await stay 'self-test: passed'
+    ! is_kept || fail "stay: the service is still there"
+    ! adb shell dumpsys notification --noredact | grep -q 'rclinc stays connected' ||
+        fail "stay: the notification is still there"
+    [ "$api" -lt 35 ] ||
+        adb shell device_config delete activity_manager data_sync_fgs_timeout_duration >/dev/null
+    echo "ok   stay: $line"
+}
+
+past() {
+    [ "$SECONDS" -ge "$1" ]
+}
+
+# A phone that ignores what the app writes from the background shows a notification (needs "pair").
+test_ignored() {
+    adb shell am force-stop "$app"
+    launch 'stay ignored'
+    await ignored 'at: kept'
+    go_home
+    await ignored 'at: behind'
+    adb shell cmd appops set "$app" WRITE_CLIPBOARD ignore
+    from_computer 'ignored at first'
+    await ignored 'at: arrived'
+    adb shell cmd appops set "$app" WRITE_CLIPBOARD allow
+    come_back
+    await ignored 'at: back'
+    go_home
+    await ignored 'at: behind again'
+    from_computer 'with a notification'
+    await ignored 'at: offered'
+    leaves_nothing ignored
+    adb shell cmd statusbar expand-notifications
+    tap_text 'Something new from another device'
+    eventually "a pressed notification" has_pressed
+    come_back
+    await ignored 'self-test: passed'
+    echo "ok   ignored: $line"
+}
+
+has_pressed() {
+    log | grep -q 'what has arrived is in the clipboard'
+}
+
+not_in_front() {
+    ! in_front "$app"
+}
+
+# The system ends the process in the background, and the app catches up (needs "pair").
+test_return() {
+    adb shell am force-stop "$app"
+    come_back
+    eventually "the app" is_running
+    go_home
+    eventually "another app in front" not_in_front
+    # Only ends what the user does not notice, like the system when it needs memory.
+    eventually "the end of the process" kill_cached
+    from_computer 'while the app was gone'
+    launch returned
+    await returned 'self-test: passed'
+    echo "ok   return: $line"
+}
+
+kill_cached() {
+    adb shell am kill "$app"
+    is_gone
+}
+
+# Another app copies a text. Only builds for tests can do this, and without the mark of rclinc.
+copy() {
+    adb shell "am start -W -n $app/.MainActivity --es copy '$1' --ez private ${2:-false}" >/dev/null
+}
+
+# Sharing in another app (needs "pair").
+test_share() {
+    adb shell am force-stop "$app"
+    adb shell "am start -W -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
+        --es android.intent.extra.TEXT 'RCLINC_TEST_MARKER_shared'" >/dev/null
+    eventually "the shared text" computer_has 'RCLINC_TEST_MARKER_shared'
+    adb shell "am start -W -a android.intent.action.PROCESS_TEXT -t text/plain \
+        -n $app/.SendActivity --es android.intent.extra.PROCESS_TEXT 'RCLINC_TEST_MARKER_selected'" \
+        >/dev/null
+    eventually "the selected text" computer_has 'RCLINC_TEST_MARKER_selected'
+    leaves_nothing share
+    echo "ok   share, from another app and from a selection"
+}
+
+# The button in the app, and nothing reads the clipboard before (needs "pair").
+test_button() {
+    adb shell am force-stop "$app"
+    copy 'RCLINC_TEST_MARKER_with the button'
+    adb shell am force-stop "$app"
+    launch button
+    await button 'at: offered'
+    ! log | grep 'the clipboard is read' || fail "button: the clipboard was read before"
+    await button 'self-test: passed'
+    log | grep -q 'the clipboard is read' || fail "button: nobody has read the clipboard"
+    eventually "the text" computer_has 'RCLINC_TEST_MARKER_with the button'
+    leaves_nothing button
+    echo "ok   button: $line"
+}
+
+# The quick settings (needs "pair").
+test_tile() {
+    adb shell cmd statusbar add-tile "$app/$app.SendTile"
+    adb shell am force-stop "$app"
+    copy 'RCLINC_TEST_MARKER_with the tile'
+    go_home
+    eventually "another app in front" not_in_front
+    adb shell cmd statusbar expand-settings
+    adb shell cmd statusbar click-tile "$app/$app.SendTile"
+    eventually "the text" computer_has 'RCLINC_TEST_MARKER_with the tile'
+    adb shell cmd statusbar remove-tile "$app/$app.SendTile"
+    adb shell cmd statusbar collapse
+    leaves_nothing tile
+    echo "ok   tile"
+}
+
+# What the other app has marked as private stays here (S5, needs "pair").
+test_private() {
+    adb shell am force-stop "$app"
+    copy 'RCLINC_TEST_MARKER_private' true
+    adb shell am force-stop "$app"
+    self_test private
+    ! computer_has 'RCLINC_TEST_MARKER_private' || fail "private: it was sent"
+}
+
+# Sharing before the first setup leads there.
+test_early() {
+    start_over
+    adb shell "am start -W -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
+        --es android.intent.extra.TEXT 'RCLINC_TEST_MARKER_too early'" >/dev/null
+    tap open
+    eventually "the app" in_front MainActivity
+    leaves_nothing early
+    echo "ok   early"
+}
+
 # The system takes no picture of the page with what was copied (S33, needs "pair").
 test_secure() {
     adb shell am force-stop "$app"
@@ -289,11 +490,20 @@ test_key() {
 
 # Taps what has this resource id, as soon as it is there.
 tap() {
+    tap_what "resource-id=\"[^\"]*:id/($1)\""
+}
+
+# The same with a text.
+tap_text() {
+    tap_what "text=\"$1\""
+}
+
+tap_what() {
     local end=$((SECONDS + 60)) x y
     while true; do
         adb shell uiautomator dump /data/local/tmp/window.xml >/dev/null 2>&1 || true
         read -r x y < <(adb shell cat /data/local/tmp/window.xml 2>/dev/null |
-            tr '>' '\n' | grep -E "resource-id=\"[^\"]*:id/($1)\"" | head -1 |
+            tr '>' '\n' | grep -E "$1" | head -1 |
             sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/' |
             awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
         if [ -n "${x:-}" ]; then
@@ -324,11 +534,24 @@ test_local_network() {
 
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
-    tests=(screens welcome pair reconnect secure check scan camera backup key local_network)
+    tests=(screens welcome pair reconnect receive stay ignored return share button tile private
+        secure check scan camera early backup key local_network)
 fi
 adb install -r -g "$apk" >/dev/null
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 echo "== Android $(adb shell getprop ro.build.version.release | tr -d '\r'), API $api"
+# Starting it in here keeps it for all tests.
+start_computer
+failed=()
 for test in "${tests[@]}"; do
-    "test_$test"
+    # The others can still tell something. Without the "if", a failure inside ends the test at once.
+    set +e
+    (set -e; "test_$test")
+    code=$?
+    set -e
+    [ "$code" -eq 0 ] || failed+=("$test")
 done
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "FAILED: ${failed[*]}" >&2
+    exit 1
+fi

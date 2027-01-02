@@ -12,6 +12,7 @@ import org.json.JSONObject
 internal enum class Permit(val key: String, val permission: String, val since: Int) {
     LOCAL_NETWORK("local_network", "android.permission.ACCESS_LOCAL_NETWORK", 37),
     CAMERA("camera", Manifest.permission.CAMERA, 0),
+    NOTIFICATIONS("notifications", "android.permission.POST_NOTIFICATIONS", 33),
 }
 
 /** What the user has allowed. */

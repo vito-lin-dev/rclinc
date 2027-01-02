@@ -3,7 +3,7 @@
 use std::{
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -12,14 +12,23 @@ use rclinc_client::Client;
 use rclinc_core::v2::DeviceKind;
 use rclinc_net::SystemNetwork;
 use rclinc_shell::{DIRECTORY, Driver, Inputs, Screen, Stage, channel, updates};
-use rclinc_ui_model::{Input, Language, Platform, Surroundings, Tray, View};
+use rclinc_ui_model::{
+    Input, Language, Notice, Outcome, Platform, Receipt, Surroundings, Tray, View, copied, receipt,
+};
 use rclinc_update::Checker;
 use tokio::{
     runtime::{Builder, Runtime},
     sync::Notify,
 };
 
-use crate::{Facts, System, keeper::Keeper, log};
+use crate::{
+    System,
+    clipboard::Board,
+    keeper::{Keeper, phone},
+    log,
+    send::{Parcel, is_new, send},
+    words::Words,
+};
 #[cfg(debug_assertions)]
 use crate::{
     page::finish,
@@ -48,6 +57,8 @@ pub struct App {
     client: Client,
     watched: Arc<AtomicBool>,
     changes: Arc<Notify>,
+    board: Arc<Board>,
+    words: Words,
     /// Everything runs in here. Ends together with this.
     runtime: Runtime,
 }
@@ -69,24 +80,36 @@ impl App {
             true => DeviceKind::Tablet,
             false => DeviceKind::Phone,
         };
+        let language = Language::of_system(&about.locale);
+        let words = Words::new(about.data_dir.clone(), language);
+        let board = Board::new(
+            system.clone(),
+            words.clone(),
+            directory.join("background.json"),
+        );
+        let board = Arc::new(board);
         let surroundings = Surroundings {
             platform: Platform::Android,
-            language: Language::of_system(&about.locale),
+            language,
             computer: about.device,
             version: rclinc_client::VERSION.to_owned(),
             program: None,
             lasting: true,
             is_open: true,
             knows_closing: true,
-            is_new: !["identity.key", "state"]
-                .map(|file| about.data_dir.join(file).exists())
-                .contains(&true),
+            is_new: is_new(&about.data_dir),
             in_image: false,
             needs_extension: false,
             updates: updates(&directory),
         };
         let network = SystemNetwork::default();
-        let keeper = Keeper::new(&about.data_dir, kind, system.clone(), network.clone());
+        let keeper = Keeper::new(
+            &about.data_dir,
+            kind,
+            system.clone(),
+            network.clone(),
+            board.clone(),
+        );
         let keeper = Arc::new(keeper);
         let screen = Arc::new(Screen::default());
         let watched = Arc::<AtomicBool>::default();
@@ -97,11 +120,19 @@ impl App {
             screen: screen.clone(),
             system: system.clone(),
             watched: watched.clone(),
+            board: board.clone(),
+            notice: Mutex::default(),
         };
         let (inputs, inbox) = channel();
         let connection = (inputs.clone(), inbox);
         let client = keeper.client();
-        runtime.spawn(follow(system, changes.clone(), network, inputs.clone()));
+        runtime.spawn(follow(
+            system,
+            board.clone(),
+            changes.clone(),
+            network,
+            inputs.clone(),
+        ));
         let stage = Arc::new(stage);
         runtime.spawn(Driver::run(
             surroundings,
@@ -117,6 +148,8 @@ impl App {
             client,
             watched,
             changes,
+            board,
+            words,
             runtime,
         })
     }
@@ -132,6 +165,37 @@ impl App {
         self.client.clone()
     }
 
+    /// Sends what the user has chosen in another app, and says what has become of it. Takes up to
+    /// some seconds, and must not be called from within the app's own threads.
+    pub fn send(&self, parcel: Parcel) -> Receipt {
+        let time = parcel.copied;
+        let outcome = self.runtime.block_on(send(&self.client, parcel));
+        match outcome {
+            Outcome::Sent(_) | Outcome::Waiting if time.is_some() => {
+                self.board.sent(time);
+                self.changed();
+            }
+            // The first setup explains that this has not been forgotten.
+            Outcome::NotSetUp => self.inputs.send(Input::Sent(outcome.clone())),
+            _ => {}
+        }
+        receipt(self.words.language(), &outcome)
+    }
+
+    /// Puts what has arrived in the background into the clipboard, and says whether there was
+    /// anything.
+    pub fn copy_arrived(&self) -> Receipt {
+        let written = self.board.write_waiting().unwrap_or_else(|problem| {
+            tracing::warn!("cannot write to the clipboard: {problem}");
+            false
+        });
+        if written {
+            // The tests look for this.
+            tracing::info!("what has arrived is in the clipboard");
+        }
+        copied(self.words.language(), written)
+    }
+
     /// Carries out the trial with this name, which follows what the page shows.
     #[cfg(debug_assertions)]
     pub fn try_out(&self, name: String) -> Arc<Trial> {
@@ -140,6 +204,7 @@ impl App {
             trial: trial.clone(),
             inputs: self.inputs.clone(),
             client: self.client(),
+            system: self.board.system(),
         };
         self.watched.store(true, Ordering::Relaxed);
         let (_, view) = self.screen.present();
@@ -156,27 +221,35 @@ impl App {
 /// Passes on what is new about the phone.
 async fn follow(
     system: Arc<dyn System>,
+    board: Arc<Board>,
     changes: Arc<Notify>,
     network: SystemNetwork,
     inputs: Inputs,
 ) {
-    let mut before = Facts::default();
+    let mut before = (None, Default::default(), false);
+    let mut shown = None;
     loop {
         // Several changes at once are one.
         changes.notified().await;
-        let system = system.clone();
-        let Ok(facts) = tokio::task::spawn_blocking(move || system.facts()).await else {
+        let (system, board) = (system.clone(), board.clone());
+        let look = move || (system.facts(), phone(&*system, &board), system.glance());
+        let Ok((facts, phone, glance)) = tokio::task::spawn_blocking(look).await else {
             continue;
         };
-        // Whoever gets the permission may do more in the same network as well.
-        if (&facts.network, &facts.phone) != (&before.network, &before.phone) {
-            let nameservers = facts.network.as_ref().map(|now| now.nameservers.clone());
+        let now = (facts.network, phone.permits.clone(), glance.is_visible);
+        // Whoever gets a permission may do more in the same network as well, and whoever comes
+        // back to the app wants to see what is new at once.
+        let (network_before, permits_before, was_visible) = &before;
+        let is_back = now.2 && !was_visible;
+        if (&now.0, &now.1) != (network_before, permits_before) || is_back {
+            let nameservers = now.0.as_ref().map(|now| now.nameservers.clone());
             network.changed(nameservers.unwrap_or_default());
         }
-        if facts.phone != before.phone {
-            inputs.send(Input::Phone(facts.phone.clone()));
+        if shown.as_ref() != Some(&phone) {
+            inputs.send(Input::Phone(phone.clone()));
+            shown = Some(phone);
         }
-        before = facts;
+        before = now;
     }
 }
 
@@ -186,6 +259,9 @@ struct PhoneStage {
     system: Arc<dyn System>,
     /// Whether a test wants to know what can be read on the page.
     watched: Arc<AtomicBool>,
+    board: Arc<Board>,
+    /// What is shown as long as the phone stays connected.
+    notice: Mutex<Option<Notice>>,
 }
 
 impl Stage for PhoneStage {
@@ -194,8 +270,20 @@ impl Stage for PhoneStage {
         self.screen.show(view, report);
     }
 
-    // There is no icon with a menu, and the system decides about windows.
-    fn show_tray(&self, _tray: Tray) {}
+    /// There is no icon with a menu, but perhaps a notification.
+    fn show_tray(&self, tray: Tray) {
+        let mut notice = self.notice.lock().unwrap_or_else(PoisonError::into_inner);
+        if *notice == tray.notice {
+            return;
+        }
+        self.board.set_keeps(tray.notice.is_some());
+        if let Err(problem) = self.system.keep(tray.notice.as_ref()) {
+            tracing::warn!("Android does not keep the connection: {problem}");
+        }
+        *notice = tray.notice;
+    }
+
+    // The system decides about windows.
     fn open(&self) {}
     fn hide(&self) {}
     fn quit(&self) {}

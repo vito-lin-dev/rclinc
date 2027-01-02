@@ -5,21 +5,23 @@ use std::{net::IpAddr, path::Path};
 
 use rclinc_client::{Client, ClientError, Diagnosis, GroupReport, PeerReport, VERSION};
 use rclinc_core::Direction;
-use rclinc_node::DataDir;
+use rclinc_node::{Config, DataDir};
 use rclinc_ui_model::{Check, CheckReport, Grant, Permit};
 
-use crate::{System, system::Facts};
+use crate::{System, clipboard::Behind, system::Facts};
 
 /// Looks at everything.
-pub(crate) async fn check(client: &Client, system: &dyn System) -> CheckReport {
+pub(crate) async fn check(client: &Client, system: &dyn System, behind: Behind) -> CheckReport {
     let facts = system.facts();
     let node = client.diagnose().await;
-    let settings = is_readable(client.data_dir());
-    report(&facts, &node, settings)
+    let settings = settings(client.data_dir());
+    report(&facts, &node, settings.as_ref(), behind)
 }
 
-fn is_readable(data_dir: &Path) -> bool {
-    DataDir::read_config(data_dir).is_ok_and(|config| config.network().is_ok())
+/// The settings, if there is no mistake in them.
+fn settings(data_dir: &Path) -> Option<Config> {
+    let config = DataDir::read_config(data_dir).ok()?;
+    config.network().is_ok().then_some(config)
 }
 
 /// "ok" or "warn", and what was found.
@@ -33,18 +35,26 @@ fn warn(text: impl Into<String>) -> Found {
     ("warn", text.into())
 }
 
-fn report(facts: &Facts, node: &Result<Diagnosis, ClientError>, settings: bool) -> CheckReport {
+fn report(
+    facts: &Facts,
+    node: &Result<Diagnosis, ClientError>,
+    settings: Option<&Config>,
+    behind: Behind,
+) -> CheckReport {
+    let keeps = settings.is_some_and(|config| config.mobile.keep_connected);
     let mut found = vec![
         ("daemon", running(node)),
-        ("settings", readable(settings)),
+        ("settings", readable(settings.is_some())),
         ("local_network", permit(facts, Permit::LocalNetwork)),
         ("network", network(facts, node.as_ref().ok())),
         ("camera", camera(facts)),
+        ("background", background(facts, keeps)),
+        ("notifications", notifications(facts, keeps)),
     ];
     if let Ok(node) = node {
         found.extend([
             ("key", ok(format!("sealed by the Keystore ({})", facts.key))),
-            ("clipboard", clipboard(node)),
+            ("clipboard", clipboard(node, keeps, behind)),
             ("sync", sync(node)),
             ("discovery", discovery(facts, node)),
             ("dns", dns(node)),
@@ -112,10 +122,49 @@ fn camera(facts: &Facts) -> Found {
     }
 }
 
-fn clipboard(node: &Diagnosis) -> Found {
+/// Whether the phone can receive something while another app is in front.
+fn background(facts: &Facts, keeps: bool) -> Found {
+    let it = &facts.background;
+    let about = format!(
+        "{}, used {}",
+        if it.unlimited {
+            "no limits of the battery"
+        } else {
+            "the battery is saved"
+        },
+        if it.bucket.is_empty() {
+            "unknown"
+        } else {
+            &it.bucket
+        },
+    );
+    match (keeps, &it.problem) {
+        (false, _) => ok(format!("connected only while it is in front; {about}")),
+        (true, _) if it.restricted => warn(format!("the user has forbidden it; {about}")),
+        (true, Some(problem)) => warn(format!("Android has refused it: {problem}; {about}")),
+        (true, None) if it.kept => ok(format!("stays connected; {about}")),
+        (true, None) => warn(format!("is not kept running; {about}")),
+    }
+}
+
+/// Only those who want to stay connected need them.
+fn notifications(facts: &Facts, keeps: bool) -> Found {
+    match permit(facts, Permit::Notifications) {
+        (_, text) if !keeps => ok(text),
+        found => found,
+    }
+}
+
+fn clipboard(node: &Diagnosis, keeps: bool, behind: Behind) -> Found {
+    let behind = match (keeps, behind) {
+        (false, _) => "",
+        (true, Behind::Unknown) => "; in the background not known yet",
+        (true, Behind::Works) => "; in the background as well",
+        (true, Behind::Ignored) => "; ignored in the background, so there is a notification",
+    };
     match &node.status.clipboard {
         Some(clipboard) => match &clipboard.degraded {
-            None => ok("works"),
+            None => ok(format!("works{behind}")),
             Some(reason) => warn(format!("Android has refused it: {reason}")),
         },
         None => warn("not known"),
@@ -263,6 +312,11 @@ mod tests {
         }
     }
 
+    fn look(facts: &Facts, node: &Result<Diagnosis, ClientError>, settings: bool) -> CheckReport {
+        let config = settings.then(Config::default);
+        report(facts, node, config.as_ref(), Behind::Unknown)
+    }
+
     fn level(report: &CheckReport, check: &str) -> String {
         let found = report.checks.iter().find(|found| found.check == check);
         found.unwrap().level.clone()
@@ -277,7 +331,7 @@ mod tests {
             relayed: false,
             rtt: Duration::ZERO,
         });
-        let report = report(&facts(), &Ok(node.clone()), true);
+        let report = look(&facts(), &Ok(node.clone()), true);
         let mut all = report.redacted.clone();
         all.extend(report.checks.iter().map(|check| check.text.as_str()));
         assert!(all.contains("device 1 is connected directly"), "{all}");
@@ -304,8 +358,11 @@ mod tests {
         ] {
             let permits = grant.map(|grant| (Permit::LocalNetwork, grant));
             let permits: BTreeMap<_, _> = permits.into_iter().collect();
-            facts.phone = Phone { permits };
-            let report = report(&facts, &Ok(node()), true);
+            facts.phone = Phone {
+                permits,
+                ..Phone::default()
+            };
+            let report = look(&facts, &Ok(node()), true);
             assert_eq!(level(&report, "local_network"), expected, "{grant:?}");
         }
     }
@@ -321,9 +378,12 @@ mod tests {
             (Grant::Refused, "", "warn"),
         ] {
             let permits = [(Permit::Camera, grant)].into();
-            facts.phone = Phone { permits };
+            facts.phone = Phone {
+                permits,
+                ..Phone::default()
+            };
             facts.camera = last.to_owned();
-            let report = report(&facts, &Ok(node()), true);
+            let report = look(&facts, &Ok(node()), true);
             assert_eq!(level(&report, "camera"), expected, "{grant:?} {last}");
         }
     }
@@ -331,18 +391,15 @@ mod tests {
     #[test]
     fn problems_with_the_network_are_told_apart() {
         let mut facts = facts();
-        assert_eq!(level(&report(&facts, &Ok(node()), true), "discovery"), "ok");
+        assert_eq!(level(&look(&facts, &Ok(node()), true), "discovery"), "ok");
         facts.listens = false;
-        assert_eq!(
-            level(&report(&facts, &Ok(node()), true), "discovery"),
-            "warn"
-        );
+        assert_eq!(level(&look(&facts, &Ok(node()), true), "discovery"), "warn");
         facts.network = None;
-        let offline = report(&facts, &Ok(node()), true);
+        let offline = look(&facts, &Ok(node()), true);
         assert_eq!(level(&offline, "network"), "fail");
         assert_eq!(level(&offline, "discovery"), "ok");
         // Without a node, the rest still says something.
-        let stopped = report(&facts, &Err(ClientError::NotRunning), false);
+        let stopped = look(&facts, &Err(ClientError::NotRunning), false);
         assert_eq!(level(&stopped, "daemon"), "fail");
         assert_eq!(level(&stopped, "settings"), "fail");
     }
@@ -354,7 +411,29 @@ mod tests {
             backend: "android".to_owned(),
             degraded: Some("no".to_owned()),
         });
-        let report = report(&facts(), &Ok(node), true);
+        let report = look(&facts(), &Ok(node), true);
         assert_eq!(level(&report, "clipboard"), "warn");
+    }
+
+    #[test]
+    fn staying_connected_is_looked_at_only_if_it_is_wanted() {
+        let mut facts = facts();
+        let mut config = Config::default();
+        let permits = [(Permit::Notifications, Grant::Refused)].into();
+        facts.phone = Phone {
+            permits,
+            ..Phone::default()
+        };
+        let levels = |facts: &Facts, config: &Config| {
+            let report = report(facts, &Ok(node()), Some(config), Behind::Ignored);
+            ["background", "notifications", "clipboard"].map(|check| level(&report, check))
+        };
+        assert_eq!(levels(&facts, &config), ["ok", "ok", "ok"]);
+        config.mobile.keep_connected = true;
+        assert_eq!(levels(&facts, &config), ["warn", "warn", "ok"]);
+        facts.background.kept = true;
+        assert_eq!(levels(&facts, &config), ["ok", "warn", "ok"]);
+        facts.background.restricted = true;
+        assert_eq!(levels(&facts, &config), ["warn", "warn", "ok"]);
     }
 }

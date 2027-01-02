@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Only what the system shows by itself. Everything else comes from the part in Rust. -->
     <string name="app_name" translatable="false">rclinc</string>
+    <string name="send_to_devices">Send to my devices</string>
+    <string name="send_clipboard">Send clipboard</string>
+    <string name="sending">Sending</string>
+    <string name="channel_connection">Staying connected</string>
+    <string name="channel_arrived">New copies</string>
+    <string name="channel_devices">New and removed devices</string>
 </resources>

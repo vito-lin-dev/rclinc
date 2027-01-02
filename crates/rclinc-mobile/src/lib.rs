@@ -14,10 +14,12 @@ mod keeper;
 mod log;
 mod page;
 pub mod scanner;
+pub mod send;
 mod system;
 #[cfg(debug_assertions)]
 pub mod trial;
+mod words;
 
 pub use app::{About, App};
 pub use page::{Test, WINDOW, build};
-pub use system::{Facts, NetworkFacts, System, Unreadable};
+pub use system::{Background, Facts, Glance, NetworkFacts, System, Unreadable};

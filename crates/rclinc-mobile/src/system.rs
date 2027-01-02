@@ -3,16 +3,31 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use rclinc_node::{KeyGuard, KeyLost};
-use rclinc_ui_model::{Permit, Phone};
+use rclinc_ui_model::{Clip, Notice, Permit, Phone};
 use serde::Deserialize;
 use zeroize::Zeroizing;
+
+use crate::send::Parcel;
 
 /// Carried out in Kotlin on a phone, and by a stand-in during tests. Every function may be
 /// called from any thread and may take a moment. What fails says why, in words for the
 /// technical details.
 pub trait System: Send + Sync + 'static {
-    /// Puts a text into the clipboard.
-    fn write_text(&self, text: &str) -> Result<(), String>;
+    /// Puts a text into the clipboard, with a mark that makes it known again. In the background,
+    /// Android may ignore that and still say that all is well.
+    fn write_text(&self, text: &str, mark: &str) -> Result<(), String>;
+    /// Looks at the app and the clipboard without reading it, so nobody is told.
+    fn glance(&self) -> Glance;
+    /// Reads the clipboard. Android tells the user.
+    fn read_clipboard(&self) -> Result<Parcel, String>;
+    /// Shows that something has arrived, with a button that puts it into the clipboard. Takes the
+    /// place of the one before.
+    fn offer(&self, notice: &Notice) -> Result<(), String>;
+    /// Removes that notification.
+    fn withdraw(&self);
+    /// Keeps the app running and shows this all the time, or stops doing that. Android may not
+    /// allow it before the app is in front again, and then it starts there.
+    fn keep(&self, notice: Option<&Notice>) -> Result<(), String>;
     /// Shows a notification. Neither part contains anything that was copied (S34).
     fn notify(&self, title: &str, body: &str) -> Result<(), String>;
     /// Shows the download page in the browser. The address is fixed (S24).
@@ -43,11 +58,49 @@ pub enum Unreadable {
     Failed(String),
 }
 
+/// How things are with the app and the clipboard at this moment. Times are in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Glance {
+    /// The time of the phone.
+    pub now: u64,
+    /// Whether the user can see the app.
+    pub is_visible: bool,
+    /// Whether the user is using it. Only then, Android says something about the clipboard.
+    pub is_focused: bool,
+    /// Whether what is in the clipboard can be sent, if there is anything.
+    pub clip: Option<Clip>,
+    /// When that was copied.
+    pub copied: Option<u64>,
+    /// The mark, if rclinc has put it there.
+    pub mark: Option<String>,
+}
+
+/// What Android lets the app do while it is not in front.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(default)]
+pub struct Background {
+    /// Whether the app is kept running at the moment.
+    pub kept: bool,
+    /// Why not, if Android has refused it.
+    pub problem: Option<String>,
+    /// Whether the user has forbidden to work in the background.
+    pub restricted: bool,
+    /// Whether the app is excepted from saving power.
+    pub unlimited: bool,
+    /// How often Android thinks that the app is used.
+    pub bucket: String,
+}
+
 /// How things are with the phone. Nothing here is for a report but what
 /// [`check`](crate::check) takes from it.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default)]
 pub struct Facts {
+    /// The exact version of the system, only to notice that it is another one.
+    pub build: String,
+    /// What works in the background.
+    pub background: Background,
     /// The version of Android for people, such as "14".
     pub android: String,
     /// The same for programs.

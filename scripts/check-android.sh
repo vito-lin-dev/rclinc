@@ -49,4 +49,34 @@ cd gen/android
 ./gradlew --quiet :app:lintUniversalDebug :app:testUniversalDebugUnitTest \
     -x rustBuildUniversalDebug -x rustBuildArm64Debug -x rustBuildX86_64Debug \
     -x rustBuildArmDebug -x rustBuildX86Debug
-ls -l app/build/outputs/apk/universal/debug/*.apk
+apk=$PWD/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+echo "== what other apps can reach (S35)"
+# The APK also has what all the libraries bring along.
+found=$(newest=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+    "$newest/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | python3 -I -c '
+import re, sys
+name = None
+for line in sys.stdin:
+    if re.search(r"E: [a-z]", line):
+        name = None
+    if found := re.search(r"android:name\(.*?\)=\"(.*?)\"", line):
+        name = name or found[1]
+    if re.search(r"android:exported\(.*?\)=true", line):
+        print("exported", name.rsplit(".", 1)[1])
+    if found := re.search(r"=\"(android\.permission\..*?)\"", line):
+        print("uses", found[1].rsplit(".", 1)[1])
+' | sort -u)
+expected='exported MainActivity
+exported SendActivity
+exported SendTile
+uses ACCESS_LOCAL_NETWORK
+uses ACCESS_NETWORK_STATE
+uses BIND_QUICK_SETTINGS_TILE
+uses CAMERA
+uses CHANGE_WIFI_MULTICAST_STATE
+uses FOREGROUND_SERVICE
+uses FOREGROUND_SERVICE_CONNECTED_DEVICE
+uses INTERNET
+uses POST_NOTIFICATIONS'
+diff <(echo "$expected") <(echo "$found") || { echo "the manifest has something else" >&2; exit 1; }
+ls -l "$apk"

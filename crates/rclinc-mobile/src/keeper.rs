@@ -13,9 +13,15 @@ use rclinc_core::v2::DeviceKind;
 use rclinc_net::SystemNetwork;
 use rclinc_node::{Config, DataDir, KeyGuard, KeyLost, Node, NodeSetup, Requests};
 use rclinc_shell::{Host, Inputs, Later};
-use rclinc_ui_model::{Effect, Failure, Input, Seen, Trouble};
+use rclinc_ui_model::{Effect, Failure, Input, Outcome, Phone, Seen, Trouble};
 
-use crate::{System, check::check, clipboard::PhoneClipboard, system::Keystore};
+use crate::{
+    System,
+    check::check,
+    clipboard::{Board, PhoneClipboard},
+    send::send,
+    system::Keystore,
+};
 
 /// Passes requests to whatever node is running at the moment.
 #[derive(Debug, Default)]
@@ -47,6 +53,7 @@ pub(crate) struct Keeper {
     kind: DeviceKind,
     system: Arc<dyn System>,
     guard: Arc<dyn KeyGuard>,
+    board: Arc<Board>,
     /// What the system says about the network.
     network: SystemNetwork,
     present: Arc<Present>,
@@ -59,12 +66,14 @@ impl Keeper {
         kind: DeviceKind,
         system: Arc<dyn System>,
         network: SystemNetwork,
+        board: Arc<Board>,
     ) -> Self {
         Self {
             data_dir: data_dir.to_owned(),
             kind,
             guard: Arc::new(Keystore(system.clone())),
             system,
+            board,
             network,
             present: Arc::default(),
             node: tokio::sync::Mutex::default(),
@@ -93,7 +102,7 @@ impl Keeper {
     fn setup(&self, data_dir: DataDir, config: &Config) -> anyhow::Result<NodeSetup> {
         let clipboard: Box<dyn ClipboardBackend> = match config.clipboard.backend.0 {
             Some(BackendKind::None) => Box::new(NoClipboard),
-            _ => Box::new(PhoneClipboard::new(self.system.clone())),
+            _ => Box::new(PhoneClipboard(self.board.clone())),
         };
         let mut network = config.network()?;
         network.system = Some(self.network.clone());
@@ -116,7 +125,7 @@ impl Keeper {
         if let Err(problem) = done {
             tracing::warn!("the system has not shown what it should: {problem}");
         }
-        Input::Phone(self.system.facts().phone)
+        Input::Phone(phone(&*self.system, &self.board))
     }
 
     async fn stop(&self, node: &mut Option<Node>) {
@@ -146,6 +155,14 @@ impl Keeper {
     }
 }
 
+/// What the page has to know about the phone.
+pub(crate) fn phone(system: &dyn System, board: &Board) -> Phone {
+    Phone {
+        clip: board.look(),
+        ..system.facts().phone
+    }
+}
+
 impl Host for Keeper {
     fn seen(&self) -> Later<'_, Seen> {
         // It ends with this process, and the system can neither install nor start it.
@@ -162,16 +179,33 @@ impl Host for Keeper {
     }
 
     fn carry_out(self: Arc<Self>, effect: Effect, inputs: Inputs) {
+        let again = inputs.clone();
         inputs.send_later(async move {
             match effect {
                 Effect::StartOver => {
                     let done = self.start_over().await;
                     Input::StartedOver(done.map_err(|error| format!("{error:#}")))
                 }
-                Effect::Check => Input::Checked(Ok(check(&self.client(), &*self.system).await)),
+                Effect::Check => {
+                    let (client, behind) = (self.client(), self.board.behind());
+                    Input::Checked(Ok(check(&client, &*self.system, behind).await))
+                }
+                Effect::SendClipboard => Input::Sent(match self.system.read_clipboard() {
+                    Err(problem) => Outcome::Failed(problem),
+                    Ok(parcel) => {
+                        let copied = parcel.copied;
+                        let outcome = send(&self.client(), parcel).await;
+                        if matches!(outcome, Outcome::Sent(_) | Outcome::Waiting) {
+                            self.board.sent(copied);
+                            // The button goes.
+                            again.send(self.tell(Ok(())));
+                        }
+                        outcome
+                    }
+                }),
                 Effect::AskPermit(permit) => self.tell(self.system.ask(permit)),
                 Effect::Scan { hint, cancel } => match self.system.scan(&hint, &cancel) {
-                    Ok(()) => Input::Phone(self.system.facts().phone),
+                    Ok(()) => self.tell(Ok(())),
                     Err(problem) => Input::NotScanned(problem),
                 },
                 Effect::OpenSystem => self.tell(self.system.open_settings()),

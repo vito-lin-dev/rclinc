@@ -1,6 +1,7 @@
 package io.github.vito_lin_dev.rclinc
 
 import android.app.Application
+import android.content.ClipboardManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -28,5 +29,8 @@ class RclincApp : Application() {
             Log.e(TAG, problem)
         }
         phone.network.start()
+        // Android only tells this while the app is in front.
+        getSystemService(ClipboardManager::class.java)
+            .addPrimaryClipChangedListener { Native.changed() }
     }
 }

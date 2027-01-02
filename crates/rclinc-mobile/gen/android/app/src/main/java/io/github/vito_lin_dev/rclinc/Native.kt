@@ -11,7 +11,7 @@ object Native {
 
     /** Starts the node and everything that belongs to it. Returns what has gone wrong. */
     external fun start(
-        phone: Phone,
+        phone: Any,
         directory: String,
         device: String,
         locale: String,
@@ -29,6 +29,18 @@ object Native {
 
     /** The camera does not work, for this reason. */
     external fun notScanned(reason: String)
+
+    /**
+     * Sends what [parcel] has made, and returns what to tell the user. Takes up to some seconds,
+     * so this must not be called from the main thread.
+     */
+    external fun send(parcel: String): String
+
+    /** Puts what has arrived in the background into the clipboard. Returns what to tell. */
+    external fun copyArrived(): String
+
+    /** The user does not want the phone to stay connected any more. */
+    external fun letGo()
 
     /** The next window is for the self-test with this name. */
     external fun selfTest(name: String)

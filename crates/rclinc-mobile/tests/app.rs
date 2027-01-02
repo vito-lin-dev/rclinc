@@ -12,12 +12,16 @@ use std::{
 };
 
 use rclinc_client::{Client, ClientError};
+use rclinc_core::{ClipText, Command};
 use rclinc_mobile_lib::{
-    About, App, Facts, System, Unreadable,
+    About, App, Facts, Glance, System, Unreadable,
     scanner::{self, Picture},
+    send::{Content, Parcel},
 };
 use rclinc_shell::Screen;
-use rclinc_ui_model::{Action, Block, Fields, Grant, Input, Permit, Phone, Squares, Step, View};
+use rclinc_ui_model::{
+    Action, Block, Clip, Fields, Grant, Input, Notice, Permit, Phone, Squares, Step, View,
+};
 use rclinc_update::Checker;
 use tokio::time::timeout;
 use zeroize::Zeroizing;
@@ -36,11 +40,51 @@ struct FakePhone {
     asked: Mutex<Vec<Permit>>,
     has_lost_key: AtomicBool,
     scans: AtomicUsize,
+    /// What the user has copied in another app, and how often this was read.
+    copied: Mutex<Option<String>>,
+    reads: AtomicUsize,
+    kept: Mutex<Vec<Option<Notice>>>,
+    is_behind: AtomicBool,
 }
 
 impl System for FakePhone {
-    fn write_text(&self, text: &str) -> Result<(), String> {
+    fn write_text(&self, text: &str, _mark: &str) -> Result<(), String> {
         self.clipboard.lock().unwrap().push(text.to_owned());
+        *self.copied.lock().unwrap() = None;
+        Ok(())
+    }
+
+    fn glance(&self) -> Glance {
+        let is_there = !self.is_behind.load(Ordering::Relaxed);
+        let copied = self.copied.lock().unwrap().is_some();
+        Glance {
+            now: 1_000_000,
+            is_visible: is_there,
+            is_focused: is_there,
+            clip: (copied && is_there).then_some(Clip::Sendable),
+            copied: copied.then_some(1),
+            mark: None,
+        }
+    }
+
+    fn read_clipboard(&self) -> Result<Parcel, String> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        let text = self.copied.lock().unwrap().clone();
+        Ok(Parcel {
+            content: text.map_or(Content::Nothing, Content::Text),
+            is_private: false,
+            copied: Some(1),
+        })
+    }
+
+    fn offer(&self, _: &Notice) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn withdraw(&self) {}
+
+    fn keep(&self, notice: Option<&Notice>) -> Result<(), String> {
+        self.kept.lock().unwrap().push(notice.cloned());
         Ok(())
     }
 
@@ -198,7 +242,10 @@ fn what_the_user_allows_is_asked_for_and_followed() {
     let phone = Arc::<FakePhone>::default();
     let allow = |grant| {
         let permits = [(Permit::LocalNetwork, grant)].into();
-        phone.facts.lock().unwrap().phone = Phone { permits };
+        phone.facts.lock().unwrap().phone = Phone {
+            permits,
+            ..Phone::default()
+        };
     };
     allow(Grant::Open);
     let app = start(directory.path(), &phone);
@@ -221,13 +268,23 @@ fn what_the_user_allows_is_asked_for_and_followed() {
     });
 }
 
-/// The camera is a stand-in. Everything else is as on a phone, with another node to join.
-#[test]
-fn whoever_scans_and_agrees_is_paired() {
-    let (computer, directory) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let phone = Arc::<FakePhone>::default();
-    let computer = start(computer.path(), &Arc::default());
-    let app = start(directory.path(), &phone);
+/// Two phones, and the first one already belongs to a group of its own.
+struct Two {
+    computer: App,
+    app: App,
+    /// That of `app`.
+    phone: Arc<FakePhone>,
+    other: Arc<FakePhone>,
+    runtime: tokio::runtime::Runtime,
+    directory: tempfile::TempDir,
+    _computer: tempfile::TempDir,
+}
+
+fn two() -> Two {
+    let directories = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (phone, other) = (Arc::<FakePhone>::default(), Arc::<FakePhone>::default());
+    let computer = start(directories.0.path(), &other);
+    let app = start(directories.1.path(), &phone);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     runtime.block_on(async {
         for app in [&computer, &app] {
@@ -237,12 +294,39 @@ fn whoever_scans_and_agrees_is_paired() {
         }
         press(&computer, Action::Setup(Step::Kind));
         press(&computer, Action::Found);
-        let client = computer.client();
-        let status = async || client.status().await.unwrap();
-        eventually(async || status().await.members == 1).await;
-        press(&computer, Action::Add);
-        eventually(async || squares(&computer).is_some()).await;
-        let luma = picture(&squares(&computer).unwrap());
+        eventually(async || members(&computer).await == 1).await;
+    });
+    Two {
+        computer,
+        app,
+        phone,
+        other,
+        runtime,
+        directory: directories.1,
+        _computer: directories.0,
+    }
+}
+
+async fn members(app: &App) -> usize {
+    app.client().status().await.unwrap().members
+}
+
+async fn online(app: &App) -> usize {
+    app.client().status().await.unwrap().online
+}
+
+/// The camera is a stand-in. Everything else is as on a phone, with another node to join.
+fn pair(two: &Two) {
+    let Two {
+        computer,
+        app,
+        phone,
+        ..
+    } = two;
+    two.runtime.block_on(async {
+        press(computer, Action::Add);
+        eventually(async || squares(computer).is_some()).await;
+        let luma = picture(&squares(computer).unwrap());
         let width = luma.len().isqrt();
         let scanned = scanner::read(Picture {
             luma: &luma,
@@ -251,18 +335,128 @@ fn whoever_scans_and_agrees_is_paired() {
             stride: width,
         });
 
-        press(&app, Action::Setup(Step::Join));
-        press(&app, Action::Scan);
+        press(app, Action::Setup(Step::Join));
+        press(app, Action::Scan);
         eventually(async || phone.scans.load(Ordering::Relaxed) == 1).await;
         app.inputs.send(Input::Scanned(scanned.unwrap()));
         page(&app.screen, "Accepting").await;
-        assert_eq!(status().await.members, 1);
-        press(&app, Action::Accept);
+        assert_eq!(members(computer).await, 1);
+        press(app, Action::Accept);
         page(&app.screen, "SetupDone").await;
-        eventually(async || status().await.members == 2).await;
+        eventually(async || members(computer).await == 2).await;
         // The code is used up, and the picture goes with it.
-        eventually(async || squares(&computer).is_none()).await;
+        eventually(async || squares(computer).is_none()).await;
+        press(app, Action::Finish);
+        eventually(async || online(app).await == 1).await;
     });
+}
+
+#[test]
+fn whoever_scans_and_agrees_is_paired() {
+    pair(&two());
+}
+
+fn text(text: &str) -> Parcel {
+    Parcel {
+        content: Content::Text(text.to_owned()),
+        is_private: false,
+        copied: None,
+    }
+}
+
+#[test]
+fn what_is_shared_in_another_app_arrives() {
+    let two = two();
+    pair(&two);
+    let receipt = two.app.send(text("from another app"));
+    assert_eq!((&*receipt.title, receipt.open), ("Sent to 1 device.", None));
+    two.runtime.block_on(async {
+        let arrived = async || *two.other.clipboard.lock().unwrap() == ["from another app"];
+        eventually(arrived).await;
+    });
+    // The clipboard of this phone is not touched.
+    assert!(two.phone.clipboard.lock().unwrap().is_empty());
+    let private = Parcel {
+        is_private: true,
+        ..text("secret")
+    };
+    let receipt = two.app.send(private);
+    assert!(receipt.body.contains("private"), "{receipt:?}");
+}
+
+#[test]
+fn a_phone_without_devices_leads_to_the_first_setup() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = start(directory.path(), &Arc::default());
+    let receipt = app.send(text("too early"));
+    assert_eq!(receipt.open.as_deref(), Some("Set up rclinc"));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        eventually(async || shown(&app).contains("send it again")).await;
+    });
+    assert!(!shown(&app).contains("too early"));
+}
+
+#[test]
+fn the_button_sends_the_clipboard_and_nothing_reads_it_before() {
+    let two = two();
+    pair(&two);
+    *two.phone.copied.lock().unwrap() = Some("copied there".to_owned());
+    two.app.changed();
+    two.runtime.block_on(async {
+        eventually(async || shown(&two.app).contains("Send clipboard")).await;
+        assert_eq!(two.phone.reads.load(Ordering::Relaxed), 0);
+        press(&two.app, Action::SendClipboard);
+        let arrived = async || *two.other.clipboard.lock().unwrap() == ["copied there"];
+        eventually(arrived).await;
+        // It is there now, so the button has gone.
+        eventually(async || !shown(&two.app).contains("Send clipboard")).await;
+        eventually(async || shown(&two.app).contains("Sent to 1 device.")).await;
+    });
+    assert_eq!(two.phone.reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn what_arrives_in_the_background_waits_or_the_phone_stays_connected() {
+    let two = two();
+    pair(&two);
+    let push = async |text: &str| {
+        let text = ClipText::new(text.to_owned());
+        two.computer
+            .client()
+            .execute(Command::Push(text))
+            .await
+            .unwrap();
+        let client = two.app.client();
+        let status = async || client.history(false).await.unwrap().len();
+        let before = status().await;
+        eventually(async || status().await > before || before > 0).await;
+    };
+    let written = || two.phone.clipboard.lock().unwrap().clone();
+    two.runtime.block_on(async {
+        two.phone.is_behind.store(true, Ordering::Relaxed);
+        two.app.changed();
+        push("first").await;
+        assert!(written().is_empty());
+        two.phone.is_behind.store(false, Ordering::Relaxed);
+        two.app.changed();
+        eventually(async || written() == ["first"]).await;
+
+        assert!(two.phone.kept.lock().unwrap().is_empty());
+        press(&two.app, Action::SetKeep(true));
+        eventually(async || !two.phone.kept.lock().unwrap().is_empty()).await;
+        two.phone.is_behind.store(true, Ordering::Relaxed);
+        two.app.changed();
+        push("second").await;
+        eventually(async || written() == ["first", "second"]).await;
+        press(&two.app, Action::SetKeep(false));
+        eventually(async || two.phone.kept.lock().unwrap().last() == Some(&None)).await;
+    });
+    for notice in two.phone.kept.lock().unwrap().iter().flatten() {
+        assert!(!format!("{notice:?}").contains("second"), "{notice:?}");
+    }
+    let settings = fs::read_to_string(two.directory.path().join("config.toml")).unwrap();
+    assert!(settings.contains("keep_connected = false"), "{settings}");
 }
 
 fn squares(app: &App) -> Option<Squares> {

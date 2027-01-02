@@ -81,3 +81,6 @@ Each one in the manifest has a reason:
 | `CHANGE_WIFI_MULTICAST_STATE` | hearing other devices in the same network, while the app is in front |
 | `ACCESS_LOCAL_NETWORK` | talking to them. Android 17 asks the user. Without it, devices still meet over the internet |
 | `CAMERA` | scanning a QR code for pairing. The user is asked when pressing the button for that |
+| `FOREGROUND_SERVICE` | staying connected while another app is in front. Only if the user turns that on |
+| `FOREGROUND_SERVICE_CONNECTED_DEVICE` | the same: says what kind of work this is |
+| `POST_NOTIFICATIONS` | showing that the phone stays connected, and telling about new and removed devices. Android 13 asks the user |

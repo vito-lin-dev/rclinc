@@ -9,7 +9,11 @@ use rclinc_shell::{Inputs, Report, Screen, compare};
 use rclinc_ui_model::{Action, Fields, Input, Permit, Squares, Step, Tab, View};
 use tokio::{sync::watch, time::timeout};
 
-use crate::scanner::{self, Picture};
+use crate::{
+    System,
+    scanner::{self, Picture},
+    send::Content,
+};
 
 /// What was on the page the last time it told: the view, or what was wrong with it.
 type Page = Option<Result<View, String>>;
@@ -59,6 +63,8 @@ pub struct Hands {
     pub inputs: Inputs,
     /// Asks the node.
     pub client: Client,
+    /// Looks at the clipboard.
+    pub system: Arc<dyn System>,
 }
 
 impl Hands {
@@ -79,6 +85,11 @@ pub async fn run(name: &str, hands: Hands) -> anyhow::Result<String> {
         "reconnect" => reconnect(hands).await,
         "show" => show(hands).await,
         "check" => check(hands).await,
+        "receive" => receive(hands).await,
+        "stay" => stay(hands, with).await,
+        "returned" => returned(hands).await,
+        "button" => button(hands).await,
+        "private" => private(hands).await,
         "lose_key" => lose_key(hands).await,
         "key_lost" => key_lost(hands).await,
         "local_network" => local_network(hands).await,
@@ -202,6 +213,126 @@ async fn reconnect(hands: Hands) -> anyhow::Result<String> {
         "it was connected again after {} s",
         lost.elapsed().as_secs()
     ))
+}
+
+/// Takes what comes from the computer while the app is in front.
+async fn receive(hands: Hands) -> anyhow::Result<String> {
+    online(&hands, 1).await?;
+    at("in front");
+    pasted(&hands, "while in front").await?;
+    Ok("the clipboard has it".to_owned())
+}
+
+/// Stays connected while another app is in front. Whoever runs this leaves the app and comes back
+/// `with` the clipboard as it is, or ignoring what comes from the background.
+async fn stay(hands: Hands, with: &str) -> anyhow::Result<String> {
+    let is_ignored = with == "ignored";
+    // What the computer sends has to differ, because the phone still has that of the last time.
+    let text = match is_ignored {
+        true => "ignored at first",
+        false => "in the background",
+    };
+    online(&hands, 1).await?;
+    hands.press(Action::SetKeep(true));
+    kept(&hands, true).await?;
+    at("kept");
+    hidden(&hands).await?;
+    at("behind");
+    has(&hands, text).await?;
+    at("arrived");
+    seen(&hands).await?;
+    pasted(&hands, text).await?;
+    hands.press(Action::Go(Tab::Check));
+    hands.press(Action::Check);
+    // Either the phone writes from there, or the app has noticed that it does not.
+    let found = match is_ignored {
+        true => "ignored in the background",
+        false => "works; in the background as well",
+    };
+    hands.trial.page("the finding", contains(found)).await?;
+    at("back");
+    if is_ignored {
+        hidden(&hands).await?;
+        at("behind again");
+        has(&hands, "with a notification").await?;
+        at("offered");
+        seen(&hands).await?;
+        pasted(&hands, "with a notification").await?;
+    }
+    hands.press(Action::SetKeep(false));
+    kept(&hands, false).await?;
+    Ok(format!("{found}; it has ended afterwards"))
+}
+
+/// The system has ended the process, and the user opens the app again.
+async fn returned(hands: Hands) -> anyhow::Result<String> {
+    pasted(&hands, "while the app was gone").await?;
+    Ok("the last text is here and in the clipboard".to_owned())
+}
+
+/// The button on the first page sends the clipboard. Whoever runs this has copied something.
+async fn button(hands: Hands) -> anyhow::Result<String> {
+    const BUTTON: &str = "\"SendClipboard\"";
+    online(&hands, 1).await?;
+    hands.trial.page("the button", contains(BUTTON)).await?;
+    at("offered");
+    hands.press(Action::SendClipboard);
+    let sent = contains("Sent to 1 device.");
+    hands.trial.page("the result", sent).await?;
+    let gone = |view: &View| !contains(BUTTON)(view);
+    hands.trial.page("no button any more", gone).await?;
+    Ok("it was sent, and the button has gone".to_owned())
+}
+
+/// What was copied is marked as private.
+async fn private(hands: Hands) -> anyhow::Result<String> {
+    online(&hands, 1).await?;
+    let reason = contains("marked it as private");
+    hands.trial.page("the reason", reason).await?;
+    let copies = hands.client.history(true).await?;
+    hands.press(Action::SendClipboard);
+    // The answer to a later question comes after what the button could do.
+    hands.press(Action::Check);
+    hands.trial.page("the page", |_| true).await?;
+    let after = hands.client.history(true).await?;
+    anyhow::ensure!(copies.len() == after.len(), "something was sent");
+    Ok("it is explained and not sent".to_owned())
+}
+
+/// Waits until the clipboard has a text from the computer that ends like that.
+async fn pasted(hands: &Hands, end: &str) -> anyhow::Result<()> {
+    let wanted = format!("{MARKER}{end}");
+    let poll = eventually_within(LONG, "the text in the clipboard", async || {
+        // Without a look at it before, the system would tell the user each time.
+        hands.system.glance().mark?;
+        let parcel = hands.system.read_clipboard().ok()?;
+        (parcel.content == Content::Text(wanted.clone())).then_some(())
+    });
+    poll.await
+}
+
+/// Waits until the system keeps the app running, or not any more.
+async fn kept(hands: &Hands, is_kept: bool) -> anyhow::Result<()> {
+    eventually("a change of the service", async || {
+        (hands.system.facts().background.kept == is_kept).then_some(())
+    })
+    .await
+}
+
+/// Waits until the user is in the app.
+async fn seen(hands: &Hands) -> anyhow::Result<()> {
+    eventually_within(LONG, "the app in front", async || {
+        hands.system.glance().is_focused.then_some(())
+    })
+    .await
+}
+
+/// Waits until nobody sees the app any more.
+async fn hidden(hands: &Hands) -> anyhow::Result<()> {
+    eventually_within(LONG, "the app in the background", async || {
+        (!hands.system.glance().is_visible).then_some(())
+    })
+    .await
 }
 
 /// Shows the recent copies until somebody ends the app.

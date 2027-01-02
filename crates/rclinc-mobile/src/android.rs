@@ -11,15 +11,17 @@ use jni::{
     strings::JNIStr,
 };
 use rclinc_shell::SelfTest;
-use rclinc_ui_model::{Input, Permit, Platform};
+use rclinc_ui_model::{Action, Fields, Input, Notice, Permit, Platform, Receipt};
 use rclinc_update::Checker;
+use serde::{Deserialize, de::DeserializeOwned};
 use tauri::{AppHandle, RunEvent, WebviewWindowBuilder, Wry};
 
 use zeroize::Zeroizing;
 
 use crate::{
-    About, App, Facts, System, Test, Unreadable, WINDOW, build,
+    About, App, Facts, Glance, System, Test, Unreadable, WINDOW, build,
     scanner::{self, Picture},
+    send::{Content, Parcel},
 };
 
 /// Starts with the process and ends with it.
@@ -41,8 +43,12 @@ impl Phone {
             let problem = match values.len() {
                 0 => env.call_method(&self.0, method, jni_sig!(() -> JString), &values),
                 1 => env.call_method(&self.0, method, jni_sig!((a: JString) -> JString), &values),
-                _ => {
+                2 => {
                     let signature = jni_sig!((a: JString, b: JString) -> JString);
+                    env.call_method(&self.0, method, signature, &values)
+                }
+                _ => {
+                    let signature = jni_sig!((a: JString, b: JString, c: JString) -> JString);
                     env.call_method(&self.0, method, signature, &values)
                 }
             };
@@ -60,6 +66,18 @@ impl Phone {
 }
 
 impl Phone {
+    /// Calls a method that describes something.
+    fn ask_for<T: DeserializeOwned>(&self, method: &JNIStr) -> Result<T, String> {
+        let call = |env: &mut Env<'_>| {
+            let answer = env.call_method(&self.0, method, jni_sig!(() -> JString), &[]);
+            env.cast_local::<JString>(answer?.l()?)?.try_to_string(env)
+        };
+        let answer = JavaVM::singleton().and_then(|vm| vm.attach_current_thread(call));
+        let answer = answer.map_err(|error| error.to_string())?;
+        // The message of this error would quote what it cannot read (S34).
+        serde_json::from_str(&answer).map_err(|_| "the answer makes no sense".to_owned())
+    }
+
     /// Calls a method that turns bytes into others. The first one of the answer says whether that
     /// has worked, and the rest is the result or the reason.
     fn convert(&self, method: &JNIStr, bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, Unreadable> {
@@ -95,18 +113,42 @@ impl System for Phone {
     }
 
     fn facts(&self) -> Facts {
-        let call = |env: &mut Env<'_>| {
-            let facts = env.call_method(&self.0, jni_str!("facts"), jni_sig!(() -> JString), &[]);
-            env.cast_local::<JString>(facts?.l()?)?.try_to_string(env)
-        };
-        let facts = JavaVM::singleton().and_then(|vm| vm.attach_current_thread(call));
-        let facts = facts.map_err(|error| error.to_string());
-        let facts =
-            facts.and_then(|facts| serde_json::from_str(&facts).map_err(|error| error.to_string()));
-        facts.unwrap_or_else(|problem| {
+        self.ask_for(jni_str!("facts")).unwrap_or_else(|problem| {
             tracing::error!("the system does not say how things are: {problem}");
             Facts::default()
         })
+    }
+
+    fn glance(&self) -> Glance {
+        self.ask_for(jni_str!("glance")).unwrap_or_else(|problem| {
+            tracing::error!("the system does not say how the clipboard is: {problem}");
+            Glance::default()
+        })
+    }
+
+    fn read_clipboard(&self) -> Result<Parcel, String> {
+        self.ask_for::<Given>(jni_str!("readClipboard"))
+            .map(Parcel::from)
+    }
+
+    fn offer(&self, notice: &Notice) -> Result<(), String> {
+        self.call(
+            jni_str!("offer"),
+            &[&notice.title, &notice.body, &notice.button],
+        )
+    }
+
+    fn withdraw(&self) {
+        if let Err(problem) = self.call(jni_str!("withdraw"), &[]) {
+            tracing::warn!("a notification stays: {problem}");
+        }
+    }
+
+    fn keep(&self, notice: Option<&Notice>) -> Result<(), String> {
+        match notice {
+            Some(it) => self.call(jni_str!("keep"), &[&it.title, &it.body, &it.button]),
+            None => self.call(jni_str!("letGo"), &[]),
+        }
     }
 
     fn ask(&self, permit: Permit) -> Result<(), String> {
@@ -115,6 +157,7 @@ impl System for Phone {
             &[match permit {
                 Permit::LocalNetwork => "local_network",
                 Permit::Camera => "camera",
+                Permit::Notifications => "notifications",
             }],
         )
     }
@@ -127,8 +170,8 @@ impl System for Phone {
         self.call(jni_str!("openSettings"), &[])
     }
 
-    fn write_text(&self, text: &str) -> Result<(), String> {
-        self.call(jni_str!("writeText"), &[text])
+    fn write_text(&self, text: &str, mark: &str) -> Result<(), String> {
+        self.call(jni_str!("writeText"), &[text, mark])
     }
 
     fn notify(&self, title: &str, body: &str) -> Result<(), String> {
@@ -142,6 +185,29 @@ impl System for Phone {
     fn log(&self, line: &str) {
         // There is no other place to report a problem to.
         let _ = self.call(jni_str!("log"), &[line]);
+    }
+}
+
+/// What `parcel` in `Clipboard.kt` has made.
+#[derive(Deserialize)]
+struct Given {
+    text: Option<String>,
+    has_other: bool,
+    is_private: bool,
+    copied: Option<u64>,
+}
+
+impl From<Given> for Parcel {
+    fn from(given: Given) -> Self {
+        Self {
+            content: match given.text {
+                Some(text) => Content::Text(text),
+                None if given.has_other => Content::Other,
+                None => Content::Nothing,
+            },
+            is_private: given.is_private,
+            copied: given.copied,
+        }
     }
 }
 
@@ -174,6 +240,51 @@ const _: jni::NativeMethod = native_method! {
     java_type = "io.github.vito_lin_dev.rclinc.Native",
     extern fn not_scanned(reason: JString),
 };
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn send(parcel: JString) -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn copy_arrived() -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn let_go(),
+};
+
+/// See [`App::send`].
+fn send<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    parcel: JString<'local>,
+) -> jni::errors::Result<JString<'local>> {
+    let parcel = serde_json::from_str::<Given>(&parcel.try_to_string(env)?);
+    let receipt = match (APP.get(), parcel) {
+        (Some(app), Ok(parcel)) => app.send(parcel.into()),
+        // Neither happens: the app starts before any window, and Kotlin has made the other one.
+        _ => Receipt::default(),
+    };
+    env.new_string(serde_json::to_string(&receipt).unwrap_or_default())
+}
+
+/// See [`App::copy_arrived`].
+fn copy_arrived<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+) -> jni::errors::Result<JString<'local>> {
+    let receipt = APP.get().map(App::copy_arrived).unwrap_or_default();
+    env.new_string(serde_json::to_string(&receipt).unwrap_or_default())
+}
+
+/// The user has pressed the button of the notification that is always there.
+fn let_go<'local>(_env: &mut Env<'local>, _this: JObject<'local>) -> jni::errors::Result<()> {
+    tell(Input::Act(Action::SetKeep(false), Fields::new()));
+    Ok(())
+}
 
 /// Looks for a QR code in a picture.
 fn read<'local>(

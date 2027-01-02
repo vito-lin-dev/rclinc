@@ -7,4 +7,11 @@
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
+
+    <!-- A small window over the app that the user is in. -->
+    <style name="Theme.Rclinc.Result" parent="Theme.AppCompat.Light.Dialog.MinWidth">
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
 </resources>
