@@ -45,6 +45,8 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=$flags
 export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS=$flags
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$compiler/aarch64-linux-android29-clang
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$compiler/x86_64-linux-android29-clang
+# Nobody can read a stack from a phone, and every update is a full download.
+export CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_PROFILE_RELEASE_LTO=thin
 
 (cd crates/rclinc-mobile && cargo tauri android build --apk --ci "${options[@]}" -- --locked)
 outputs=crates/rclinc-mobile/gen/android/app/build/outputs/apk/universal/release
