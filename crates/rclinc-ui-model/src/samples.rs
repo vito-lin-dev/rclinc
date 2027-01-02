@@ -368,6 +368,7 @@ impl Samples {
             "discovery",
             "camera",
             "background",
+            "asus",
             "notifications",
             "something new",
         ];
@@ -380,6 +381,7 @@ impl Samples {
                     "discovery",
                     "camera",
                     "background",
+                    "asus",
                     "notifications",
                 ],
             };
@@ -926,7 +928,7 @@ impl Samples {
             let settings = Self::after(settings, [keeps, notices]);
             all.push((format!("staying connected, notices {grant:?}"), settings));
         }
-        for clip in [Clip::Sendable, Clip::Private, Clip::Other] {
+        for clip in [Clip::Sendable, Clip::Image, Clip::Private, Clip::Other] {
             let phone = Phone {
                 clip: Some(clip),
                 ..Phone::default()
@@ -941,6 +943,9 @@ impl Samples {
             Outcome::Private,
             Outcome::Empty,
             Outcome::TooLarge,
+            Outcome::ImageTooLarge,
+            Outcome::ImagesOff,
+            Outcome::Canceled,
             Outcome::Other,
             Outcome::Paused,
             Outcome::ReceiveOnly,

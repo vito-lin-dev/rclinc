@@ -112,6 +112,7 @@ pub(super) fn text(text: Text) -> Option<[&'static str; 2]> {
             "The image is too large. It stays on this device.",
             "圖片太大，沒有傳送。",
         ],
+        Text::EntryElsewhere => ["Tap to get it", "按一下以取得"],
         Text::NoticeThisRemoved => ["This device was removed", "這台裝置被移除了"],
         Text::NoticeThisRemovedBody => [
             "Another of your devices removed this one. Nothing is shared any more.",

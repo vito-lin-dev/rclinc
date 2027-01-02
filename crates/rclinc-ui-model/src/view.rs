@@ -297,6 +297,8 @@ pub struct Tray {
     pub items: Vec<TrayItem>,
     /// What a phone shows instead, as long as it stays connected.
     pub notice: Option<Notice>,
+    /// Whether a phone gets images at once where the traffic may cost money.
+    pub fetch_on_metered: bool,
 }
 
 /// A notification of a phone. It never says what was copied (S34).

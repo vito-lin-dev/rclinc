@@ -54,6 +54,8 @@ pub enum Clip {
     Sendable,
     /// The app it is from wants nobody to keep it.
     Private,
+    /// An image. A small window sends it, because that can take a moment and lead to a question.
+    Image,
     /// Neither a text nor an image.
     Other,
 }
@@ -73,6 +75,12 @@ pub enum Outcome {
     Empty,
     /// It is larger than rclinc shares.
     TooLarge,
+    /// It is an image that is larger than rclinc shares.
+    ImageTooLarge,
+    /// The user does not share images.
+    ImagesOff,
+    /// The user has decided against it.
+    Canceled,
     /// Neither a text nor an image.
     Other,
     /// Nothing is shared at the moment.
@@ -105,6 +113,33 @@ pub fn receipt(language: Language, outcome: &Outcome) -> Receipt {
         title,
         body: body.unwrap_or_default().to_owned(),
         open: (*outcome == Outcome::NotSetUp).then(|| words.text(Text::SendStart).to_owned()),
+    }
+}
+
+/// What to ask about an image that is larger than rclinc shares.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Question {
+    /// What it is about.
+    pub title: String,
+    /// What can be done.
+    pub body: String,
+    /// On the button that sends a smaller copy.
+    pub yes: String,
+    /// On the one that sends nothing.
+    pub no: String,
+    /// At the box for not being asked again.
+    pub remember: String,
+}
+
+/// Asks what to do with an image that is too large.
+pub fn about_large_image(language: Language) -> Question {
+    let say = |text: Text| language.text(text).to_owned();
+    Question {
+        title: say(Text::LargeTitle),
+        body: say(Text::LargeBody),
+        yes: say(Text::LargeShrink),
+        no: say(Text::LargeRefuse),
+        remember: say(Text::LargeRemember),
     }
 }
 
@@ -145,6 +180,9 @@ impl Outcome {
             Self::Private => (Text::SendNothing, Some(Text::SendPrivate)),
             Self::Empty => (Text::SendNothing, Some(Text::SendEmpty)),
             Self::TooLarge => (Text::SendNothing, Some(Text::SendTooLarge)),
+            Self::ImageTooLarge => (Text::SendNothing, Some(Text::SendImageTooLarge)),
+            Self::ImagesOff => (Text::SendNothing, Some(Text::SendImagesOff)),
+            Self::Canceled => (Text::SendNothing, None),
             Self::Other => (Text::SendNothing, Some(Text::SendOther)),
             Self::Paused => (Text::SendNothing, Some(Text::SendPaused)),
             Self::ReceiveOnly => (Text::SendNothing, Some(Text::SendReceiveOnly)),
@@ -175,7 +213,7 @@ impl Model {
         let had_clip = self.phone.clip.is_some();
         self.phone = phone;
         self.explain_camera();
-        let is_new = !had_clip && self.phone.clip == Some(Clip::Sendable);
+        let is_new = !had_clip && self.has_something();
         match is_new && self.settings.send_on_open && self.can_send() {
             true => vec![Effect::SendClipboard],
             false => Vec::new(),
@@ -192,6 +230,10 @@ impl Model {
         effects
     }
 
+    fn has_something(&self) -> bool {
+        matches!(self.phone.clip, Some(Clip::Sendable | Clip::Image))
+    }
+
     fn can_send(&self) -> bool {
         let status = self.status.as_ref();
         status.is_some_and(|status| status.group == GroupReport::Member)
@@ -199,7 +241,7 @@ impl Model {
 
     /// The user wants to send what is in the clipboard.
     pub(crate) fn send_clipboard(&mut self) -> Vec<Effect> {
-        match self.can_send() && self.phone.clip == Some(Clip::Sendable) {
+        match self.can_send() && self.has_something() {
             true => vec![Effect::SendClipboard],
             false => Vec::new(),
         }
@@ -223,7 +265,7 @@ impl Model {
     pub(crate) fn about_clipboard(&self, blocks: &mut Vec<Block>) {
         let words = self.words();
         match self.phone.clip {
-            Some(Clip::Sendable) => {
+            Some(Clip::Sendable | Clip::Image) => {
                 blocks.push(Block::Hint {
                     text: Line::new(words.text(Text::ClipNew)),
                 });

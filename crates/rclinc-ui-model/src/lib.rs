@@ -25,11 +25,14 @@ pub use effect::{
     Purpose, Seen, Step, Surroundings, Tab,
 };
 pub use model::Model;
-pub use phone::{Clip, Grant, Outcome, Permit, Phone, Receipt, arrival, copied, receipt};
+pub use phone::{
+    Clip, Grant, Outcome, Permit, Phone, Question, Receipt, about_large_image, arrival, copied,
+    receipt,
+};
 pub use qr::Squares;
 pub use screens::blocked;
 pub use service::{Loss, Origin, Plan, Situation, decide};
-pub use settings::{Change, Settings, SettingsError};
+pub use settings::{Change, LargeImages, Settings, SettingsError};
 pub use text::{Language, Text, Trouble};
 pub use updates::Updates;
 pub use view::{

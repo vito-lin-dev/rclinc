@@ -17,6 +17,7 @@ use crate::{
     notes,
     phone::Permit,
     qr::halves,
+    settings::LargeImages,
     text::{Language, Text, Trouble},
     updates::Search,
     view::{Block, Button, Details, Icon, Item, Line, Mood, Picture, Style, Tray, TrayItem, View},
@@ -246,6 +247,7 @@ impl Model {
             icon,
             items,
             notice,
+            fetch_on_metered: self.settings.fetch_on_metered,
         }
     }
 
@@ -1266,6 +1268,8 @@ impl Model {
             "local_network" => (Text::CheckNearbyGood, Text::CheckNearbyBad),
             "discovery" => (Text::CheckSearchGood, Text::CheckSearchBad),
             "background" => (Text::CheckBackgroundGood, Text::CheckBackgroundBad),
+            // Nobody can find out how it is set, so there is only what to do.
+            "asus" => (Text::CheckAsus, Text::CheckAsus),
             "notifications" => (Text::CheckNoticesGood, Text::CheckNoticesBad),
             "camera" => (Text::CheckCameraGood, Text::CheckCameraBad),
             "firewall" => (Text::CheckFirewallGood, Text::CheckFirewallBad),
@@ -1400,6 +1404,27 @@ impl Model {
             settings.images,
             Action::SetImages(!settings.images),
         ));
+        if self.is_phone() && settings.images {
+            blocks.push(switch(
+                Text::SettingsMetered,
+                Text::SettingsMeteredHint,
+                settings.fetch_on_metered,
+                Action::SetFetchOnMetered(!settings.fetch_on_metered),
+            ));
+            let ways = [
+                (LargeImages::Ask, Text::LargeAsk),
+                (LargeImages::Shrink, Text::LargeShrink),
+                (LargeImages::Refuse, Text::LargeRefuse),
+            ];
+            let ways = ways.map(|(way, text)| {
+                let action = Action::SetLargeImages(way);
+                choice(self.say_text(text), action, way == settings.large_images)
+            });
+            blocks.push(Block::Choice {
+                label: line(self.say_text(Text::SettingsLarge)),
+                options: ways.into(),
+            });
+        }
         let directions = [
             (Direction::Both, Text::DirectionBoth),
             (Direction::SendOnly, Text::DirectionSend),

@@ -29,6 +29,34 @@ pub struct Settings {
     pub keep_connected: bool,
     /// Whether opening the app on a phone sends what is in the clipboard.
     pub send_on_open: bool,
+    /// Whether a phone also gets images at once where the traffic may cost money.
+    pub fetch_on_metered: bool,
+    /// What a phone does with images that are larger than rclinc shares.
+    pub large_images: LargeImages,
+}
+
+/// See [`Settings::large_images`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LargeImages {
+    /// The user is asked each time.
+    #[default]
+    Ask,
+    /// A smaller copy is sent.
+    Shrink,
+    /// Nothing is sent.
+    Refuse,
+}
+
+impl LargeImages {
+    /// How it is written in the file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Shrink => "shrink",
+            Self::Refuse => "refuse",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -43,6 +71,8 @@ impl Default for Settings {
             check_updates: true,
             keep_connected: false,
             send_on_open: false,
+            fetch_on_metered: false,
+            large_images: LargeImages::Ask,
         }
     }
 }
@@ -68,6 +98,10 @@ pub enum Change {
     KeepConnected(bool),
     /// See [`Settings::send_on_open`].
     SendOnOpen(bool),
+    /// See [`Settings::fetch_on_metered`].
+    FetchOnMetered(bool),
+    /// See [`Settings::large_images`].
+    LargeImages(LargeImages),
 }
 
 impl Change {
@@ -78,7 +112,9 @@ impl Change {
             | Self::HidePreviews(_)
             | Self::CheckUpdates(_)
             | Self::KeepConnected(_)
-            | Self::SendOnOpen(_) => false,
+            | Self::SendOnOpen(_)
+            | Self::FetchOnMetered(_)
+            | Self::LargeImages(_) => false,
             Self::Notify(_) | Self::Images(_) | Self::Direction(_) | Self::LocalOnly(_) => true,
         }
     }
@@ -145,6 +181,12 @@ impl Settings {
             check_updates: switch("gui", "check_updates", true)?,
             keep_connected: switch("mobile", "keep_connected", false)?,
             send_on_open: switch("mobile", "send_on_open", false)?,
+            fetch_on_metered: switch("mobile", "fetch_on_metered", false)?,
+            large_images: match word("mobile", "large_images") {
+                Some("shrink") => LargeImages::Shrink,
+                Some("refuse") => LargeImages::Refuse,
+                _ => LargeImages::Ask,
+            },
         })
     }
 
@@ -175,6 +217,12 @@ impl Settings {
             }
             Change::SendOnOpen(on) => {
                 section(&mut document, "mobile")?.insert("send_on_open", value(on));
+            }
+            Change::FetchOnMetered(on) => {
+                section(&mut document, "mobile")?.insert("fetch_on_metered", value(on));
+            }
+            Change::LargeImages(what) => {
+                section(&mut document, "mobile")?.insert("large_images", value(what.name()));
             }
             Change::Notify(on) => {
                 section(&mut document, "notify")?.insert("enabled", value(on));
@@ -242,6 +290,8 @@ mod tests {
             Change::CheckUpdates(false),
             Change::KeepConnected(true),
             Change::SendOnOpen(true),
+            Change::FetchOnMetered(true),
+            Change::LargeImages(LargeImages::Shrink),
         ] {
             text = Settings::change(&text, change).unwrap();
         }
@@ -255,6 +305,8 @@ mod tests {
             check_updates: false,
             keep_connected: true,
             send_on_open: true,
+            fetch_on_metered: true,
+            large_images: LargeImages::Shrink,
         };
         assert_eq!(Settings::read(&text).unwrap(), expected);
         assert!(text.starts_with("# mine\n[discovery]\nmdns = false # keep\n"));
@@ -268,6 +320,8 @@ mod tests {
             Change::CheckUpdates(true),
             Change::KeepConnected(false),
             Change::SendOnOpen(false),
+            Change::FetchOnMetered(false),
+            Change::LargeImages(LargeImages::Ask),
         ] {
             text = Settings::change(&text, change).unwrap();
         }

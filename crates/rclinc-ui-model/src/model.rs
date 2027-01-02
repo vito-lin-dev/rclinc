@@ -1115,6 +1115,10 @@ impl Model {
             Action::OpenSystem => return vec![Effect::OpenSystem],
             Action::SendClipboard => return self.send_clipboard(),
             Action::SetSendOnOpen(on) => return vec![Effect::Save(Change::SendOnOpen(on))],
+            Action::SetFetchOnMetered(on) => {
+                return vec![Effect::Save(Change::FetchOnMetered(on))];
+            }
+            Action::SetLargeImages(what) => return vec![Effect::Save(Change::LargeImages(what))],
             Action::SetKeep(on) => return self.set_keep(on),
 
             // Nothing goes on running.

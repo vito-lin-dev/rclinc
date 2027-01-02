@@ -411,6 +411,23 @@ pub(super) fn text(text: Text) -> &'static str {
             "The app where you copied this marked it as private, so rclinc does not send it."
         }
         Text::SendEmpty => "There is nothing to send.",
+        Text::SettingsMetered => "Get images over mobile data",
+        Text::SettingsMeteredHint => {
+            "When this is off and the network may cost money, images wait until you tap them. Texts always come at once."
+        }
+        Text::SettingsLarge => "Images that are too large",
+        Text::LargeAsk => "Ask",
+        Text::LargeShrink => "Send a smaller copy",
+        Text::LargeRefuse => "Do not send",
+        Text::LargeTitle => "This image is too large",
+        Text::LargeBody => {
+            "rclinc can share images of up to 16 MB, and photos become larger when they are prepared for other devices. It can send a smaller copy. The image on this device stays as it is."
+        }
+        Text::LargeRemember => "Remember this",
+        Text::SendImageTooLarge => {
+            "The image is too large. In the settings of rclinc, you can choose to send a smaller copy."
+        }
+        Text::SendImagesOff => "Sharing images is turned off in the settings of rclinc.",
         Text::SendTooLarge => "It is too large for rclinc.",
         Text::SendOther => "rclinc can only send texts and images.",
         Text::SendPaused => "You have paused rclinc. Open it to go on.",
@@ -434,6 +451,9 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckBackgroundBad => {
             "Android may end the connection of rclinc while you use other apps. Open the system settings of rclinc, choose \"Battery\", and allow use in the background."
+        }
+        Text::CheckAsus => {
+            "This is a phone from ASUS. So that rclinc stays connected, open the system settings, choose \"Battery\", then \"Auto-start Manager\", and allow rclinc. If \"Detect battery-draining apps\" is on there, it may also stop rclinc."
         }
         Text::CheckNoticesGood => "Android shows the notifications of rclinc.",
         Text::CheckNoticesBad => "Android does not show the notifications of rclinc.",

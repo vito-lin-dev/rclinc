@@ -345,6 +345,21 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::SendNothing => "沒有傳送任何內容。",
         Text::SendPrivate => "你複製的內容被來源 app 標記為私密，所以 rclinc 不會傳送。",
         Text::SendEmpty => "沒有可以傳送的內容。",
+        Text::SettingsMetered => "使用行動網路時也取得圖片",
+        Text::SettingsMeteredHint => {
+            "關閉時，在可能要付費的網路上，圖片會等你按一下才取得。文字一律立即收到。"
+        }
+        Text::SettingsLarge => "太大的圖片",
+        Text::LargeAsk => "每次詢問",
+        Text::LargeShrink => "縮小後傳送",
+        Text::LargeRefuse => "不要傳送",
+        Text::LargeTitle => "這張圖片太大",
+        Text::LargeBody => {
+            "rclinc 能傳送的圖片最大是 16 MB，而照片轉成其他裝置都能用的格式後會變大。可以改為傳送縮小的版本，這台裝置上的圖片不會改變。"
+        }
+        Text::LargeRemember => "記住我的選擇",
+        Text::SendImageTooLarge => "圖片太大。可以在 rclinc 的設定中選擇傳送縮小的版本。",
+        Text::SendImagesOff => "rclinc 的設定中已關閉圖片的分享。",
         Text::SendTooLarge => "內容太大，rclinc 無法傳送。",
         Text::SendOther => "rclinc 只能傳送文字與圖片。",
         Text::SendPaused => "你已暫停 rclinc。請開啟 rclinc 來繼續。",
@@ -360,6 +375,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckBackgroundGood => "使用其他 app 時，rclinc 可以照你的設定運作。",
         Text::CheckBackgroundBad => {
             "使用其他 app 時，Android 可能會中斷 rclinc 的連線。請開啟 rclinc 的系統設定，選「電池」，允許在背景使用。"
+        }
+        Text::CheckAsus => {
+            "這是華碩的手機。要讓 rclinc 保持連線，請開啟系統的「設定」，依序選「電池」、「自啟動管理」，然後允許 rclinc。如果那裡開啟了「偵測異常耗電的應用程式」，它也可能停止 rclinc。"
         }
         Text::CheckNoticesGood => "Android 會顯示 rclinc 的通知。",
         Text::CheckNoticesBad => "Android 不會顯示 rclinc 的通知。",

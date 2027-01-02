@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     phone::{Outcome, Permit, Phone},
     service::Loss,
-    settings::{Change, Settings},
+    settings::{Change, LargeImages, Settings},
     text::{Language, Trouble},
     updates::Updates,
 };
@@ -115,6 +115,10 @@ pub enum Action {
     SetKeep(bool),
     /// Send what is in the clipboard when the app is opened.
     SetSendOnOpen(bool),
+    /// Get images at once where the traffic may cost money, or only on request.
+    SetFetchOnMetered(bool),
+    /// Decide what happens with images that are too large.
+    SetLargeImages(LargeImages),
     /// Look for a new version now.
     CheckUpdate,
     /// Say nothing more about the new version there is.
