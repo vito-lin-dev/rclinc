@@ -19,13 +19,13 @@ use rclinc_core::{
 
 use crate::{
     effect::{
-        Action, CheckReport, Effect, Extension, Failure, Fields, Input, Owner, Page, Purpose, Seen,
-        Step, Surroundings, Tab,
+        Action, CheckReport, Effect, Extension, Failure, Fields, Input, Owner, Page, Platform,
+        Purpose, Seen, Step, Surroundings, Tab,
     },
     notes,
     service::{Loss, Origin, Plan, Situation, decide},
     settings::{Change, Settings},
-    text::{Language, Text, Trouble},
+    text::{Language, Text, Trouble, Words},
     updates::Search,
 };
 
@@ -212,6 +212,20 @@ impl Model {
         self.settings.language.unwrap_or(self.around.language)
     }
 
+    /// The words for this kind of device in that language.
+    pub(crate) fn words(&self) -> Words {
+        Words {
+            language: self.language(),
+            on_phone: self.is_phone(),
+        }
+    }
+
+    /// Whether this is a phone or a tablet. There, the background service is a part of the app,
+    /// nobody logs in, and there is no icon with a menu.
+    pub(crate) fn is_phone(&self) -> bool {
+        self.around.platform == Platform::Android
+    }
+
     /// What is in the window.
     pub fn page(&self) -> &Page {
         &self.page
@@ -333,7 +347,7 @@ impl Model {
         let copy = self.copies.iter().find(|copy| copy.hash == hash);
         match copy.and_then(|copy| copy.image).map(|image| image.state) {
             Some(ImageState::Here) => {
-                self.say(self.language().text(Text::EntryCopied).to_owned(), now);
+                self.say(self.words().text(Text::EntryCopied).to_owned(), now);
             }
             Some(ImageState::Fetching { .. }) => self.fetching = Some(hash),
             Some(ImageState::Available | ImageState::Unavailable) => {
@@ -414,7 +428,7 @@ impl Model {
                         if self.page == Page::Replacing {
                             self.go_back();
                         }
-                        self.say(self.language().text(Text::ReplaceDone).to_owned(), now);
+                        self.say(self.words().text(Text::ReplaceDone).to_owned(), now);
                     }
                     Err(Failure { trouble, details }) => self.fail(trouble, details),
                 }
@@ -458,7 +472,7 @@ impl Model {
                 let Some(count) = self.limiter.summary(now) else {
                     return effects;
                 };
-                let (title, body) = notes::summary(self.language(), count);
+                let (title, body) = notes::summary(self.words(), count);
                 let event = self
                     .next_event
                     .saturating_sub(u64::try_from(count).unwrap_or(0));
@@ -650,11 +664,11 @@ impl Model {
             }
             (Purpose::Copy, Response::Fetching { hash, .. }) => {
                 self.fetching = Some(hash);
-                let text = self.language().text(Text::EntryComing);
+                let text = self.words().text(Text::EntryComing);
                 self.say(text.to_owned(), now);
             }
             (Purpose::Copy, _) => {
-                let text = self.language().text(Text::EntryCopied);
+                let text = self.words().text(Text::EntryCopied);
                 self.say(text.to_owned(), now);
             }
             (Purpose::Found, _) => {
@@ -691,7 +705,7 @@ impl Model {
             (Purpose::Remove(device), _) => {
                 self.busy = None;
                 let name = self.name_of(device).unwrap_or_else(|| device.short());
-                let text = self.language().fill(Text::RemoveDone, &[("name", &name)]);
+                let text = self.words().fill(Text::RemoveDone, &[("name", &name)]);
                 self.say(text, now);
                 self.page = Page::Tab(Tab::Devices);
             }
@@ -700,7 +714,7 @@ impl Model {
                 if self.page == Page::Clearing {
                     self.go_back();
                 }
-                self.say(self.language().text(Text::ClearDone).to_owned(), now);
+                self.say(self.words().text(Text::ClearDone).to_owned(), now);
             }
             // Whatever has changed is announced as well.
             _ => {}
@@ -771,7 +785,7 @@ impl Model {
         let mut effects = Vec::new();
         for (number, kind) in new {
             self.next_event = number + 1;
-            let note = notes::notification(self.language(), &kind, own);
+            let note = notes::notification(self.words(), &kind, own);
             let Some((title, body)) = note.filter(|_| self.settings.notify) else {
                 continue;
             };
@@ -801,9 +815,9 @@ impl Model {
     fn after_devices(&self) -> Page {
         match self.owner() {
             _ if !self.in_setup => Page::Tab(Tab::Devices),
-            Owner::Interface => Page::Setup(Step::Login),
+            Owner::Interface if !self.is_phone() => Page::Setup(Step::Login),
             // Whoever runs it has decided when it starts.
-            Owner::System | Owner::Other => self.last_step(),
+            _ => self.last_step(),
         }
     }
 

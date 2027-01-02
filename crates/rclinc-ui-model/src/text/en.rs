@@ -44,6 +44,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::QuestionsLinux => {
             "If this computer uses a firewall, it may have to let rclinc through before your devices find each other."
         }
+        Text::QuestionsAndroid => {
+            "Android may ask whether rclinc may find devices nearby and show notifications. rclinc explains the reason before each question. Without permission, your devices can still connect over the internet."
+        }
         Text::WelcomeBegin => "Set up rclinc",
         Text::NameTitle => "Name this computer",
         Text::NameLabel => "Name of this computer",
@@ -85,6 +88,9 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::DoneLinux => {
             "If your desktop shows icons of running apps, you find that of rclinc there. If not, open rclinc from the list of apps again whenever you need this window."
+        }
+        Text::DoneAndroid => {
+            "As long as rclinc is open, what you copy on your other devices can be pasted here. Android does not let any app notice what you copy, so sending from here always takes a tap."
         }
         Text::DoneStart => "Start using rclinc",
         // Adding a device

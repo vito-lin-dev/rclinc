@@ -2,6 +2,7 @@
 
 mod en;
 mod names;
+mod phone;
 mod zh_hant;
 
 use serde::{Deserialize, Serialize};
@@ -63,16 +64,7 @@ impl Language {
 
     /// Puts `values` where the text has their names in braces.
     pub fn fill(self, text: Text, values: &[(&str, &str)]) -> String {
-        let mut rest = self.text(text);
-        let mut result = String::new();
-        // In one go, so that a value with braces is never filled itself.
-        while let Some((before, name, after)) = placeholder(rest) {
-            result.push_str(before);
-            let value = values.iter().find(|(known, _)| *known == name);
-            result.push_str(value.map_or("", |(_, value)| value));
-            rest = after;
-        }
-        result + rest
+        fill(self.text(text), values)
     }
 
     /// What happened, why, and what to do about it.
@@ -82,6 +74,54 @@ impl Language {
             Self::Chinese => zh_hant::trouble(trouble),
         }
     }
+}
+
+/// A language, and the kind of device that the texts are about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Words {
+    pub(crate) language: Language,
+    pub(crate) on_phone: bool,
+}
+
+impl Words {
+    fn choose<T>(self, [english, chinese]: [T; 2]) -> T {
+        match self.language {
+            Language::English => english,
+            Language::Chinese => chinese,
+        }
+    }
+
+    /// See [`Language::text`].
+    pub(crate) fn text(self, text: Text) -> &'static str {
+        let own = phone::text(text).filter(|_| self.on_phone);
+        own.map_or_else(|| self.language.text(text), |texts| self.choose(texts))
+    }
+
+    /// See [`Language::fill`].
+    pub(crate) fn fill(self, text: Text, values: &[(&str, &str)]) -> String {
+        fill(self.text(text), values)
+    }
+
+    /// See [`Language::trouble`].
+    pub(crate) fn trouble(self, trouble: Trouble) -> [&'static str; 3] {
+        let own = phone::trouble(trouble).filter(|_| self.on_phone);
+        own.map_or_else(
+            || self.language.trouble(trouble),
+            |texts| self.choose(texts),
+        )
+    }
+}
+
+fn fill(mut rest: &str, values: &[(&str, &str)]) -> String {
+    let mut result = String::new();
+    // In one go, so that a value with braces is never filled itself.
+    while let Some((before, name, after)) = placeholder(rest) {
+        result.push_str(before);
+        let value = values.iter().find(|(known, _)| *known == name);
+        result.push_str(value.map_or("", |(_, value)| value));
+        rest = after;
+    }
+    result + rest
 }
 
 /// Finds the first `{name}` and returns it with what is before and after it.
@@ -116,7 +156,53 @@ mod tests {
             let parts = language.trouble(*trouble).into_iter();
             parts.map(move |part| (format!("{trouble:?}"), part))
         });
-        texts.chain(troubles).collect()
+        let texts = texts.chain(troubles);
+        // Those for phones have to keep to the same rules.
+        let phone = Words {
+            language,
+            on_phone: true,
+        };
+        let own = Text::ALL
+            .iter()
+            .filter(|text| phone::text(**text).is_some());
+        let own = own.map(|text| (format!("{text:?} on a phone"), phone.text(*text)));
+        let troubles = Trouble::ALL.iter();
+        let own_troubles = troubles.filter(|trouble| phone::trouble(**trouble).is_some());
+        let own_troubles = own_troubles.flat_map(|trouble| {
+            let parts = phone.trouble(*trouble).into_iter();
+            parts.map(move |part| (format!("{trouble:?} on a phone"), part))
+        });
+        texts.chain(own).chain(own_troubles).collect()
+    }
+
+    /// What is filled in has to be the same as well.
+    #[test]
+    fn a_phone_has_its_own_words_only_where_they_differ() {
+        for language in BOTH {
+            let phone = Words {
+                language,
+                on_phone: true,
+            };
+            for text in Text::ALL {
+                let (own, common) = (phone.text(*text), language.text(*text));
+                assert_eq!(placeholders(own), placeholders(common), "{text:?}");
+            }
+            let computer = Words {
+                language,
+                on_phone: false,
+            };
+            assert_eq!(
+                computer.text(Text::NameTitle),
+                language.text(Text::NameTitle)
+            );
+            assert_ne!(phone.text(Text::NameTitle), language.text(Text::NameTitle));
+            for trouble in Trouble::ALL {
+                let [what, why, fix] = phone.trouble(*trouble);
+                assert!(!what.ends_with(['.', '。']), "{what}");
+                assert!(why.ends_with(['.', '。']), "{why}");
+                assert!(fix.ends_with(['.', '。']), "{fix}");
+            }
+        }
     }
 
     #[test]

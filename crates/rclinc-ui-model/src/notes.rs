@@ -3,7 +3,7 @@
 use rclinc_client::{DeviceLabel, EventKind};
 use rclinc_core::{DeviceId, VersionGap};
 
-use crate::text::{Language, Text};
+use crate::text::{Text, Words};
 
 /// A device as people can recognise it. Its name is only a claim, so the beginning of the id
 /// is always there.
@@ -19,10 +19,10 @@ fn label(label: &DeviceLabel) -> String {
 }
 
 /// One sentence about an event.
-pub(crate) fn event(language: Language, kind: &EventKind) -> String {
-    let about = |text, device: &DeviceLabel| language.fill(text, &[("device", &label(device))]);
+pub(crate) fn event(words: Words, kind: &EventKind) -> String {
+    let about = |text, device: &DeviceLabel| words.fill(text, &[("device", &label(device))]);
     let both = |text, device: &DeviceLabel, by: &DeviceLabel| {
-        language.fill(text, &[("device", &label(device)), ("by", &label(by))])
+        words.fill(text, &[("device", &label(device)), ("by", &label(by))])
     };
     match kind {
         EventKind::DeviceJoined {
@@ -34,8 +34,8 @@ pub(crate) fn event(language: Language, kind: &EventKind) -> String {
             device, introducer, ..
         } => both(Text::EventAdded, device, introducer),
         EventKind::DeviceRevoked { device, issuer } => both(Text::EventRemoved, device, issuer),
-        EventKind::ThisDeviceJoined => language.text(Text::EventThisAdded).to_owned(),
-        EventKind::ThisDeviceRevoked => language.text(Text::EventThisRemoved).to_owned(),
+        EventKind::ThisDeviceJoined => words.text(Text::EventThisAdded).to_owned(),
+        EventKind::ThisDeviceRevoked => words.text(Text::EventThisRemoved).to_owned(),
         EventKind::StrangerRefused { device } => about(Text::EventStranger, device),
         EventKind::PairingFailed {
             device,
@@ -51,9 +51,9 @@ pub(crate) fn event(language: Language, kind: &EventKind) -> String {
         } => about(Text::EventNewerVersion, device),
         EventKind::OtherVersion { device, .. } => about(Text::EventOtherVersion, device),
         EventKind::Misbehaved { device } => about(Text::EventMisbehaved, device),
-        EventKind::ClockExhausted => language.text(Text::EventExhausted).to_owned(),
-        EventKind::ImageTooLarge => language.text(Text::EventLargeImage).to_owned(),
-        EventKind::ImageUnavailable => language.text(Text::EventNoImage).to_owned(),
+        EventKind::ClockExhausted => words.text(Text::EventExhausted).to_owned(),
+        EventKind::ImageTooLarge => words.text(Text::EventLargeImage).to_owned(),
+        EventKind::ImageUnavailable => words.text(Text::EventNoImage).to_owned(),
     }
 }
 
@@ -63,7 +63,7 @@ pub(crate) fn event(language: Language, kind: &EventKind) -> String {
 /// Refused connections are left out on purpose: any stranger on the same network could
 /// cause as many as it likes.
 pub(crate) fn notification(
-    language: Language,
+    words: Words,
     kind: &EventKind,
     own: Option<DeviceId>,
 ) -> Option<(String, String)> {
@@ -77,8 +77,8 @@ pub(crate) fn notification(
         EventKind::DeviceJoined { .. } => Text::NoticeAdded,
         EventKind::DeviceRevoked { .. } => Text::NoticeRemoved,
         EventKind::ThisDeviceRevoked => {
-            let body = language.text(Text::NoticeThisRemovedBody).to_owned();
-            return Some((language.text(Text::NoticeThisRemoved).to_owned(), body));
+            let body = words.text(Text::NoticeThisRemovedBody).to_owned();
+            return Some((words.text(Text::NoticeThisRemoved).to_owned(), body));
         }
         EventKind::PairingFailed { .. } => Text::NoticePairingFailed,
         // It happens again with every attempt to connect.
@@ -87,14 +87,14 @@ pub(crate) fn notification(
         } => Text::NoticeOtherVersion,
         _ => return None,
     };
-    Some((language.text(title).to_owned(), event(language, kind)))
+    Some((words.text(title).to_owned(), event(words, kind)))
 }
 
 /// Title and text of the one notification for all that were held back.
-pub(crate) fn summary(language: Language, count: usize) -> (String, String) {
+pub(crate) fn summary(words: Words, count: usize) -> (String, String) {
     let body = match count {
-        1 => language.text(Text::NoticeMoreOne).to_owned(),
-        _ => language.fill(Text::NoticeMoreMany, &[("count", &count.to_string())]),
+        1 => words.text(Text::NoticeMoreOne).to_owned(),
+        _ => words.fill(Text::NoticeMoreMany, &[("count", &count.to_string())]),
     };
-    (language.text(Text::NoticeMore).to_owned(), body)
+    (words.text(Text::NoticeMore).to_owned(), body)
 }

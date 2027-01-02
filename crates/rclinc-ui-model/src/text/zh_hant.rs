@@ -44,6 +44,9 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::QuestionsLinux => {
             "如果這台電腦有開啟防火牆，可能要先允許 rclinc 通過，你的裝置才找得到彼此。"
         }
+        Text::QuestionsAndroid => {
+            "Android 可能會詢問是否允許 rclinc 尋找附近的裝置，以及是否允許顯示通知。每次詢問之前，rclinc 都會先說明原因。沒有允許時，你的裝置仍然可以透過網際網路連線。"
+        }
         Text::WelcomeBegin => "開始設定",
         Text::NameTitle => "為這台電腦取名",
         Text::NameLabel => "這台電腦的名稱",
@@ -81,6 +84,9 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::DoneLinux => {
             "如果你的桌面會顯示執行中程式的圖示，可以在那裡找到 rclinc。沒有的話，需要這個視窗時，從應用程式清單再次開啟 rclinc 即可。"
+        }
+        Text::DoneAndroid => {
+            "rclinc 開啟時，你在其他裝置複製的內容可以直接在這裡貼上。Android 不允許應用程式得知你複製了什麼，所以從這裡傳送時，需要你按一下。"
         }
         Text::DoneStart => "開始使用",
         // Adding a device

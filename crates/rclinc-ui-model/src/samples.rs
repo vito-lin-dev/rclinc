@@ -74,6 +74,23 @@ const BY_INTERFACE: Seen = Seen {
     own: true,
 };
 
+/// What only happens if the background service is another program than the interface, or if
+/// there is a window to close.
+const ONLY_COMPUTERS: [&str; 12] = [
+    "setup Login",
+    "setup login working",
+    "setup LoginFailed",
+    "setup WrongPlace",
+    "service older",
+    "service newer",
+    "service foreign",
+    "checked other copy",
+    "old extension",
+    "closing",
+    "quitting",
+    "quitting own",
+];
+
 /// The program of this app.
 const OWN_PROGRAM: &str = "/opt/rclinc";
 
@@ -89,7 +106,23 @@ fn by_system(program: &str) -> Seen {
     }
 }
 
+/// How the background service of a phone is run: as a part of the app, which the system can
+/// neither install nor start at login.
+const IN_APP: Seen = BY_INTERFACE;
+
 impl Samples {
+    fn is_phone(&self) -> bool {
+        self.platform == Platform::Android
+    }
+
+    /// How the background service is run if everything is as usual.
+    fn usually(&self) -> Seen {
+        match self.is_phone() {
+            true => IN_APP,
+            false => by_system(OWN_PROGRAM),
+        }
+    }
+
     /// What the interface knows about the computer.
     pub fn surroundings(&self) -> Surroundings {
         Surroundings {
@@ -314,7 +347,7 @@ impl Samples {
         }
     }
 
-    /// The findings of `rclinc doctor`, one of each kind and all as good as `level`.
+    /// The findings of `rclinc doctor`, one of each kind there is and all as good as `level`.
     pub fn report(&self, level: &str) -> CheckReport {
         let kinds = [
             "version",
@@ -332,7 +365,11 @@ impl Samples {
             "clock",
             "something new",
         ];
-        let checks = kinds.into_iter().map(|kind| Check {
+        // The rest is about the two programs of a computer.
+        let is_there = |kind: &&str| {
+            !self.is_phone() || !["version", "control", "extension", "firewall"].contains(kind)
+        };
+        let checks = kinds.into_iter().filter(is_there).map(|kind| Check {
             check: kind.to_owned(),
             level: level.to_owned(),
             text: self.reason.clone(),
@@ -391,7 +428,7 @@ impl Samples {
     fn with(&self, change: impl FnOnce(&mut StatusReport)) -> Model {
         let mut status = self.status();
         change(&mut status);
-        self.connected(status, by_system(OWN_PROGRAM))
+        self.connected(status, self.usually())
     }
 
     fn setups(&self, all: &mut Vec<(String, Model)>) {
@@ -491,7 +528,7 @@ impl Samples {
 
     fn states(&self, all: &mut Vec<(String, Model)>) {
         all.push(("starting".into(), self.start()));
-        let loss = |loss| Input::NoConnection(loss, by_system(OWN_PROGRAM));
+        let loss = |loss| Input::NoConnection(loss, self.usually());
         for (name, input) in [
             ("older", loss(Loss::Older)),
             ("newer", loss(Loss::Newer)),
@@ -585,7 +622,9 @@ impl Samples {
         all.push(("nothing found".into(), Self::after(model.clone(), [search])));
         all.push(("hidden".into(), self.hidden()));
         self.with_images(&model, all);
-        self.with_extension(all);
+        if !self.is_phone() {
+            self.with_extension(all);
+        }
 
         for tab in [Tab::Devices, Tab::Check, Tab::Settings] {
             let model = Self::acting(model.clone(), [Action::Go(tab)]);
@@ -637,7 +676,9 @@ impl Samples {
             let model = Self::after(checking.clone(), inputs);
             all.push((format!("lookup {name}"), model));
         }
-        self.other_copies(all);
+        if !self.is_phone() {
+            self.other_copies(all);
+        }
 
         let devices = Response::Peers(self.devices_of_other_versions());
         let versions = Input::Answered(Purpose::Refresh, Ok(devices));
@@ -893,7 +934,7 @@ impl Samples {
             local,
             Input::Connected {
                 events: 100,
-                seen: by_system(OWN_PROGRAM),
+                seen: self.usually(),
             },
             Input::Answered(Purpose::Refresh, Ok(status)),
         ];
@@ -941,7 +982,7 @@ impl Samples {
             };
             Input::Answered(Purpose::Refresh, Ok(Response::Status(Box::new(status))))
         };
-        let seen = by_system(OWN_PROGRAM);
+        let seen = self.usually();
         let started = [
             Input::StartedOver(Ok(())),
             Input::Connected { events: 0, seen },
@@ -1079,13 +1120,17 @@ impl Samples {
         Self::after(self.with(|_| {}), [saved, copies])
     }
 
-    /// Every page in every state, with a name that says which one it is.
+    /// Every page in every state that there is on this kind of system, with a name that says
+    /// which one it is.
     pub fn all(&self) -> Vec<(String, Model)> {
         let mut all = Vec::new();
         self.states(&mut all);
         self.setups(&mut all);
         self.adding(&mut all);
         self.tabs(&mut all);
+        if self.is_phone() {
+            all.retain(|(name, _)| !ONLY_COMPUTERS.contains(&name.as_str()));
+        }
         all
     }
 }

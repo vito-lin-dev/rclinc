@@ -143,9 +143,9 @@ impl Model {
         }
         effects.push(self.remember_updates());
         if !is_wanted && self.settings.notify {
-            let title = self.language().text(Text::NoticeUpdate).to_owned();
+            let title = self.words().text(Text::NoticeUpdate).to_owned();
             let version = [("version", &*new.to_string())];
-            let body = self.language().fill(Text::NoticeUpdateBody, &version);
+            let body = self.words().fill(Text::NoticeUpdateBody, &version);
             // It is about no event of the background service, which goes on with the next one
             // if this cannot be shown.
             effects.extend(self.notify(title, body, self.next_event));

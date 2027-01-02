@@ -47,6 +47,7 @@ names! {
         QuestionsMac,
         QuestionsWindows,
         QuestionsLinux,
+        QuestionsAndroid,
         WelcomeBegin,
         NameTitle,
         NameLabel,
@@ -73,6 +74,7 @@ names! {
         DoneMac,
         DoneWindows,
         DoneLinux,
+        DoneAndroid,
         DoneStart,
         // Adding a device
         AddTitle,

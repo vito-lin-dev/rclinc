@@ -448,6 +448,8 @@ pub enum Platform {
     Windows,
     /// Linux and similar systems.
     Linux,
+    /// A phone or a tablet with Android.
+    Android,
 }
 
 /// What does not change while the interface is running.

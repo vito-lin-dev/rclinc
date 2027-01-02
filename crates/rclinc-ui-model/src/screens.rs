@@ -111,7 +111,7 @@ struct Sentence {
 
 impl Model {
     fn say_text(&self, text: Text) -> &'static str {
-        self.language().text(text)
+        self.words().text(text)
     }
 
     /// What is in the window now.
@@ -256,7 +256,7 @@ impl Model {
         };
         let trouble = |trouble| Sentence {
             mood: Mood::Bad,
-            text: self.language().trouble(trouble)[0].to_owned(),
+            text: self.words().trouble(trouble)[0].to_owned(),
             hint: None,
         };
         let status = match (&self.link, &self.status) {
@@ -292,9 +292,7 @@ impl Model {
                     let time = self.minutes(Duration::from_millis(left));
                     Sentence {
                         mood: Mood::Paused,
-                        text: self
-                            .language()
-                            .fill(Text::StatePausedFor, &[("time", &time)]),
+                        text: self.words().fill(Text::StatePausedFor, &[("time", &time)]),
                         hint,
                     }
                 }
@@ -314,7 +312,7 @@ impl Model {
             count => Sentence {
                 mood: Mood::Good,
                 text: self
-                    .language()
+                    .words()
                     .fill(Text::StateMany, &[("count", &count.to_string())]),
                 hint: one_way,
             },
@@ -328,7 +326,7 @@ impl Model {
         match (hours, minutes) {
             (0, 1) => self.say_text(Text::MinuteOne).to_owned(),
             (0, _) => self.count(Text::Minutes, minutes),
-            _ => self.language().fill(
+            _ => self.words().fill(
                 Text::Hours,
                 &[
                     ("hours", &hours.to_string()),
@@ -339,12 +337,12 @@ impl Model {
     }
 
     fn count(&self, text: Text, count: u64) -> String {
-        self.language().fill(text, &[("count", &count.to_string())])
+        self.words().fill(text, &[("count", &count.to_string())])
     }
 
     /// Three sentences and the buttons that help.
     fn problem_block(&self, problem: &Problem) -> Block {
-        let [what, why, fix] = self.language().trouble(problem.trouble);
+        let [what, why, fix] = self.words().trouble(problem.trouble);
         let is_moving = self.page == Page::Moving;
         let buttons = match problem.trouble {
             Trouble::ServiceStopped | Trouble::ServiceForeign => {
@@ -451,7 +449,7 @@ impl Model {
         let version = self.new_version()?.to_string();
         let title = [("version", version.as_str())];
         Some(Block::Notice {
-            title: line(self.language().fill(Text::UpdateNew, &title)),
+            title: line(self.words().fill(Text::UpdateNew, &title)),
             lines: vec![line(self.say_text(Text::UpdateHow))],
             buttons: vec![
                 button(self.say_text(Text::UpdateSkip), Action::SkipUpdate),
@@ -621,14 +619,14 @@ impl Model {
 
     fn image_title(&self, image: ImageReport) -> String {
         let (width, height) = (image.width.to_string(), image.height.to_string());
-        self.language()
+        self.words()
             .fill(Text::EntryImage, &[("width", &width), ("height", &height)])
     }
 
     /// Where a copy comes from, and its size.
     fn detail(&self, copy: &HistoryReport) -> String {
         let size = self.size(copy.length);
-        self.language().fill(
+        self.words().fill(
             Text::EntryDetail,
             &[("device", &copy.origin), ("size", &size)],
         )
@@ -640,7 +638,7 @@ impl Model {
             ImageState::Here => None,
             ImageState::Fetching { percent } => {
                 let percent = [("percent", &*percent.to_string())];
-                Some(self.language().fill(Text::EntryArriving, &percent))
+                Some(self.words().fill(Text::EntryArriving, &percent))
             }
             ImageState::Available => Some(self.say_text(Text::EntryElsewhere).to_owned()),
             ImageState::Unavailable => Some(self.say_text(Text::EntryNowhere).to_owned()),
@@ -650,7 +648,7 @@ impl Model {
             .flatten()
             .collect();
         let text = format!("{title}, {}", lines.join(", "));
-        let name = self.language().fill(Text::EntryAgain, &[("text", &text)]);
+        let name = self.words().fill(Text::EntryAgain, &[("text", &text)]);
         let open = Button {
             name: Some(line(name)),
             ..button(&title, Action::Copy(copy.hash.clone()))
@@ -686,7 +684,7 @@ impl Model {
         });
         let is_hidden = preview.is_none();
         let shown = preview.unwrap_or_else(|| line(self.say_text(Text::EntryHidden)));
-        let name = self.language().fill(
+        let name = self.words().fill(
             Text::EntryAgain,
             &[("text", &format!("{}, {detail}", shown.as_str()))],
         );
@@ -718,8 +716,7 @@ impl Model {
             _ => {
                 let tenths = (bytes as u64 * 10).div_ceil(0x10_0000);
                 let size = format!("{}.{}", tenths / 10, tenths % 10);
-                self.language()
-                    .fill(Text::SizeMegabytes, &[("count", &size)])
+                self.words().fill(Text::SizeMegabytes, &[("count", &size)])
             }
         }
     }
@@ -806,7 +803,7 @@ impl Model {
             .and_then(|about| about.version.as_ref());
         let version = version.map(|version| {
             let version = [("version", version.as_str())];
-            line(self.language().fill(Text::DeviceVersion, &version))
+            line(self.words().fill(Text::DeviceVersion, &version))
         });
         let introducer = self.name_of(device.introducer);
         let introducer = notes::device(device.introducer, introducer.as_deref());
@@ -817,12 +814,12 @@ impl Model {
                 true => Text::DeviceAddedByRemoved,
                 false => Text::DeviceAddedBy,
             };
-            self.language().fill(text, &[("device", &introducer)])
+            self.words().fill(text, &[("device", &introducer)])
         };
         let id = self
-            .language()
+            .words()
             .fill(Text::DeviceId, &[("id", &device.id.to_string())]);
-        let about = |text| line(self.language().fill(text, &[("name", &shown)]));
+        let about = |text| line(self.words().fill(text, &[("name", &shown)]));
         let remove = Button {
             name: Some(about(Text::DeviceRemoveName)),
             ..button(
@@ -915,16 +912,14 @@ impl Model {
     /// What the others still list after this computer has got a new identity.
     fn old_entry(&self, status: &StatusReport) -> String {
         let device = notes::device(status.id, Some(status.name.as_str()));
-        self.language()
+        self.words()
             .fill(Text::StartOverOld, &[("device", &device)])
     }
 
     fn removing(&self, device: DeviceId, blocks: &mut Vec<Block>) {
         let shown = notes::device(device, self.name_of(device).as_deref());
         blocks.push(title(self.say_text(Text::RemoveTitle)));
-        let what = self
-            .language()
-            .fill(Text::RemoveWhat, &[("device", &shown)]);
+        let what = self.words().fill(Text::RemoveWhat, &[("device", &shown)]);
         blocks.push(text(what));
         blocks.push(text(self.say_text(Text::RemoveFinal)));
         if self.aftermath(Duration::MAX, blocks) {
@@ -953,7 +948,7 @@ impl Model {
         let trouble = match &offer.outcome {
             PairingReport::Paired { device, name } => {
                 let name = notes::device(*device, Some(name.as_str()));
-                let done = self.language().fill(Text::AddDone, &[("name", &name)]);
+                let done = self.words().fill(Text::AddDone, &[("name", &name)]);
                 blocks.push(Block::Message { text: line(done) });
                 blocks.push(Block::Buttons {
                     buttons: vec![
@@ -993,7 +988,7 @@ impl Model {
             60.. => format!("{}:{:02}", left / 60, left % 60),
             _ => self.count(Text::Seconds, left),
         };
-        let expires = self.language().fill(Text::AddExpires, &[("time", &time)]);
+        let expires = self.words().fill(Text::AddExpires, &[("time", &time)]);
         blocks.push(hint(expires));
         blocks.push(hint(self.say_text(Text::AddSetUp)));
         if let Some(status) = &self.status {
@@ -1036,7 +1031,7 @@ impl Model {
             } else {
                 Mood::Quiet
             }),
-            title: line(notes::event(self.language(), &event.kind)),
+            title: line(notes::event(self.words(), &event.kind)),
             lines: vec![line(self.ago(event.time, now))],
             ..Item::default()
         });
@@ -1080,12 +1075,16 @@ impl Model {
                 1 => line(self.say_text(Text::CheckOne)),
                 count => line(self.count(Text::CheckMany, count as u64)),
             },
-            hint: self.is_other_copy().map(|is_other| {
-                line(self.say_text(match is_other {
-                    true => Text::CheckOtherCopy,
-                    false => Text::CheckOwnCopy,
-                }))
-            }),
+            // On a phone, there is no other.
+            hint: self
+                .is_other_copy()
+                .filter(|_| !self.is_phone())
+                .map(|is_other| {
+                    line(self.say_text(match is_other {
+                        true => Text::CheckOtherCopy,
+                        false => Text::CheckOwnCopy,
+                    }))
+                }),
         });
         let is_bad = |name| {
             let mut kinds = kinds.iter();
@@ -1248,16 +1247,16 @@ impl Model {
     /// The version, and whether there is a newer one.
     fn version(&self, now: Duration, blocks: &mut Vec<Block>) {
         let version = [("version", self.around.version.as_str())];
-        blocks.push(text(self.language().fill(Text::SettingsVersion, &version)));
+        blocks.push(text(self.words().fill(Text::SettingsVersion, &version)));
         let asked = self.around.updates.asked;
         let known = match (self.newer_version(), self.around.updates.newest, asked) {
             (Some(newer), ..) => {
                 let version = [("version", &*newer.to_string())];
-                self.language().fill(Text::UpdateNew, &version)
+                self.words().fill(Text::UpdateNew, &version)
             }
             (None, Some(_), Some(asked)) => {
                 let time = [("time", &*self.ago(asked, now))];
-                self.language().fill(Text::UpdateNone, &time)
+                self.words().fill(Text::UpdateNone, &time)
             }
             _ => self.say_text(Text::UpdateUnknown).to_owned(),
         };
@@ -1312,7 +1311,9 @@ impl Model {
             options: languages.into(),
         });
         let starts_at_login = self.seen.installed == Some(true);
-        if self.starts_other_copy() {
+        if self.is_phone() {
+            // Nobody logs in there.
+        } else if self.starts_other_copy() {
             blocks.push(hint(self.say_text(Text::SettingsLoginOther)));
             self.offer_replacing(blocks);
         } else {
@@ -1379,6 +1380,9 @@ impl Model {
         });
         blocks.push(heading(self.say_text(Text::SettingsAbout)));
         self.version(now, blocks);
+        if self.is_phone() {
+            return;
+        }
         // Not every desktop shows the icon with its menu.
         blocks.push(Block::Buttons {
             buttons: vec![button(self.say_text(Text::TrayQuit), Action::AskQuit)],
@@ -1432,6 +1436,7 @@ impl Model {
             Platform::Mac => Text::QuestionsMac,
             Platform::Windows => Text::QuestionsWindows,
             Platform::Linux => Text::QuestionsLinux,
+            Platform::Android => Text::QuestionsAndroid,
         }
     }
 
@@ -1442,7 +1447,7 @@ impl Model {
         }
         if let Some(program) = &self.seen.program {
             let program = [("program", program.as_str())];
-            blocks.push(hint(self.language().fill(Text::ReplaceWhere, &program)));
+            blocks.push(hint(self.words().fill(Text::ReplaceWhere, &program)));
         }
         // To the system, this is another program.
         blocks.push(heading(self.say_text(Text::WelcomeQuestions)));
@@ -1492,7 +1497,7 @@ impl Model {
         // What exactly goes away comes first.
         if let Some(Extension::Covered { path, .. }) = &self.extension {
             let path = [("path", path.as_str())];
-            let what = self.language().fill(Text::RemoveExtensionWhat, &path);
+            let what = self.words().fill(Text::RemoveExtensionWhat, &path);
             blocks.insert(1, text(what));
         }
     }
@@ -1604,6 +1609,7 @@ impl Model {
                     Platform::Mac => Text::DoneMac,
                     Platform::Windows => Text::DoneWindows,
                     Platform::Linux => Text::DoneLinux,
+                    Platform::Android => Text::DoneAndroid,
                 })));
                 vec![main(Text::DoneStart, Action::Finish)]
             }
