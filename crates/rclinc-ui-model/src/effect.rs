@@ -8,6 +8,7 @@ use rclinc_update::{Problem as NoAnswer, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    phone::{Permit, Phone},
     service::Loss,
     settings::{Change, Settings},
     text::{Language, Trouble},
@@ -121,6 +122,11 @@ pub enum Action {
 
     /// Show the page with the newest version in the browser.
     Download,
+
+    /// Let the system of a phone ask the user about this.
+    Allow(Permit),
+    /// Show what a phone allows this app.
+    OpenSystem,
 
     /// Ask whether to quit.
     AskQuit,
@@ -238,6 +244,8 @@ pub enum Input {
     LogoutAsked(Result<(), Failure>),
     /// The newest version, if GitHub names one that makes sense.
     Newest(Result<Option<Version>, NoAnswer>),
+    /// How things are with the phone. Comes whenever that may have changed.
+    Phone(Phone),
     /// The browser could not be opened, and why.
     NoBrowser(String),
     /// A notification could not be shown.
@@ -388,6 +396,10 @@ pub enum Effect {
     /// Show the page with the newest version in the browser. The address is not part of this,
     /// so nobody can choose another one.
     OpenDownloads,
+    /// Let the system of a phone ask the user about this.
+    AskPermit(Permit),
+    /// Show what a phone allows this app.
+    OpenSystem,
     /// Do not explain again that closing the window does not end the program.
     RememberClosing,
     /// End the program, and the background service if the interface has started it.

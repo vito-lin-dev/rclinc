@@ -23,6 +23,7 @@ use crate::{
         Purpose, Seen, Step, Surroundings, Tab,
     },
     notes,
+    phone::Phone,
     service::{Loss, Origin, Plan, Situation, decide},
     settings::{Change, Settings},
     text::{Language, Text, Trouble, Words},
@@ -105,6 +106,8 @@ pub struct Model {
     pub(crate) diagnosis: Option<Diagnosis>,
     /// How things are with the extension for GNOME, if this computer needs it.
     pub(crate) extension: Option<Extension>,
+    /// What the user lets a phone do.
+    pub(crate) phone: Phone,
 
     pub(crate) page: Page,
     /// The pages to return to from questions, the last one first. One can come during another.
@@ -177,6 +180,7 @@ impl Model {
             events: Vec::new(),
             diagnosis: None,
             extension: None,
+            phone: Phone::default(),
             page: match is_new {
                 true => Page::Setup(Step::Welcome),
                 false => Page::Tab(Tab::Recent),
@@ -458,6 +462,10 @@ impl Model {
             | Input::ExtensionEnabled(_)
             | Input::LogoutAsked(_)) => self.follow_extension(input, now),
             Input::Newest(newest) => self.take_newest(newest),
+            Input::Phone(phone) => {
+                self.phone = phone;
+                Vec::new()
+            }
             Input::NoBrowser(reason) => {
                 self.fail(Trouble::NoBrowser, reason);
                 Vec::new()
@@ -1068,6 +1076,8 @@ impl Model {
             Action::CheckUpdate => return self.look_at_once(now),
             Action::SkipUpdate => return self.skip_update(),
             Action::Download => return vec![Effect::OpenDownloads],
+            Action::Allow(permit) => return vec![Effect::AskPermit(permit)],
+            Action::OpenSystem => return vec![Effect::OpenSystem],
 
             // Nothing goes on running.
             Action::AskQuit if self.around.is_new => return vec![Effect::Quit],

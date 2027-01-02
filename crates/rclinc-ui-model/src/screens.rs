@@ -341,10 +341,12 @@ impl Model {
     }
 
     /// Three sentences and the buttons that help.
-    fn problem_block(&self, problem: &Problem) -> Block {
+    pub(crate) fn problem_block(&self, problem: &Problem) -> Block {
         let [what, why, fix] = self.words().trouble(problem.trouble);
         let is_moving = self.page == Page::Moving;
+        let on_phone = Self::phone_remedy(problem.trouble);
         let buttons = match problem.trouble {
+            _ if on_phone.is_some() => on_phone.unwrap_or_default(),
             Trouble::ServiceStopped | Trouble::ServiceForeign => {
                 vec![(Text::FixStart, Action::StartService)]
             }
@@ -860,6 +862,7 @@ impl Model {
         if self.aftermath(now, blocks) {
             return;
         }
+        self.about_local_network(blocks);
         let buttons = if stage == Some(Stage::Stranded) {
             blocks.push(text(self.say_text(Text::MoveHow)));
             self.joining(Some(Action::Join), blocks);
@@ -967,7 +970,10 @@ impl Model {
             Some((trouble, details)) => {
                 blocks.push(self.problem_block(&Problem { trouble, details }));
             }
-            None => self.offer(offer, now, blocks),
+            None => {
+                self.about_local_network(blocks);
+                self.offer(offer, now, blocks);
+            }
         }
         blocks.push(Block::Buttons {
             buttons: vec![later],
@@ -1123,6 +1129,7 @@ impl Model {
             };
             match kind {
                 "clipboard" if !is_good => self.with_remedy(item),
+                kind if !is_good => self.with_permit(kind, item),
                 _ => item,
             }
         });
@@ -1146,13 +1153,18 @@ impl Model {
                 ..item
             };
         };
+        self.with_problem(&problem, item)
+    }
+
+    /// Explains a finding of the check like any other problem.
+    pub(crate) fn with_problem(&self, problem: &Problem, item: Item) -> Item {
         let Block::Problem {
             what,
             why,
             fix,
             buttons,
             ..
-        } = self.problem_block(&problem)
+        } = self.problem_block(problem)
         else {
             return item;
         };
@@ -1237,6 +1249,8 @@ impl Model {
                 (Text::CheckDeviceGood, Text::CheckDeviceVersion)
             }
             "members" => (Text::CheckDeviceGood, Text::CheckDeviceBad),
+            "local_network" => (Text::CheckNearbyGood, Text::CheckNearbyBad),
+            "discovery" => (Text::CheckSearchGood, Text::CheckSearchBad),
             "firewall" => (Text::CheckFirewallGood, Text::CheckFirewallBad),
             "clock" => (Text::CheckClockGood, Text::CheckClockBad),
             _ => (Text::CheckOtherGood, Text::CheckOtherBad),
@@ -1577,6 +1591,7 @@ impl Model {
                 ]
             }
             Step::Join => {
+                self.about_local_network(blocks);
                 blocks.push(text(self.say_text(Text::JoinHow)));
                 self.joining(Some(Action::Join), blocks);
                 vec![back(Step::Kind), main(Text::JoinStart, Action::Join)]

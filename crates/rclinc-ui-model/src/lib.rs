@@ -10,6 +10,7 @@
 mod effect;
 mod model;
 mod notes;
+mod phone;
 pub mod samples;
 mod screens;
 mod service;
@@ -23,6 +24,7 @@ pub use effect::{
     Purpose, Seen, Step, Surroundings, Tab,
 };
 pub use model::Model;
+pub use phone::{Grant, Permit, Phone};
 pub use screens::blocked;
 pub use service::{Loss, Origin, Plan, Situation, decide};
 pub use settings::{Change, Settings, SettingsError};

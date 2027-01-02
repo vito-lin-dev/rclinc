@@ -15,8 +15,8 @@ use rclinc_core::{
 use rclinc_update::Problem as NoAnswer;
 
 use crate::{
-    Action, Check, CheckReport, Extension, Failure, Fields, Input, Language, Loss, Model, Platform,
-    Purpose, Seen, Settings, Step, Surroundings, Tab, Trouble, Updates,
+    Action, Check, CheckReport, Extension, Failure, Fields, Grant, Input, Language, Loss, Model,
+    Permit, Phone, Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Trouble, Updates,
 };
 
 /// The time in all samples.
@@ -363,11 +363,17 @@ impl Samples {
             "members",
             "firewall",
             "clock",
+            "local_network",
+            "discovery",
             "something new",
         ];
         // The rest is about the two programs of a computer.
         let is_there = |kind: &&str| {
-            !self.is_phone() || !["version", "control", "extension", "firewall"].contains(kind)
+            let others: &[&str] = match self.is_phone() {
+                true => &["version", "control", "extension", "firewall"],
+                false => &["local_network", "discovery"],
+            };
+            !others.contains(kind)
         };
         let checks = kinds.into_iter().filter(is_there).map(|kind| Check {
             check: kind.to_owned(),
@@ -624,6 +630,8 @@ impl Samples {
         self.with_images(&model, all);
         if !self.is_phone() {
             self.with_extension(all);
+        } else {
+            self.with_phone(all);
         }
 
         for tab in [Tab::Devices, Tab::Check, Tab::Settings] {
@@ -837,6 +845,37 @@ impl Samples {
     }
 
     /// Everything about the extension for GNOME.
+    /// What only a phone can need from its user.
+    fn with_phone(&self, all: &mut Vec<(String, Model)>) {
+        let lost = Failure {
+            trouble: Trouble::KeyLost,
+            details: self.reason.clone(),
+        };
+        let lost = [
+            Input::NoConnection(Loss::NotRunning, IN_APP),
+            Input::Started(Err(lost)),
+        ];
+        all.push(("key lost".into(), Self::after(self.start(), lost)));
+        for grant in [Grant::Given, Grant::Open, Grant::Refused] {
+            let permits = [(Permit::LocalNetwork, grant)].into();
+            let phone = Input::Phone(Phone { permits });
+            let join = Self::acting(self.new_device(), [Action::Setup(Step::Join)]);
+            let join = Self::after(join, [phone.clone()]);
+            all.push((format!("setup Join, local network {grant:?}"), join));
+            let moving = Self::acting(self.with(|_| {}), [Action::AskMove]);
+            let moving = Self::after(moving, [phone.clone()]);
+            all.push((format!("moving, local network {grant:?}"), moving));
+            let level = match grant {
+                Grant::Given => "ok",
+                _ => "warn",
+            };
+            let report = Input::Checked(Ok(self.report(level)));
+            let checked = Self::acting(self.with(|_| {}), [Action::Check]);
+            let checked = Self::after(checked, [phone, report]);
+            all.push((format!("checked, local network {grant:?}"), checked));
+        }
+    }
+
     fn with_extension(&self, all: &mut Vec<(String, Model)>) {
         let failed = |trouble| {
             Err(Failure {

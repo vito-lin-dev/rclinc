@@ -782,11 +782,28 @@ fn the_check_names_the_extension_once_and_offers_help() {
 /// So that no new page or problem is forgotten in the samples.
 #[test]
 fn every_trouble_is_shown_somewhere() {
-    let samples = samples(Language::English).all().into_iter();
-    let views = samples.map(|(_, model)| model.view(NOW));
-    let views: Vec<_> = views.chain([blocked(Language::English)]).collect();
+    const ONLY_PHONES: [Trouble; 3] = [
+        Trouble::KeyLost,
+        Trouble::LocalNetworkOpen,
+        Trouble::LocalNetworkRefused,
+    ];
+    let views = |platform| {
+        let samples = Samples {
+            platform,
+            ..samples(Language::English)
+        };
+        let samples = samples.all().into_iter();
+        samples.map(|(_, model)| model.view(NOW))
+    };
+    let on_phones: Vec<_> = views(Platform::Android).collect();
+    let views: Vec<_> = views(Platform::Mac)
+        .chain([blocked(Language::English)])
+        .collect();
     for trouble in Trouble::ALL {
-        let mut views = views.iter();
+        let mut views = match ONLY_PHONES.contains(trouble) {
+            true => on_phones.iter(),
+            false => views.iter(),
+        };
         assert!(
             views.any(|view| has_trouble(view, Language::English, *trouble)),
             "{trouble:?}"

@@ -366,6 +366,12 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckFirewallBad => {
             "A firewall may be in the way. If your devices do not find each other, allow rclinc in the settings of the firewall."
         }
+        Text::CheckNearbyGood => "rclinc may talk to devices in the same network.",
+        Text::CheckNearbyBad => "rclinc may not talk to devices in the same network.",
+        Text::CheckSearchGood => "This device looks for your other devices in the same network.",
+        Text::CheckSearchBad => {
+            "This device does not look for others in the same network. They can still connect with a QR code or an ID."
+        }
         Text::CheckClockGood => "This computer can go on sharing.",
         Text::CheckClockBad => {
             "This computer cannot share much longer. Start over on this computer."
@@ -468,6 +474,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::FixReplace => "Use the version in this app",
         Text::FixRemoveExtension => "Remove the old extension",
         Text::FixTurnOn => "Turn on",
+        Text::Allow => "Allow",
+        Text::OpenSystem => "Open the system settings",
         Text::FixLogOut => "Log out now",
         // Using this app instead of another copy
         Text::ReplaceTitle => "Use the version in this app?",
@@ -519,6 +527,21 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "The background service does not start",
             "The technical details may tell the reason.",
             "Try again. If that does not help, restart the computer.",
+        ],
+        Trouble::KeyLost => [
+            "The secret key of this device is lost",
+            "The system keeps what protects it, and no longer has that. Nobody can bring it back.",
+            "Start over on this device, then connect it to your other devices again.",
+        ],
+        Trouble::LocalNetworkOpen => [
+            "rclinc may not talk to devices in your network yet",
+            "The system asks you before an app may do that. Until then, your devices only reach each other over the internet.",
+            "Choose \"Allow\", and agree when the system asks. It speaks of nearby devices.",
+        ],
+        Trouble::LocalNetworkRefused => [
+            "rclinc may not talk to devices in your network",
+            "This was not allowed, so your devices only reach each other over the internet.",
+            "Open the system settings of rclinc, choose \"Permissions\" and \"Nearby devices\", and allow it.",
         ],
         Trouble::ServiceOlder => [
             "The background service is too old for this app",

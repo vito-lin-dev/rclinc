@@ -306,6 +306,12 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::CheckFirewallBad => {
             "防火牆可能造成阻礙。如果你的裝置找不到彼此，請在防火牆的設定中允許 rclinc。"
         }
+        Text::CheckNearbyGood => "rclinc 可以與同一個網路的裝置連線。",
+        Text::CheckNearbyBad => "rclinc 不能與同一個網路的裝置連線。",
+        Text::CheckSearchGood => "這台裝置會在同一個網路尋找你的其他裝置。",
+        Text::CheckSearchBad => {
+            "這台裝置沒有在同一個網路尋找其他裝置。仍然可以用 QR code 或 ID 連接。"
+        }
         Text::CheckClockGood => "這台電腦可以繼續分享。",
         Text::CheckClockBad => "這台電腦即將無法分享，請在這台電腦上重新開始。",
         Text::CheckOtherGood => "另一項檢查沒有發現問題。",
@@ -388,6 +394,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::FixReplace => "改用這個應用程式內附的版本",
         Text::FixRemoveExtension => "移除舊的擴充套件",
         Text::FixTurnOn => "啟用",
+        Text::Allow => "允許",
+        Text::OpenSystem => "開啟系統設定",
         Text::FixLogOut => "立即登出",
         // Using this app instead of another copy
         Text::ReplaceTitle => "要改用這個應用程式內附的版本嗎？",
@@ -435,6 +443,21 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "背景服務無法啟動",
             "原因可能列在技術細節中。",
             "請再試一次。如果沒有改善，請重新啟動電腦。",
+        ],
+        Trouble::KeyLost => [
+            "這台裝置的金鑰已經遺失",
+            "保護金鑰的資料由系統保管，但系統已經沒有那份資料，而且無法復原。",
+            "請在這台裝置上重新開始，再重新連接你的其他裝置。",
+        ],
+        Trouble::LocalNetworkOpen => [
+            "還不能與同一個網路的裝置連線",
+            "系統會先徵求你的同意。在那之前，你的裝置只能透過網際網路連線。",
+            "請選「允許」，並在系統詢問時同意。系統把這些裝置稱為「鄰近裝置」。",
+        ],
+        Trouble::LocalNetworkRefused => [
+            "沒有與同一個網路的裝置連線的權限",
+            "這項權限沒有被允許，所以你的裝置只能透過網際網路連線。",
+            "請開啟 rclinc 的系統設定，選「權限」中的「鄰近裝置」，然後允許。",
         ],
         Trouble::ServiceOlder => [
             "背景服務的版本太舊",
