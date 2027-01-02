@@ -5,6 +5,7 @@ use std::{
     fs::{self, File, TryLockError},
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -23,6 +24,13 @@ const KEY_FILE: &str = "identity.key";
 const STATE_FILE: &str = "state";
 const CONFIG_FILE: &str = "config.toml";
 const LOCK_FILE: &str = "lock";
+
+/// A key file that is no use without a [`KeyGuard`] starts with this. Any other has nothing but the
+/// 32 bytes of the key.
+const SEALED_MAGIC: &[u8] = b"rclinc-sealed-key-1\n";
+
+/// Far above what any guard adds to a key.
+const MAX_KEY_BYTES: u64 = 4096;
 
 /// The state file starts with this, the number of its format and a line break.
 const STATE_MAGIC: &str = "rclinc-state-";
@@ -48,10 +56,25 @@ const MAX_BACKUPS: u32 = 20;
 #[error("another rclinc is already using this data directory")]
 pub struct InUse;
 
+/// Something of the system that keeps a secret which never leaves it. With one, the key of this
+/// device never gets to the disk as it is, and a copy of the file is useless elsewhere.
+pub trait KeyGuard: std::fmt::Debug + Send + Sync {
+    /// Makes the key unreadable.
+    fn seal(&self, key: &[u8]) -> anyhow::Result<Vec<u8>>;
+    /// Gets it back. The error is a [`KeyLost`] if that will never be possible again.
+    fn unseal(&self, sealed: &[u8]) -> anyhow::Result<Zeroizing<Vec<u8>>>;
+}
+
+/// The system no longer has what it needs to read the key. This device needs a new identity.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("the system can no longer read the key of this device: {0}")]
+pub struct KeyLost(pub String);
+
 /// The directory of one device, locked for exclusive use.
 #[derive(Debug)]
 pub struct DataDir {
     path: PathBuf,
+    guard: Option<Arc<dyn KeyGuard>>,
     /// Released by the operating system when the process ends.
     _lock: File,
 }
@@ -62,16 +85,28 @@ impl DataDir {
     /// Refuses a directory whose state was written by a newer version or does not belong
     /// to the key, before changing anything in it.
     pub fn open(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
-        Self::open_checked(path, Self::check)
+        Self::open_checked(path, None, Self::check)
+    }
+
+    /// The same for a device whose key is protected by the system.
+    pub fn open_guarded(
+        path: &Path,
+        guard: &Arc<dyn KeyGuard>,
+    ) -> anyhow::Result<Result<Self, InUse>> {
+        Self::open_checked(path, Some(guard.clone()), |directory| {
+            refuse_newer_state(directory)?;
+            check_identity(directory, Some(&**guard))
+        })
     }
 
     /// The same without looking at key and state, to delete them.
     pub fn open_unchecked(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
-        Self::open_checked(path, |_| Ok(()))
+        Self::open_checked(path, None, |_| Ok(()))
     }
 
     fn open_checked(
         path: &Path,
+        guard: Option<Arc<dyn KeyGuard>>,
         check: impl Fn(&Path) -> anyhow::Result<()>,
     ) -> anyhow::Result<Result<Self, InUse>> {
         check(path)?;
@@ -89,6 +124,7 @@ impl DataDir {
                 check(path)?;
                 Ok(Ok(Self {
                     path: path.to_owned(),
+                    guard,
                     _lock: lock,
                 }))
             }
@@ -101,6 +137,14 @@ impl DataDir {
     /// without a daemon locks it only briefly, and so does a daemon that is ending.
     pub async fn open_patiently(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
         patiently(|| Self::open(path)).await
+    }
+
+    /// Both at once.
+    pub async fn open_guarded_patiently(
+        path: &Path,
+        guard: &Arc<dyn KeyGuard>,
+    ) -> anyhow::Result<Result<Self, InUse>> {
+        patiently(|| Self::open_guarded(path, guard)).await
     }
 
     /// Both at once.
@@ -121,55 +165,7 @@ impl DataDir {
     /// A state without a group does not say whose it is, but then there are no timestamps
     /// either. Files that cannot be read are left to whoever needs their content.
     pub fn check_identity(directory: &Path) -> anyhow::Result<()> {
-        const ADVICE: &str = "Nothing has been changed. Put back both files from the same \
-                              backup, or run `rclinc reset` to start over with a new identity";
-        let Ok(key) = read_key(directory) else {
-            return Ok(());
-        };
-        let device = key.map(|key| key.id());
-        let includes = |bytes: &[u8]| {
-            let records = parse_state(bytes).map(|(state, _)| state.records)?;
-            let device = device.context("no key")?;
-            let membership = match records.is_empty() {
-                true => return Ok(None),
-                false => Membership::adopt(records, &[])?,
-            };
-            anyhow::Ok(Some(membership.has_joined(&device)))
-        };
-        let path = directory.join(STATE_FILE);
-        let state = match fs::read(&path) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if error.kind() == ErrorKind::NotFound => None,
-            Err(_) => return Ok(()),
-        };
-        match (device, state) {
-            (None, Some(_)) => bail!(
-                "{} is there, but {KEY_FILE}, the key it belongs to, is missing. {ADVICE}",
-                path.display()
-            ),
-            (Some(_), Some(bytes)) if matches!(includes(&bytes), Ok(Some(false))) => bail!(
-                "{} belongs to another device than {KEY_FILE}: its group does not contain this \
-                 one. {ADVICE}",
-                path.display()
-            ),
-            (Some(_), None) => {
-                for backup in backups(directory).unwrap_or_default() {
-                    let bytes = fs::read(&backup).unwrap_or_default();
-                    let newer = split_state(&bytes).is_some_and(|it| it.0 > STATE_FORMAT);
-                    // Nobody here can tell whose a newer one is.
-                    if newer || matches!(includes(&bytes), Ok(Some(true))) {
-                        bail!(
-                            "{} is missing, but this device had one: {} is an old copy. It is \
-                             too old to go on with. {ADVICE}",
-                            path.display(),
-                            backup.display()
-                        );
-                    }
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
+        check_identity(directory, None)
     }
 
     /// Everything that makes up the identity of the device in `directory`, in the order in
@@ -184,7 +180,7 @@ impl DataDir {
 
     /// Id and name of the device in `directory`, as far as they can be found out.
     pub fn identity(directory: &Path) -> (Option<DeviceId>, Option<DeviceName>) {
-        let key = read_key(directory).ok().flatten();
+        let key = read_key(directory, None).ok().flatten();
         let id = key.map(|key| key.id());
         let state = fs::read(directory.join(STATE_FILE)).ok();
         let state = state.and_then(|bytes| parse_state(&bytes).ok());
@@ -207,11 +203,17 @@ impl DataDir {
 
     /// Loads the key of this device, creating it on first use.
     pub fn load_or_create_key(&self) -> anyhow::Result<DeviceKey> {
-        if let Some(key) = read_key(&self.path)? {
+        if let Some(key) = read_key(&self.path, self.guard.as_deref())? {
             return Ok(key);
         }
         let key = rclinc_net::generate_key();
-        self.write_atomically(KEY_FILE, key.to_bytes().as_ref())?;
+        match &self.guard {
+            None => self.write_atomically(KEY_FILE, key.to_bytes().as_ref())?,
+            Some(guard) => {
+                let sealed = guard.seal(key.to_bytes().as_ref())?;
+                self.write_atomically(KEY_FILE, &[SEALED_MAGIC, &sealed].concat())?;
+            }
+        }
         Ok(key)
     }
 
@@ -324,21 +326,87 @@ async fn patiently(
     open()
 }
 
-/// The key in `directory`, if there is one.
-fn read_key(directory: &Path) -> anyhow::Result<Option<DeviceKey>> {
-    let path = directory.join(KEY_FILE);
-    let mut bytes = Zeroizing::new([0u8; 32]);
-    match File::open(&path) {
-        Ok(mut file) => {
-            let has_key_length = file.metadata()?.len() == 32;
-            if !has_key_length || file.read_exact(bytes.as_mut()).is_err() {
-                bail!("{} is damaged", path.display());
+/// See [`DataDir::check_identity`].
+fn check_identity(directory: &Path, guard: Option<&dyn KeyGuard>) -> anyhow::Result<()> {
+    const ADVICE: &str = "Nothing has been changed. Put back both files from the same \
+                          backup, or run `rclinc reset` to start over with a new identity";
+    let Ok(key) = read_key(directory, guard) else {
+        return Ok(());
+    };
+    let device = key.map(|key| key.id());
+    let includes = |bytes: &[u8]| {
+        let records = parse_state(bytes).map(|(state, _)| state.records)?;
+        let device = device.context("no key")?;
+        let membership = match records.is_empty() {
+            true => return Ok(None),
+            false => Membership::adopt(records, &[])?,
+        };
+        anyhow::Ok(Some(membership.has_joined(&device)))
+    };
+    let path = directory.join(STATE_FILE);
+    let state = match fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(_) => return Ok(()),
+    };
+    match (device, state) {
+        (None, Some(_)) => bail!(
+            "{} is there, but {KEY_FILE}, the key it belongs to, is missing. {ADVICE}",
+            path.display()
+        ),
+        (Some(_), Some(bytes)) if matches!(includes(&bytes), Ok(Some(false))) => bail!(
+            "{} belongs to another device than {KEY_FILE}: its group does not contain this \
+             one. {ADVICE}",
+            path.display()
+        ),
+        (Some(_), None) => {
+            for backup in backups(directory).unwrap_or_default() {
+                let bytes = fs::read(&backup).unwrap_or_default();
+                let newer = split_state(&bytes).is_some_and(|it| it.0 > STATE_FORMAT);
+                // Nobody here can tell whose a newer one is.
+                if newer || matches!(includes(&bytes), Ok(Some(true))) {
+                    bail!(
+                        "{} is missing, but this device had one: {} is an old copy. It is \
+                         too old to go on with. {ADVICE}",
+                        path.display(),
+                        backup.display()
+                    );
+                }
             }
-            Ok(Some(DeviceKey::from_bytes(&bytes)))
+            Ok(())
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
+        _ => Ok(()),
     }
+}
+
+/// The key in `directory`, if there is one.
+fn read_key(directory: &Path, guard: Option<&dyn KeyGuard>) -> anyhow::Result<Option<DeviceKey>> {
+    let path = directory.join(KEY_FILE);
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot read {}", path.display()));
+        }
+    };
+    // Large enough from the start, so that no part of a key stays behind in memory.
+    let mut content = Zeroizing::new(Vec::with_capacity(64));
+    let read = file.take(MAX_KEY_BYTES).read_to_end(&mut content);
+    read.with_context(|| format!("cannot read {}", path.display()))?;
+    let key = match (content.strip_prefix(SEALED_MAGIC), guard) {
+        (Some(sealed), Some(guard)) => guard.unseal(sealed)?,
+        (Some(_), None) => bail!(
+            "only the app that has written {} can read it",
+            path.display()
+        ),
+        (None, None) => content,
+        // It may have come from anywhere.
+        (None, Some(_)) => bail!("{} is not protected", path.display()),
+    };
+    let Ok(key) = <[u8; 32]>::try_from(key.as_slice()).map(Zeroizing::new) else {
+        bail!("{} is damaged", path.display());
+    };
+    Ok(Some(DeviceKey::from_bytes(&key)))
 }
 
 /// The copies of old state files in `directory`.
@@ -445,6 +513,86 @@ mod tests {
         let data = open(&directory);
         assert_eq!(data.load_or_create_key().unwrap().id(), key.id());
         assert_eq!(data.load_state(&key).unwrap(), state);
+    }
+
+    /// Hides a key the way children do.
+    #[derive(Debug)]
+    struct Backwards;
+
+    impl KeyGuard for Backwards {
+        fn seal(&self, key: &[u8]) -> anyhow::Result<Vec<u8>> {
+            Ok(key.iter().rev().map(|byte| !byte).collect())
+        }
+
+        fn unseal(&self, sealed: &[u8]) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+            Ok(Zeroizing::new(self.seal(sealed)?))
+        }
+    }
+
+    /// Has forgotten everything.
+    #[derive(Debug)]
+    struct Forgetful;
+
+    impl KeyGuard for Forgetful {
+        fn seal(&self, _key: &[u8]) -> anyhow::Result<Vec<u8>> {
+            bail!("not now")
+        }
+
+        fn unseal(&self, _sealed: &[u8]) -> anyhow::Result<Zeroizing<Vec<u8>>> {
+            Err(KeyLost("gone".to_owned()).into())
+        }
+    }
+
+    #[test]
+    fn invariant_s32_a_guarded_key_is_never_on_the_disk_as_it_is() {
+        let directory = tempfile::tempdir().unwrap();
+        let guard: Arc<dyn KeyGuard> = Arc::new(Backwards);
+        let open = |guard| DataDir::open_guarded(directory.path(), guard);
+        let data = open(&guard).unwrap().unwrap();
+        let key = data.load_or_create_key().unwrap();
+        let mut state = data.load_state(&key).unwrap();
+        state.counter = 1;
+        data.save_state(&state).unwrap();
+        for (name, content) in files(directory.path(), "") {
+            // Not even the beginning of it, in any file.
+            let start = &key.to_bytes()[..8];
+            let found = content.windows(start.len()).any(|part| part == start);
+            assert!(!found, "in {name}");
+        }
+        assert_eq!(data.load_or_create_key().unwrap().id(), key.id());
+        drop(data);
+        let data = open(&guard).unwrap().unwrap();
+        assert_eq!(data.load_or_create_key().unwrap().id(), key.id());
+        drop(data);
+
+        // Without the system that has made it, the file is useless, and nobody replaces it.
+        let file = directory.path().join(KEY_FILE);
+        let before = fs::read(&file).unwrap();
+        let data = DataDir::open(directory.path()).unwrap().unwrap();
+        let problem = data.load_or_create_key().unwrap_err().to_string();
+        assert!(problem.contains("only the app"), "{problem}");
+        drop(data);
+        let lost = open(&(Arc::new(Forgetful) as _)).unwrap().unwrap();
+        let problem = lost.load_or_create_key().unwrap_err();
+        assert!(problem.downcast_ref::<KeyLost>().is_some(), "{problem}");
+        drop(lost);
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+
+    #[test]
+    fn invariant_s32_a_key_that_is_not_protected_is_not_used() {
+        let directory = tempfile::tempdir().unwrap();
+        drop(open(&directory).load_or_create_key().unwrap());
+        let guard: Arc<dyn KeyGuard> = Arc::new(Backwards);
+        let data = DataDir::open_guarded(directory.path(), &guard);
+        let problem = data.unwrap().unwrap().load_or_create_key().unwrap_err();
+        assert!(problem.to_string().contains("not protected"), "{problem}");
+        // And one that cannot be protected is not written.
+        let directory = tempfile::tempdir().unwrap();
+        let guard: Arc<dyn KeyGuard> = Arc::new(Forgetful);
+        let data = DataDir::open_guarded(directory.path(), &guard);
+        assert!(data.unwrap().unwrap().load_or_create_key().is_err());
+        assert!(!directory.path().join(KEY_FILE).exists());
     }
 
     #[test]
