@@ -29,12 +29,13 @@ dns = false
 [gui]
 check_updates = false'
 
-# Removes everything the app knows.
+# Removes everything the app knows. "as new" also leaves the permission of Android 17 open.
 start_over() {
     adb shell am force-stop "$app"
     adb shell pm clear "$app" >/dev/null
     # That has also taken back what the user has allowed.
-    [ "$api" -lt 37 ] || adb shell pm grant "$app" android.permission.ACCESS_LOCAL_NETWORK
+    [ "$api" -lt 37 ] || [ "${1:-}" = "as new" ] ||
+        adb shell pm grant "$app" android.permission.ACCESS_LOCAL_NETWORK
     adb shell "run-as $app mkdir -p no_backup/rclinc"
     printf '%s\n' "$settings" |
         adb shell "run-as $app sh -c 'cat > no_backup/rclinc/config.toml'"
@@ -60,7 +61,7 @@ fail() {
     echo "FAIL $1" >&2
     # The emulator says a lot about its graphics.
     adb logcat -d -s RustStdoutStderr:V rclinc:V tester:V AndroidRuntime:E libc:F DEBUG:F \
-        chromium:V Console:V | grep -v -e 'bind attrib' -e 'child/runtime_features' | tail -150 >&2
+        chromium:V Console:V GrantPermissionsActivity:V PermissionController:V | grep -v -e 'bind attrib' -e 'child/runtime_features' | tail -150 >&2
     case $1 in
         *waited* | *deadline* | *never*) where_it_is >&2 || true ;;
     esac
@@ -73,6 +74,7 @@ where_it_is() {
     local process
     adb shell dumpsys connectivity | grep -m3 -i -e 'active default network' -e 'NetworkAgentInfo{'
     adb shell settings get global airplane_mode_on
+    adb shell dumpsys window | grep -m2 -e mCurrentFocus -e mFocusedApp
     # If the system has ended it, this is why.
     adb logcat -d -b events,system | grep -F "$app" |
         grep -i -e am_kill -e am_proc_died -e am_anr -e 'killing' -e 'has died' | tail -5
@@ -491,8 +493,13 @@ has_pressed() {
     log | finds 'what has arrived is in the clipboard'
 }
 
+# The other app for tests begins with the same name.
 not_in_front() {
-    ! in_front "$app"
+    ! in_front "$app/"
+}
+
+no_small_window() {
+    ! in_front 'SendActivity\|ClipActivity'
 }
 
 # The system ends the process in the background, and the app catches up (needs "pair").
@@ -533,6 +540,8 @@ kill_cached() {
 tester() {
     local end=$((SECONDS + 90)) doing=$1 wanted=$2
     shift 2
+    # It would be in front of the other app, which then does nothing.
+    eventually "the end of the small window" no_small_window
     adb logcat -c
     adb shell "am force-stop $app.tester; \
         am start -W -n $app.tester/.TesterActivity --es do $doing $*" >/dev/null
@@ -681,6 +690,8 @@ test_image() {
     adb shell am force-stop "$app"
     launch image
     await image 'at: in front'
+    # Until then, what was copied on the phone before stays in the clipboard.
+    eventually "the time in which that is so" past $((SECONDS + 16))
     hash=$(computer_copies_image)
     await image 'self-test: passed'
     leaves_nothing image
@@ -690,6 +701,8 @@ test_image() {
 
     # Sending it back makes no new item (S28).
     copies=$(count_copies)
+    go_home
+    eventually "another app in front" not_in_front
     tap_tile
     eventually "the small window" in_front ClipActivity
     eventually "the end of it" not_in_front
@@ -765,21 +778,15 @@ has_copies() {
 # Images wait for the user where the traffic costs money (needs "pair").
 test_metered() {
     no_screen metered && return
-    meter true
     adb shell am force-stop "$app"
+    # The mobile network of the emulator remains.
+    adb shell svc wifi disable
     launch metered
     await metered 'at: metered'
     computer_copies_image >/dev/null
     await metered 'self-test: passed'
-    meter false
+    adb shell svc wifi enable
     echo "ok   metered: $line"
-}
-
-meter() {
-    local network
-    adb shell cmd netpolicy list wifi-networks | tr -d '\r' | cut -d';' -f1 | while read -r network; do
-        [ -z "$network" ] || adb shell cmd netpolicy set metered-network "$network" "$1" </dev/null
-    done
 }
 
 # Sharing before the first setup leads there.
@@ -838,10 +845,20 @@ test_check() {
 
 # No backup has the key or the state (S32).
 test_backup() {
-    local result
-    result=$(adb shell bmgr backupnow "$app" 2>&1 || true)
-    grep -qi 'not allowed\|not eligible' <<<"$result" || fail "backup: $result"
-    echo "ok   backup"
+    local transports
+    adb shell bmgr enable true
+    # That of Google wants an account and a network.
+    transports=$(adb shell bmgr list transports)
+    if grep -q 'com.android.localtransport/.LocalTransport' <<<"$transports"; then
+        adb shell bmgr transport com.android.localtransport/.LocalTransport
+    fi
+    eventually "the answer of the backup service, one of: $transports" is_no_backup
+    echo "ok   backup: $(cat "$work/backup")"
+}
+
+is_no_backup() {
+    adb shell bmgr backupnow "$app" >"$work/backup" 2>&1 || true
+    grep -qi 'not allowed\|not eligible' "$work/backup"
 }
 
 # The Keystore no longer has what protects the key.
@@ -882,6 +899,7 @@ tap_what() {
             # Without the texts.
             adb shell cat /data/local/tmp/window.xml | grep -o 'resource-id="[^"]*"' | sort -u >&2
             adb shell dumpsys activity activities | grep ResumedActivity >&2
+            adb shell dumpsys package "$app" | grep -A1 'permission.*: granted' >&2
             fail "there was nothing to tap: $1"
         fi
         if [ -n "${swipe:-}" ]; then
@@ -899,8 +917,7 @@ test_local_network() {
         echo "--   local_network: this version does not ask"
         return
     fi
-    start_over
-    adb shell pm revoke "$app" android.permission.ACCESS_LOCAL_NETWORK 2>/dev/null || true
+    start_over "as new"
     launch local_network
     await local_network 'at: asked once'
     tap 'permission_deny.*'
@@ -933,7 +950,9 @@ for test in "${tests[@]}"; do
     end=$((SECONDS + 600))
     while kill -0 "$running" 2>/dev/null; do
         if [ "$SECONDS" -ge "$end" ]; then
-            echo "FAIL $test: it took more than ten minutes" >&2
+            echo "FAIL $test: it took more than ten minutes, with one of these:" >&2
+            # shellcheck disable=SC2009 # pgrep does not show the arguments on every system
+            ps -ax -o pid,ppid,args | grep -e "adb -s $serial" -e xclip -e "$program" >&2
             kill "$running"
         fi
         sleep 0.2
@@ -942,6 +961,7 @@ for test in "${tests[@]}"; do
     code=$?
     set -e
     if [ "$code" -ne 0 ]; then
+        echo "     $test has failed" >&2
         failed+=("$test")
         # It may have left these behind.
         adb shell am force-stop "$app"
@@ -949,6 +969,7 @@ for test in "${tests[@]}"; do
         adb shell cmd appops set "$app" WRITE_CLIPBOARD allow
         adb shell cmd connectivity airplane-mode disable
         adb shell cmd statusbar collapse
+        adb shell svc wifi enable
         pretend_nothing
     fi
 done

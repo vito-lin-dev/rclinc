@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.edit
 import org.json.JSONObject
 
@@ -42,6 +43,7 @@ internal class Permits(private val context: Context) {
     /** With the answer of the user, or without one. */
     fun afterAsking(permit: Permit, isGiven: Boolean, explains: Boolean) {
         val took = SystemClock.elapsedRealtime() - asked
+        Log.i(TAG, "${permit.key}: given $isGiven, explains $wouldExplain $explains, $took ms")
         refused.edit {
             putBoolean(permit.key, isFinal(isGiven, wouldExplain, explains, took))
         }

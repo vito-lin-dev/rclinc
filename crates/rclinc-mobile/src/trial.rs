@@ -192,7 +192,9 @@ async fn scan(hands: Hands, with: &str) -> anyhow::Result<String> {
         hands.press(answer);
         if is_no {
             trial.page("the page before", is_step("SetupJoin")).await?;
-            let status = hands.client.status().await?;
+            // The node may still be on its way.
+            let status = eventually("a status", async || hands.client.status().await.ok());
+            let status = status.await?;
             anyhow::ensure!(status.members == 0, "the phone has joined somebody");
         }
     }
@@ -429,6 +431,14 @@ async fn seen(hands: &Hands) -> anyhow::Result<()> {
     .await
 }
 
+/// Waits until something else is in front of the app.
+async fn covered(hands: &Hands) -> anyhow::Result<()> {
+    eventually("the question of the system", async || {
+        (!hands.system.glance().is_focused).then_some(())
+    })
+    .await
+}
+
 /// Waits until nobody sees the app any more.
 async fn hidden(hands: &Hands) -> anyhow::Result<()> {
     eventually_within(LONG, "the app in the background", async || {
@@ -511,8 +521,10 @@ async fn local_network(hands: Hands) -> anyhow::Result<String> {
     trial.page("the reason", contains(OPEN)).await?;
     for time in ["asked once", "asked twice"] {
         hands.press(Action::Allow(Permit::LocalNetwork));
-        at(time);
         // The page is covered as long as Android asks.
+        covered(&hands).await?;
+        at(time);
+        seen(&hands).await?;
         let answered = async || {
             hands
                 .trial
