@@ -104,8 +104,8 @@
             android:authorities="${applicationId}.picture"
             android:exported="false"
             android:grantUriPermissions="true" />
-        <!-- The page brings its own symbols. Otherwise, a library would ask Google Play services for
-             theirs, and Android ends an app that does so together with those services. -->
+        <!-- The page does not need the symbols that a library would get from Google Play services
+             whenever the app starts. -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
