@@ -8,8 +8,10 @@ cd "$(dirname "$0")/.."
 copy=$(mktemp -d)
 trap 'rm -rf "$copy"' EXIT
 cp -R scripts docs site Cargo.toml CHANGELOG.md "$copy"
-mkdir -p "$copy/crates/rclinc-gui"
-cp crates/rclinc-gui/Cargo.toml "$copy/crates/rclinc-gui"
+for crate in rclinc-gui rclinc-mobile; do
+    mkdir -p "$copy/crates/$crate"
+    cp "crates/$crate/Cargo.toml" "$copy/crates/$crate"
+done
 cp -R Formula "$copy"
 mkdir -p "$copy/crates/rclinc-client"
 rustc --edition 2024 crates/rclinc-client/build.rs -o "$copy/commit"

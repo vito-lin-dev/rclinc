@@ -1,0 +1,27 @@
+package io.github.vito_lin_dev.rclinc
+
+import android.app.Application
+import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import java.io.File
+
+/** Runs the node as long as the process, whether or not there is a window. */
+class RclincApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        val configuration = resources.configuration
+        val chosen = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        val problem = Native.start(
+            phone = Phone(this),
+            // Backups leave this directory out, whatever they include (S32).
+            directory = File(noBackupFilesDir, "rclinc").path,
+            device = deviceName(chosen, Build.MODEL),
+            locale = configuration.locales[0].toLanguageTag(),
+            tablet = isTablet(configuration.smallestScreenWidthDp),
+        )
+        if (problem != null) {
+            Log.e(TAG, problem)
+        }
+    }
+}

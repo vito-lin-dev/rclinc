@@ -1,0 +1,188 @@
+//! The connection with the part in Kotlin.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+};
+
+use jni::{
+    Env, JValue, JavaVM, jni_sig, jni_str, native_method,
+    objects::{Global, JObject, JString},
+    strings::JNIStr,
+};
+use rclinc_shell::SelfTest;
+use rclinc_ui_model::Platform;
+use rclinc_update::Checker;
+use tauri::{AppHandle, RunEvent, WebviewWindowBuilder, Wry};
+
+use crate::{About, App, System, Test, WINDOW, build};
+
+/// Starts with the process and ends with it.
+static APP: OnceLock<App> = OnceLock::new();
+
+/// Which self-test the activity was started for.
+static SELF_TEST: Mutex<Option<String>> = Mutex::new(None);
+
+/// `Phone.kt`.
+struct Phone(Global<JObject<'static>>);
+
+impl Phone {
+    /// Calls a method that gets texts. It returns nothing, or what has gone wrong.
+    fn call(&self, method: &JNIStr, texts: &[&str]) -> Result<(), String> {
+        let call = |env: &mut Env<'_>| {
+            let texts: Result<Vec<_>, _> = texts.iter().map(|text| env.new_string(text)).collect();
+            let texts = texts?;
+            let values: Vec<_> = texts.iter().map(|text| JValue::Object(text)).collect();
+            let problem = match values.len() {
+                0 => env.call_method(&self.0, method, jni_sig!(() -> JString), &values),
+                1 => env.call_method(&self.0, method, jni_sig!((a: JString) -> JString), &values),
+                _ => {
+                    let signature = jni_sig!((a: JString, b: JString) -> JString);
+                    env.call_method(&self.0, method, signature, &values)
+                }
+            };
+            let problem = env.cast_local::<JString>(problem?.l()?)?;
+            let problem = (!problem.is_null()).then(|| problem.try_to_string(env));
+            problem.transpose()
+        };
+        let problem = JavaVM::singleton().and_then(|vm| vm.attach_current_thread(call));
+        match problem {
+            Ok(None) => Ok(()),
+            Ok(Some(problem)) => Err(problem),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+impl System for Phone {
+    fn write_text(&self, text: &str) -> Result<(), String> {
+        self.call(jni_str!("writeText"), &[text])
+    }
+
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        self.call(jni_str!("showNotice"), &[title, body])
+    }
+
+    fn open_downloads(&self) -> Result<(), String> {
+        self.call(jni_str!("openDownloads"), &[])
+    }
+
+    fn log(&self, line: &str) {
+        // There is no other place to report a problem to.
+        let _ = self.call(jni_str!("log"), &[line]);
+    }
+}
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn start(phone: JObject, directory: JString, device: JString, locale: JString, tablet: jboolean) -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn self_test(name: JString),
+};
+
+/// Starts the app without a window. Returns what has gone wrong, or null.
+fn start<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    phone: JObject<'local>,
+    directory: JString<'local>,
+    device: JString<'local>,
+    locale: JString<'local>,
+    tablet: bool,
+) -> jni::errors::Result<JString<'local>> {
+    let system: Arc<dyn System> = Arc::new(Phone(env.new_global_ref(phone)?));
+    let about = About {
+        data_dir: PathBuf::from(directory.try_to_string(env)?),
+        device: device.try_to_string(env)?,
+        locale: locale.try_to_string(env)?,
+        is_tablet: tablet,
+    };
+    match App::start(about, system, Checker::default()) {
+        Ok(app) => {
+            let _ = APP.set(app);
+            Ok(JString::null())
+        }
+        Err(error) => env.new_string(format!("{error:#}")),
+    }
+}
+
+/// The next window is for this self-test.
+fn self_test<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    name: JString<'local>,
+) -> jni::errors::Result<()> {
+    let name = name.try_to_string(env)?;
+    *SELF_TEST.lock().unwrap_or_else(PoisonError::into_inner) = Some(name);
+    Ok(())
+}
+
+/// Runs the windows. Tauri calls this when the first one is opened.
+#[tauri::mobile_entry_point]
+fn run() {
+    if let Some(app) = APP.get()
+        && let Err(error) = show(app)
+    {
+        tracing::error!("cannot show the window: {error:#}");
+    }
+}
+
+fn show(app: &App) -> anyhow::Result<()> {
+    let wanted = SELF_TEST.lock().unwrap_or_else(PoisonError::into_inner);
+    let wanted = wanted.clone();
+    let screen = match wanted.as_deref() {
+        Some("screens") => Arc::default(),
+        _ => app.screen.clone(),
+    };
+    let test = match wanted.as_deref() {
+        None => Test::None,
+        // The phone can show everything that computers show, too.
+        Some("screens") => {
+            let platforms = [Platform::Linux, Platform::Android];
+            Test::Screens(SelfTest::start(&platforms, &screen)?)
+        }
+        #[cfg(debug_assertions)]
+        Some(name) => Test::Trial(app.try_out(name.to_owned())),
+        #[cfg(not(debug_assertions))]
+        Some(_) => Test::None,
+    };
+    let windows = build(tauri::Builder::default(), screen, app.inputs.clone(), test)?;
+    windows.run(|handle, event| {
+        let result = match event {
+            RunEvent::Ready => open(handle, None),
+            // The user has closed the app and opens it again, and it was still running.
+            RunEvent::ActivityRequested { activity_id, .. } => open(handle, Some(activity_id)),
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } => {
+                // The last window is gone, but the process may go on, and get a new one later.
+                api.prevent_exit();
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+        if let Err(error) = result {
+            tracing::error!("cannot open the window: {error:#}");
+        }
+    });
+    Ok(())
+}
+
+fn open(handle: &AppHandle<Wry>, activity: Option<i32>) -> anyhow::Result<()> {
+    let windows = &handle.config().app.windows;
+    let Some(config) = windows.iter().find(|config| config.label == WINDOW) else {
+        anyhow::bail!("the window is not configured");
+    };
+    let mut builder = WebviewWindowBuilder::from_config(handle, config)?.on_navigation(|url| {
+        // Our own page, and nothing else.
+        url.host_str() == Some("tauri.localhost")
+    });
+    if let Some(activity) = activity {
+        builder = builder.activity_id(activity);
+    }
+    builder.build()?;
+    Ok(())
+}

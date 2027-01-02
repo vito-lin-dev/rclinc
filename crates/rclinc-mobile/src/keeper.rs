@@ -1,0 +1,158 @@
+//! Runs the node inside this process (D86).
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use anyhow::bail;
+use rclinc_client::{Answer, Client, ClientError, LocalNode, Request};
+use rclinc_clipboard::{BackendKind, ClipboardBackend, NoClipboard, notify, platform};
+use rclinc_core::v2::DeviceKind;
+use rclinc_node::{Config, DataDir, Node, NodeSetup, Requests};
+use rclinc_shell::{Host, Inputs, Later};
+use rclinc_ui_model::{Effect, Failure, Input, Seen, Trouble};
+
+use crate::{System, clipboard::PhoneClipboard};
+
+/// Passes requests to whatever node is running at the moment.
+#[derive(Debug, Default)]
+struct Present(Mutex<Option<Requests>>);
+
+impl Present {
+    fn set(&self, requests: Option<Requests>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = requests;
+    }
+
+    fn get(&self) -> Option<Requests> {
+        let present = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        present.clone()
+    }
+}
+
+impl LocalNode for Present {
+    fn ask(&self, request: Request) -> Answer<'_> {
+        Box::pin(async move {
+            let requests = self.get().ok_or(ClientError::NotRunning)?;
+            LocalNode::ask(&requests, request).await
+        })
+    }
+}
+
+/// Knows how to run the node. There is never more than one.
+pub(crate) struct Keeper {
+    data_dir: PathBuf,
+    kind: DeviceKind,
+    system: Arc<dyn System>,
+    present: Arc<Present>,
+    node: tokio::sync::Mutex<Option<Node>>,
+}
+
+impl Keeper {
+    pub(crate) fn new(data_dir: &Path, kind: DeviceKind, system: Arc<dyn System>) -> Self {
+        Self {
+            data_dir: data_dir.to_owned(),
+            kind,
+            system,
+            present: Arc::default(),
+            node: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// Asks the node, also after it has been started again.
+    pub(crate) fn client(&self) -> Client {
+        Client::in_process(self.data_dir.clone(), self.present.clone())
+    }
+
+    /// Starts the node, instead of the one that is running.
+    async fn start(&self) -> anyhow::Result<()> {
+        let mut node = self.node.lock().await;
+        self.stop(&mut node).await;
+        let Ok(data_dir) = DataDir::open_patiently(&self.data_dir).await? else {
+            bail!("the data directory is still in use");
+        };
+        let config = data_dir.load_config()?;
+        let started = node.insert(Node::start(self.setup(data_dir, &config)?).await?);
+        self.present.set(Some(started.requests()));
+        Ok(())
+    }
+
+    fn setup(&self, data_dir: DataDir, config: &Config) -> anyhow::Result<NodeSetup> {
+        let clipboard: Box<dyn ClipboardBackend> = match config.clipboard.backend.0 {
+            Some(BackendKind::None) => Box::new(NoClipboard),
+            _ => Box::new(PhoneClipboard::new(self.system.clone())),
+        };
+        Ok(NodeSetup {
+            kind: self.kind,
+            data_dir: Arc::new(data_dir),
+            clipboard: Box::new(|_| clipboard),
+            network: config.network()?,
+            direction: config.sync.direction,
+            images: config.sync.images,
+            // The interface is always there and tells the user in the right language.
+            notifier: notify::disabled(),
+        })
+    }
+
+    async fn stop(&self, node: &mut Option<Node>) {
+        self.present.set(None);
+        if let Some(node) = node.take()
+            && let Err(problem) = node.stop().await
+        {
+            tracing::warn!("the node has not ended well: {problem:#}");
+        }
+    }
+
+    /// Makes this a new device, like `rclinc reset`. Only the settings stay.
+    async fn start_over(&self) -> anyhow::Result<()> {
+        let mut node = self.node.lock().await;
+        self.stop(&mut node).await;
+        let Ok(_lock) = DataDir::open_unchecked_patiently(&self.data_dir).await? else {
+            bail!("the data directory is still in use");
+        };
+        // The key goes first. If this is interrupted, no node starts with what is left (S23).
+        for file in DataDir::identity_files(&self.data_dir)? {
+            fs::remove_file(file)?;
+            platform::sync_directory(&self.data_dir)?;
+        }
+        Ok(())
+    }
+}
+
+impl Host for Keeper {
+    fn seen(&self) -> Later<'_, Seen> {
+        // It ends with this process, and the system can neither install nor start it.
+        let seen = Seen {
+            installed: Some(false),
+            program: None,
+            own: true,
+        };
+        Box::pin(async { seen })
+    }
+
+    fn look_again(&self) -> Later<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn carry_out(self: Arc<Self>, effect: Effect, inputs: Inputs) {
+        inputs.send_later(async move {
+            match effect {
+                Effect::StartOver => {
+                    let done = self.start_over().await;
+                    Input::StartedOver(done.map_err(|error| format!("{error:#}")))
+                }
+                Effect::Check => Input::Checked(Err("not yet".to_owned())),
+                // Starting is all that is left of what a phone has.
+                _ => Input::Started(self.start().await.map_err(|error| Failure {
+                    trouble: Trouble::ServiceFailed,
+                    details: format!("{error:#}"),
+                })),
+            }
+        });
+    }
+
+    fn end(&self) -> Later<'_, ()> {
+        Box::pin(async { self.stop(&mut *self.node.lock().await).await })
+    }
+}

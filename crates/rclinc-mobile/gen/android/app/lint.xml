@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- Made anew by every build, by the library that shows the page. Nobody here can correct it. -->
+    <issue id="all">
+        <ignore path="**/generated/**" />
+    </issue>
+</lint>

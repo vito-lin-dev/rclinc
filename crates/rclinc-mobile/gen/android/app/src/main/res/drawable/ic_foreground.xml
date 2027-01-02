@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sheets of crates/rclinc-gui/icons/icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1400"
+    android:viewportHeight="1400">
+    <group
+        android:translateX="188"
+        android:translateY="180">
+        <path
+            android:fillColor="#99F6E4"
+            android:pathData="M300,224h268a56,56 0 0 1 56,56v368a56,56 0 0 1 -56,56h-268a56,56 0 0 1 -56,-56v-368a56,56 0 0 1 56,-56z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M456,336h268a56,56 0 0 1 56,56v368a56,56 0 0 1 -56,56h-268a56,56 0 0 1 -56,-56v-368a56,56 0 0 1 56,-56z" />
+        <path
+            android:fillColor="#0F766E"
+            android:pathData="M488,452h204a20,20 0 0 1 0,40h-204a20,20 0 0 1 0,-40zM488,548h204a20,20 0 0 1 0,40h-204a20,20 0 0 1 0,-40zM488,644h108a20,20 0 0 1 0,40h-108a20,20 0 0 1 0,-40z" />
+    </group>
+</vector>

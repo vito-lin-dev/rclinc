@@ -9,7 +9,7 @@ publish = false
 # A workspace of its own: `cargo build --workspace` in the main one must not need any
 # graphics library (D56).
 [workspace]
-members = ["../rclinc-shell"]
+members = ["../rclinc-mobile", "../rclinc-shell"]
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

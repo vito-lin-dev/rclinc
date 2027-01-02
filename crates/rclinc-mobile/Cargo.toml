@@ -1,0 +1,45 @@
+[package]
+name = "rclinc-mobile"
+description = "The app of rclinc for phones and tablets"
+version = "0.3.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+workspace = "../rclinc-gui"
+
+# Android loads a library instead of starting a program. The tests need the other kind.
+[lib]
+name = "rclinc_mobile_lib"
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0"
+rclinc-client = { path = "../rclinc-client" }
+rclinc-clipboard = { path = "../rclinc-clipboard" }
+rclinc-core = { path = "../rclinc-core" }
+rclinc-node = { path = "../rclinc-node" }
+rclinc-shell = { path = "../rclinc-shell" }
+rclinc-ui-model = { path = "../rclinc-ui-model" }
+rclinc-update = { path = "../rclinc-update", features = ["request"] }
+serde_json = "1.0"
+# The same as in rclinc-gui.
+tauri = { version = "2.13", features = ["custom-protocol"] }
+tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Talks to the part in Kotlin. The version that iroh uses as well.
+jni = "0.22"
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dev-dependencies]
+rclinc-net = { path = "../rclinc-net" }
+rclinc-update = { path = "../rclinc-update", features = ["fake"] }
+serde = { version = "1.0", features = ["derive"] }
+tauri = { version = "2.13", features = ["test"] }
+tempfile = "3.27"

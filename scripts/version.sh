@@ -11,12 +11,14 @@ if [ -z "$version" ]; then
     echo "Cargo.toml names no version" >&2
     exit 1
 fi
-# The graphical interface is a workspace of its own.
-gui=$(sed -n '/^\[package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' crates/rclinc-gui/Cargo.toml)
-if [ "$gui" != "$version" ]; then
-    echo "the version is $version, but crates/rclinc-gui/Cargo.toml says $gui" >&2
-    exit 1
-fi
+# The graphical interfaces are in a workspace of their own.
+for crate in rclinc-gui rclinc-mobile; do
+    own=$(sed -n '/^\[package\]/,/^\[/s/^version = "\([^"]*\)".*/\1/p' "crates/$crate/Cargo.toml")
+    if [ "$own" != "$version" ]; then
+        echo "the version is $version, but crates/$crate/Cargo.toml says $own" >&2
+        exit 1
+    fi
+done
 if [ $# -gt 0 ] && [ "$1" != "v$version" ]; then
     number=${1#"v$version-rc."}
     if [ "$number" = "$1" ] || ! [[ $number =~ ^[1-9][0-9]*$ ]]; then
