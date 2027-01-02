@@ -37,11 +37,14 @@ if [ ! -d "$ANDROID_HOME/${image//;//}" ] || [ ! -x "$emulator" ]; then
     (yes || true) | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
 fi
 directory=$(mktemp -d)
+# Without this, the two tools look at different places if XDG_CONFIG_HOME is set.
+export ANDROID_AVD_HOME=$directory/known
+mkdir "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" --silent create avd --force --name "$name" --package "$image" \
     --device pixel_6 --path "$directory/avd" >/dev/null
 
 "$emulator" -avd "$name" -port "$port" -no-window -no-audio -no-boot-anim -no-snapshot \
-    -gpu swiftshader_indirect -camera-back none -camera-front none \
+    -gpu swiftshader_indirect -camera-back emulated -camera-front none \
     -memory "${RCLINC_EMULATOR_MEMORY:-2048}" -cores 2 >"$directory/log" 2>&1 &
 process=$!
 
