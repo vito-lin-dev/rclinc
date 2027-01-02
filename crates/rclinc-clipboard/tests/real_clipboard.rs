@@ -19,7 +19,7 @@ use std::{
 
 use rclinc_clipboard::{
     BackendOptions, ClipboardBackend, ClipboardChange, Health, OnChange, open,
-    testing::{Marking, copy},
+    testing::{Copied, Marking, copy},
 };
 use rclinc_core::{ClipText, Sensitivity};
 
@@ -80,6 +80,15 @@ fn real_clipboard() -> Option<Clipboard> {
     })
 }
 
+/// Another program copies a text and goes on running, like most programs of a user. If it ended
+/// with the test, GNOME would put its text back, which can replace what the next test copies.
+fn copy_and_stay(text: &str, marking: Marking) {
+    static PROGRAMS: Mutex<Vec<Copied>> = Mutex::new(Vec::new());
+    let program = copy(text, marking).unwrap();
+    let mut programs = PROGRAMS.lock().unwrap_or_else(PoisonError::into_inner);
+    programs.push(program);
+}
+
 impl Clipboard {
     fn next(&self) -> ClipboardChange {
         let report = self.reports.recv_timeout(PATIENCE);
@@ -106,7 +115,7 @@ fn a_text_marked_by_another_program_is_sensitive() {
     let Some(clipboard) = real_clipboard() else {
         return;
     };
-    let _copied = copy("RCLINC_TEST_MARKER_marked", Marking::Sensitive).unwrap();
+    copy_and_stay("RCLINC_TEST_MARKER_marked", Marking::Sensitive);
     let change = clipboard.next();
     assert_eq!(change.sensitivity, Sensitivity::Sensitive);
     assert_eq!(change.text.as_str(), "", "it was not even read");
@@ -120,7 +129,7 @@ fn a_text_without_a_mark_is_not_sensitive() {
         return;
     };
     let text = "RCLINC_TEST_MARKER_from another program, 不帶標記";
-    let _copied = copy(text, Marking::None).unwrap();
+    copy_and_stay(text, Marking::None);
     let change = clipboard.next();
     assert_eq!(change.sensitivity, Sensitivity::NotSensitive);
     assert_eq!(change.text.as_str(), text);
