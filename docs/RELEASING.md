@@ -6,7 +6,7 @@
 
 - **候選版的流程已經執行過。** 2026-12-27，`v0.1.0-rc.1`（`b04dcd7`）建立了 pre-release 與十個檔案。第一次執行沒有完成，重新執行失敗的工作後成功。
 - **正式版的流程也執行過。** 2026-12-29，`v0.1.0`（`2f4fd2e`，與 `v0.1.0-rc.2` 相同）建立了 release 與十個檔案，九個校驗碼都正確。
-- **formula 指向 `v0.1.1`，** 2026-12-31 在 CI 的 Mac（Apple 晶片）上照使用者的方式安裝成功。這個 repository 本身就是 tap，見[第 4 節](#4-更新-homebrew-formula)。
+- **formula 指向 `v0.2.1`。** 2026-12-31 在 CI 的 Mac（Apple 晶片）上照使用者的方式安裝 `v0.1.1` 成功；之後各版的結果見 Actions 頁面的「Homebrew」。這個 repository 本身就是 tap，見[第 4 節](#4-更新-homebrew-formula)。
 
 發佈是公開的，而且標籤一旦被別人抓走就收不回來。版本號不要重複使用：發現問題時修正後發佈下一個版本。
 
@@ -118,7 +118,11 @@ gh release delete v0.1.0-rc.2 --cleanup-tag
    scripts/interop.sh v0.2.0
    ```
 
-   CI 在每次推送也會對每一版各執行一次，版本寫在 `.github/workflows/ci.yml` 的 `matrix.version`。目前是 `v0.1.1`（不會同步圖片）與 `v0.2.0`（會）。**不要刪除它指定的標籤，** 否則這個工作會失敗。`.github/workflows/desktops.yml` 也用到 `v0.1.1` 的擴充套件。
+   ```bash
+   scripts/interop.sh v0.2.1
+   ```
+
+   CI 在每次推送也會對每一版各執行一次，版本寫在 `.github/workflows/ci.yml` 的 `matrix.version`。目前是 `v0.1.1`（不會同步圖片）、`v0.2.0` 與 `v0.2.1`（會）。**不要刪除它指定的標籤，** 否則這個工作會失敗。`.github/workflows/desktops.yml` 也用到 `v0.1.1` 的擴充套件。
 
    - 每發佈一個正式版，加上使用者最可能還在用的那一版，並保留一個只有 `rclinc/sync/1` 的版本。協定改變、本來就不能互通的那一次，先決定要怎麼告訴使用者，再改這個值。
 

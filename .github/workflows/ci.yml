@@ -104,8 +104,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The last one without images, and the first one with them.
-        version: [v0.1.1, v0.2.0]
+        # The last one without images, and those with them.
+        version: [v0.1.1, v0.2.0, v0.2.1]
     env:
       OLD_VERSION: ${{ matrix.version }}
     steps:
