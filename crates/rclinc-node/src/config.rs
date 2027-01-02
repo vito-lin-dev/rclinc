@@ -119,6 +119,19 @@ impl Default for GuiConfig {
     }
 }
 
+/// What a phone does with images that are too large.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LargeImages {
+    /// The user is asked each time.
+    #[default]
+    Ask,
+    /// A smaller copy is sent.
+    Shrink,
+    /// Nothing is sent.
+    Refuse,
+}
+
 /// Settings that only mean something on a phone. Everywhere else they are only checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -127,6 +140,10 @@ pub struct MobileConfig {
     pub keep_connected: bool,
     /// Send what is in the clipboard when the app is opened.
     pub send_on_open: bool,
+    /// Get images at once where the traffic may cost money.
+    pub fetch_on_metered: bool,
+    /// What happens with images that are larger than rclinc shares.
+    pub large_images: LargeImages,
 }
 
 /// A language of the graphical interface.

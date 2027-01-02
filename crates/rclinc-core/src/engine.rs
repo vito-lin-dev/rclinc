@@ -105,6 +105,9 @@ pub enum Input {
         /// The message.
         message: Message,
     },
+    /// Whether new images wait until the user asks for them, for instance because the traffic
+    /// costs money. Until this comes for the first time, they do not.
+    SavesData(bool),
     /// An answer to [`Action::FetchImage`]. Whoever gives it has checked that the image is what
     /// the item describes.
     ImageFetched {
@@ -416,6 +419,8 @@ pub struct Engine {
     pause: Option<Pause>,
     /// Whether images are synchronised here.
     images: bool,
+    /// Whether only those images are fetched that the user asks for.
+    saves_data: bool,
     store: Store,
     /// The images to be fetched: at most one that was chosen, and one that was the newest item.
     wanted: Vec<Wanted>,
@@ -457,6 +462,7 @@ impl Engine {
             direction: Direction::default(),
             pause: state.pause,
             images: false,
+            saves_data: false,
             store: Store::default(),
             wanted: Vec::new(),
             last_request: 0,
@@ -650,6 +656,8 @@ impl Engine {
             Input::MessageReceivedV2 { from, message } => {
                 self.on_message(from, Wire::Second, message, &mut out);
             }
+            // What is under way goes on. Ending it would waste what has arrived already.
+            Input::SavesData(saves_data) => self.saves_data = saves_data,
             Input::ImageFetched { id, result } => self.on_image_fetched(id, result, &mut out),
             Input::PathChanged { peer, is_relayed } => {
                 if let Some(peer) = self.peers.get_mut(&peer) {
@@ -1162,6 +1170,10 @@ impl Engine {
                 }
                 out.push(Action::CancelFetch { id: request.id });
                 wanted.request = None;
+            }
+            if self.saves_data && !wanted.is_chosen {
+                self.wanted.push(wanted);
+                continue;
             }
             let (hash, info) = (wanted.hash, wanted.info);
             let mut sources = self.sources(hash);

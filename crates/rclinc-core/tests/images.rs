@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use rclinc_core::{
-    Action, ByeReason, ClipText, Command, Direction, Event, HISTORY_LEN, Image, ImageData, Input,
-    ItemError, LamportTs, Message, Pause, Sensitivity,
+    Action, ByeReason, ClipText, Command, Direction, Event, HISTORY_LEN, Image, ImageData,
+    ImageState, Input, ItemError, LamportTs, Message, Pause, Selection, Sensitivity,
     v2::{self, Capabilities, DeviceKind},
 };
 use support::{World, image, key};
@@ -537,4 +537,35 @@ proptest! {
         payload[position] = value;
         let _ = v2::Message::from_payload(&payload);
     }
+}
+
+/// A phone whose traffic costs money only gets the images that its user wants.
+#[test]
+fn whoever_saves_data_gets_images_only_on_request() {
+    let mut world = World::group_with(&[NEW, NEW]);
+    world.input(1, Input::SavesData(true));
+    world.copy_image(0, 30);
+    world.copy(0, "text");
+    world.copy_image(0, 40);
+    world.settle();
+    // It knows about them, and texts come as always.
+    assert_eq!(world.history(1), ["image 40", "text", "image 30"]);
+    assert_eq!(world.nodes[1].clipboard.as_deref(), Some("text"));
+    for width in [30, 40] {
+        let state = world.nodes[1].engine.image_state(image(width).hash());
+        assert_eq!(state, ImageState::Available, "{width}");
+    }
+    let oldest = Command::Copy(Selection::Number(3));
+    world.command(1, oldest).unwrap();
+    world.settle();
+    assert_eq!(world.nodes[1].clipboard.as_deref(), Some("image 30"));
+    let other = world.nodes[1].engine.image_state(image(40).hash());
+    assert_eq!(other, ImageState::Available);
+
+    // Without limits, the newest one comes by itself, like before.
+    world.copy_image(0, 50);
+    world.settle();
+    world.input(1, Input::SavesData(false));
+    world.settle();
+    assert_eq!(world.nodes[1].clipboard.as_deref(), Some("image 50"));
 }

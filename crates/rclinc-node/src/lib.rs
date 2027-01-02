@@ -22,7 +22,7 @@ mod versions;
 
 pub use config::Config;
 pub use data_dir::{DataDir, InUse, KeyGuard, KeyLost};
-pub use node::{ClipboardFactory, Node, NodeSetup, now};
+pub use node::{ClipboardFactory, DataSaver, Node, NodeSetup, now};
 pub use repetition::Repetitions;
 pub use requests::{PendingRequest, Requests};
 pub use subscribers::{Queue, Subscribers};

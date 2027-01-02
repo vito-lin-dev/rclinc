@@ -90,6 +90,19 @@ pub struct Node {
     address: EndpointAddr,
     requests: Requests,
     data_dir: PathBuf,
+    saver: DataSaver,
+}
+
+/// Tells a node whether new images wait until the user asks for them. Texts always come. It can
+/// outlive the node, and does nothing then.
+#[derive(Debug, Clone)]
+pub struct DataSaver(mpsc::UnboundedSender<FromOutside>);
+
+impl DataSaver {
+    /// Until the first call, images come at once.
+    pub fn set(&self, saves_data: bool) {
+        let _ = self.0.send(FromOutside::SavesData(saves_data));
+    }
 }
 
 impl Node {
@@ -117,7 +130,7 @@ impl Node {
         let (change_sender, changes) = mpsc::unbounded_channel();
         let from_backend = change_sender.clone();
         let clipboard = clipboard(Arc::new(move |change| {
-            let _ = from_backend.send(FromClipboard::Changed(change));
+            let _ = from_backend.send(FromOutside::Changed(change));
         }));
         engine.set_images(images && clipboard.handles_images());
         let subscribers = Subscribers::default();
@@ -126,6 +139,7 @@ impl Node {
         let (stop, stopped) = oneshot::channel();
         let path = data_dir.path().to_owned();
 
+        let saver = DataSaver(change_sender.clone());
         let running = Running {
             data_dir,
             engine,
@@ -165,6 +179,7 @@ impl Node {
             address,
             requests,
             data_dir: path,
+            saver,
         })
     }
 
@@ -176,6 +191,11 @@ impl Node {
     /// Takes requests to this node.
     pub fn requests(&self) -> Requests {
         self.requests.clone()
+    }
+
+    /// Decides what happens with new images.
+    pub fn data_saver(&self) -> DataSaver {
+        self.saver.clone()
     }
 
     /// Asks this node from inside the same process. It can outlive the node, and says then that
@@ -199,8 +219,12 @@ impl Node {
     }
 }
 
-/// What comes from the clipboard backend, in the order in which it happened.
-enum FromClipboard {
+/// What comes from the clipboard backend, in the order in which it happened, and what the program
+/// around this node says.
+#[derive(Debug)]
+enum FromOutside {
+    /// See [`DataSaver`].
+    SavesData(bool),
     Changed(ClipboardChange),
     /// The image with this hash is there.
     ImageWritten(ContentHash),
@@ -225,7 +249,7 @@ struct Running {
     /// Where the program is. Linux gives another answer once an update has replaced it.
     program: Option<String>,
     clipboard: Box<dyn ClipboardBackend>,
-    to_self: mpsc::UnboundedSender<FromClipboard>,
+    to_self: mpsc::UnboundedSender<FromOutside>,
     resuming: Option<Resuming>,
     /// How many attempts to resume there were.
     resumes: u64,
@@ -315,7 +339,7 @@ impl Running {
     async fn run(
         mut self,
         mut net_events: Events,
-        mut changes: mpsc::UnboundedReceiver<FromClipboard>,
+        mut changes: mpsc::UnboundedReceiver<FromOutside>,
         mut requests: mpsc::Receiver<PendingRequest>,
         mut stopped: oneshot::Receiver<()>,
     ) -> anyhow::Result<()> {
@@ -332,12 +356,16 @@ impl Running {
                 _ = &mut stopped => break Ok(()),
                 Some(event) = net_events.recv() => self.on_net_event(event),
                 Some(message) = changes.recv() => match message {
-                    FromClipboard::Changed(change) => self.on_clipboard_change(change),
-                    FromClipboard::ImageWritten(hash) => {
+                    FromOutside::Changed(change) => self.on_clipboard_change(change),
+                    FromOutside::SavesData(saves_data) => {
+                        let actions = self.engine.handle(Input::SavesData(saves_data));
+                        self.perform(actions)
+                    }
+                    FromOutside::ImageWritten(hash) => {
                         let actions = self.engine.handle(Input::ImageWritten(hash));
                         self.perform(actions)
                     }
-                    FromClipboard::Settled(number) => self.on_settled(number),
+                    FromOutside::Settled(number) => self.on_settled(number),
                 },
                 () = pause_over(pause), if self.resuming.is_none() => {
                     self.start_resuming(None);
@@ -680,7 +708,7 @@ impl Running {
         });
         let to_self = self.to_self.clone();
         self.clipboard.settle(Box::new(move || {
-            let _ = to_self.send(FromClipboard::Settled(number));
+            let _ = to_self.send(FromOutside::Settled(number));
         }));
     }
 
@@ -734,7 +762,7 @@ impl Running {
                     tracing::debug!(?hash, "writing an image to the clipboard");
                     let to_self = self.to_self.clone();
                     let written = Box::new(move || {
-                        let _ = to_self.send(FromClipboard::ImageWritten(hash));
+                        let _ = to_self.send(FromOutside::ImageWritten(hash));
                     });
                     if let Err(error) = self.clipboard.write_image_then(&image, written) {
                         tracing::warn!("{error}");
