@@ -76,6 +76,9 @@ struct State {
     problem: Option<String>,
     /// What could not be written yet.
     waiting: Option<Waiting>,
+    /// That was written because the app came to the front, and the user has been told to press a
+    /// button for it.
+    handed_over: bool,
     /// What was written while the app was not in front, until somebody has looked.
     unproven: Option<Written>,
     /// When the app has come to the front, as long as it is there.
@@ -227,6 +230,7 @@ impl Board {
             return Ok(());
         }
         let told = state.keeps;
+        state.handed_over = false;
         state.waiting = Some(Waiting {
             copy: copy.clone(),
             at: glance.now,
@@ -269,7 +273,7 @@ impl Board {
         let glance = self.system.glance();
         let mut state = self.state();
         let Some(waiting) = state.waiting.take() else {
-            return Ok(false);
+            return Ok(mem::take(&mut state.handed_over));
         };
         self.system.withdraw();
         self.write(&mut state, &waiting.copy, &glance)
@@ -292,17 +296,18 @@ impl Board {
         }
         let missed = self.learn(&mut state, &glance);
         // Whatever was copied on this phone after that is newer.
-        let waiting = state.waiting.take().map(|it| {
-            if it.told {
-                self.system.withdraw();
-            }
-            (it.copy, it.at)
-        });
+        let waiting = state.waiting.take();
+        let told = waiting.as_ref().is_some_and(|it| it.told);
+        if told {
+            self.system.withdraw();
+        }
+        let waiting = waiting.map(|it| (it.copy, it.at));
         if let Some((copy, at)) = waiting.or(missed)
             && (glance.mark.is_some() || glance.copied.is_none_or(|copied| copied < at))
         {
-            if let Err(problem) = self.write(&mut state, &copy, &glance) {
-                tracing::warn!("cannot write to the clipboard: {problem}");
+            match self.write(&mut state, &copy, &glance) {
+                Ok(()) => state.handed_over = told,
+                Err(problem) => tracing::warn!("cannot write to the clipboard: {problem}"),
             }
             return None;
         }
@@ -614,6 +619,24 @@ mod tests {
         open(&it);
         assert_eq!(it.board.behind(), Behind::Works);
         assert!(it.phone.offers.lock().unwrap().is_empty());
+    }
+
+    /// Pressing the notification brings the app to the front for a moment, and then another look
+    /// can be faster than the button.
+    #[test]
+    fn whoever_presses_the_notification_hears_that_it_is_there() {
+        let it = setting(true);
+        it.phone.copy();
+        it.phone.ignores.store(true, Ordering::Relaxed);
+        arrive(&it, "first");
+        open(&it);
+        it.phone.show(false);
+        it.board.look();
+        arrive(&it, "second");
+        open(&it);
+        assert_eq!(it.phone.text(), "second");
+        assert_eq!(it.board.write_waiting(), Ok(true));
+        assert_eq!(it.board.write_waiting(), Ok(false));
     }
 
     #[test]
