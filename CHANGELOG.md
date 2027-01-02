@@ -14,7 +14,7 @@ to `0.2`, but not with the third.
   `state.format-<number>.backup` next to it. An older version refuses to start with a
   newer file and leaves it as it is.
 
-## 0.2.1 (not released yet)
+## 0.2.1 (2027-01-02)
 
 It works together with 0.2.0 and 0.1: the protocols and the `state` file are the same.
 
