@@ -50,19 +50,19 @@ log() {
     adb logcat -d -s RustStdoutStderr:I rclinc:V AndroidRuntime:E libc:F
 }
 
-# Starts the app for the self-test $1, which can have something behind its name.
+# Starts the app for the self-test $1, which can have something behind its name. $2 is for "am".
 launch() {
     adb logcat -c
-    adb shell "am start -W -n $app/.MainActivity --es self_test '$1'" >/dev/null
+    adb shell "am start -W ${2:-} -n $app/.MainActivity --es self_test '$1'" >/dev/null
 }
 
 fail() {
     echo "FAIL $1" >&2
     # The emulator says a lot about its graphics.
-    adb logcat -d -s RustStdoutStderr:V rclinc:V AndroidRuntime:E libc:F DEBUG:F \
+    adb logcat -d -s RustStdoutStderr:V rclinc:V tester:V AndroidRuntime:E libc:F DEBUG:F \
         chromium:V Console:V | grep -v -e 'bind attrib' -e 'child/runtime_features' | tail -150 >&2
     case $1 in
-        *waited* | *deadline*) where_it_is >&2 || true ;;
+        *waited* | *deadline* | *never*) where_it_is >&2 || true ;;
     esac
     exit 1
 }
@@ -220,14 +220,14 @@ pretend_nothing() {
 test_layout() {
     local kind size density letters
     start_over
-    while read -r kind size density letters; do
+    while read -r kind size density letters <&3; do
         adb shell am force-stop "$app"
-        pretend "$size" "$density" "$letters" </dev/null
-        launch layout </dev/null
-        await "layout on a $kind $size with letters of $letters" 'self-test: passed' </dev/null
-        log </dev/null | finds "starts as a $kind" || fail "layout: $size is no $kind"
+        pretend "$size" "$density" "$letters"
+        launch layout
+        await "layout on a $kind $size with letters of $letters" 'self-test: passed'
+        log | finds "starts as a $kind" || fail "layout: $size is no $kind"
         echo "ok   layout on a $kind $size with letters of $letters: $line"
-    done <<'SCREENS'
+    done 3<<'SCREENS'
 Phone 1080x2400 420 1.0
 Phone 2400x1080 420 1.0
 Phone 720x1280 320 2.0
@@ -247,16 +247,16 @@ test_pictures() {
     [ "$api" -ge 33 ] || { echo "--   pictures: needs Android 13"; return; }
     mkdir -p "$RCLINC_PICTURES"
     start_over
-    while read -r kind size density letters language screen; do
+    while read -r kind size density letters language screen <&3; do
         adb shell am force-stop "$app"
-        pretend "$size" "$density" "$letters" </dev/null
-        adb shell cmd locale set-app-locales "$app" --locales "$language" </dev/null
-        launch "picture $screen" </dev/null
-        await "picture $screen" 'self-test: passed' </dev/null
+        pretend "$size" "$density" "$letters"
+        adb shell cmd locale set-app-locales "$app" --locales "$language"
+        launch "picture $screen"
+        await "picture $screen" 'self-test: passed'
         name=$kind-$language-$(tr -c 'a-zA-Z\n' - <<<"$screen").png
-        adb exec-out screencap -p </dev/null >"$RCLINC_PICTURES/$name"
+        adb exec-out screencap -p >"$RCLINC_PICTURES/$name"
         echo "ok   picture $name"
-    done <<'SCREENS'
+    done 3<<'SCREENS'
 phone 1080x2400 420 1.0 en-US setup Welcome
 phone 1080x2400 420 1.0 en-US images
 phone 1080x2400 420 1.0 zh-Hant-TW images
@@ -268,7 +268,7 @@ phone-letters 1080x2400 420 2.0 zh-Hant-TW images
 tablet 1600x2560 320 1.0 zh-Hant-TW images
 tablet-side 2560x1600 320 1.0 en-US checked warn
 SCREENS
-    adb shell cmd locale set-app-locales "$app" --locales '' </dev/null
+    adb shell cmd locale set-app-locales "$app" --locales ''
     pretend_nothing
 }
 
@@ -481,6 +481,7 @@ test_ignored() {
     adb shell cmd statusbar expand-notifications
     tap_text 'Something new from another device'
     eventually "a pressed notification" has_pressed
+    adb shell cmd statusbar collapse
     come_back
     await ignored 'self-test: passed'
     echo "ok   ignored: $line"
@@ -504,9 +505,23 @@ test_return() {
     # Only ends what the user does not notice, like the system when it needs memory.
     eventually "the end of the process" kill_cached
     from_computer 'while the app was gone'
-    launch returned
+    # The system would restore the window together with what it was started with.
+    launch returned --activity-clear-task
     await returned 'self-test: passed'
     echo "ok   return: $line"
+    # This is what it does for a user.
+    go_home
+    eventually "another app in front" not_in_front
+    eventually "the end of the process" kill_cached
+    come_back
+    eventually "the page of before" shows Devices
+    echo "ok   return, as the system restores it"
+}
+
+# Whether the page in front has this text.
+shows() {
+    adb shell uiautomator dump /data/local/tmp/window.xml
+    adb shell cat /data/local/tmp/window.xml | finds -E "(text|content-desc)=\"$1\""
 }
 
 kill_cached() {
@@ -567,11 +582,24 @@ test_button() {
     echo "ok   button: $line"
 }
 
-# Presses the tile in the quick settings.
+# Presses the tile in the quick settings. The system ignores that until it has prepared the tile.
 tap_tile() {
+    local end=$((SECONDS + 60)) next=0 before
+    before=$(count_presses)
     adb shell cmd statusbar add-tile "$app/$app.SendTile"
     adb shell cmd statusbar expand-settings
-    adb shell cmd statusbar click-tile "$app/$app.SendTile"
+    until [ "$(count_presses)" -gt "$before" ]; do
+        [ "$SECONDS" -lt "$end" ] || fail "waited a minute for: a pressed tile"
+        if [ "$SECONDS" -ge "$next" ]; then
+            adb shell cmd statusbar click-tile "$app/$app.SendTile"
+            next=$((SECONDS + 5))
+        fi
+        sleep 0.2
+    done
+}
+
+count_presses() {
+    log | grep -c 'the tile is pressed' || true
 }
 
 # The quick settings (needs "pair").
@@ -612,7 +640,8 @@ with open(sys.argv[1], "wb") as file:
         + part(b"tEXt", b"Comment\0RCLINC_TEST_MARKER_image")
         + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
 PYTHON
-    DISPLAY=$screen xclip -selection clipboard -t image/png -i "$work/image.png"
+    # It stays there for those who paste, and must not keep the output of this function open.
+    DISPLAY=$screen xclip -selection clipboard -t image/png -i "$work/image.png" >/dev/null 2>&1
     sha256sum "$work/image.png" | cut -d' ' -f1
 }
 
@@ -836,17 +865,19 @@ tap_text() {
 }
 
 tap_what() {
-    local end=$((SECONDS + 60)) x y
+    local end=$((SECONDS + 60)) x y before=
     while true; do
         adb shell uiautomator dump /data/local/tmp/window.xml >/dev/null 2>&1 || true
         read -r x y < <(adb shell cat /data/local/tmp/window.xml 2>/dev/null |
             tr '>' '\n' | grep -E "$1" | head -1 |
             sed 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/' |
             awk '{ print int(($1 + $3) / 2), int(($2 + $4) / 2) }') || true
-        if [ -n "${x:-}" ]; then
+        # What is still moving would be somewhere else by then.
+        if [ -n "${x:-}" ] && [ "$x $y" = "$before" ]; then
             adb shell input tap "$x" "$y"
             return
         fi
+        before="${x:-} ${y:-}"
         if [ "$SECONDS" -ge "$end" ]; then
             # Without the texts.
             adb shell cat /data/local/tmp/window.xml | grep -o 'resource-id="[^"]*"' | sort -u >&2
@@ -882,7 +913,7 @@ test_local_network() {
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
     tests=(screens layout pictures download welcome offline pair reconnect receive stay ignored return share
-        button tile private image send_image large_image metered
+        button tile private reconnect image send_image large_image reconnect metered
         secure check scan camera early backup key local_network)
 fi
 adb install -r -g "$apk" >/dev/null
@@ -895,7 +926,17 @@ failed=()
 for test in "${tests[@]}"; do
     # The others can still tell something. Without the "if", a failure inside ends the test at once.
     set +e
-    (set -e; "test_$test")
+    (set -e; "test_$test") </dev/null &
+    running=$!
+    end=$((SECONDS + 600))
+    while kill -0 "$running" 2>/dev/null; do
+        if [ "$SECONDS" -ge "$end" ]; then
+            echo "FAIL $test: it took more than ten minutes" >&2
+            kill "$running"
+        fi
+        sleep 0.2
+    done
+    wait "$running"
     code=$?
     set -e
     if [ "$code" -ne 0 ]; then
@@ -905,6 +946,7 @@ for test in "${tests[@]}"; do
         adb shell "run-as $app sed -i /keep_connected/d no_backup/rclinc/config.toml"
         adb shell cmd appops set "$app" WRITE_CLIPBOARD allow
         adb shell cmd connectivity airplane-mode disable
+        adb shell cmd statusbar collapse
         pretend_nothing
     fi
 done

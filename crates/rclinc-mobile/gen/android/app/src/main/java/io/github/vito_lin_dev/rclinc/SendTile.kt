@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.util.Log
 
 /** Sends the clipboard from the quick settings. Only the system can bind to this. */
 class SendTile : TileService() {
@@ -20,6 +21,7 @@ class SendTile : TileService() {
 
     override fun onClick() {
         super.onClick()
+        Log.i(TAG, "the tile is pressed")
         // Nobody else gets the clipboard of a locked phone.
         if (isLocked) unlockAndRun(::open) else open()
     }

@@ -50,7 +50,10 @@ impl Trial {
         });
         let page = match timeout(Duration::from_secs(60), fitting).await {
             Ok(page) => page?.clone(),
-            Err(_) => bail!("the page never showed {name}"),
+            Err(_) => {
+                let page = self.latest().map_or_else(String::new, |view| view.page);
+                bail!("the page never showed {name}, but {page:?}")
+            }
         };
         let view = page.context("nothing was shown")?;
         view.map_err(anyhow::Error::msg)
@@ -443,9 +446,13 @@ async fn show(hands: Hands) -> anyhow::Result<String> {
 
 /// Lets the app look at itself.
 async fn check(hands: Hands) -> anyhow::Result<String> {
-    hands.press(Action::Check);
-    let page = hands.trial.page("the findings", contains("WebView"));
-    let page = serde_json::to_value(page.await?)?;
+    // The node may not be there yet, and then the page offers to try again.
+    let found = eventually_within(LONG, "the findings", async || {
+        hands.press(Action::Check);
+        let findings = hands.trial.page("the findings", contains("WebView"));
+        timeout(Duration::from_secs(5), findings).await.ok()
+    });
+    let page = serde_json::to_value(found.await??)?;
     let mut report = Vec::new();
     lines(&page, &mut report);
     let start = report.iter().position(|line| line.starts_with("rclinc "));
@@ -532,7 +539,8 @@ const MARKER: &str = "RCLINC_TEST_MARKER_";
 
 /// Tells whoever runs this that it can go on.
 fn at(point: &str) {
-    println!("self-test: at: {point}");
+    // Together with what the other parts of the app write, and so in the right order.
+    tracing::info!("self-test: at: {point}");
 }
 
 async fn online(hands: &Hands, count: usize) -> anyhow::Result<()> {
