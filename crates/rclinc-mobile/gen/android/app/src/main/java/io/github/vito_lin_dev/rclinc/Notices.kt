@@ -70,6 +70,9 @@ internal class Notices(private val context: Context) {
             .setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setContentIntent(window(Intent(context, MainActivity::class.java), 0))
+            // Otherwise, the system puts all of them into one, which hides the buttons and only opens
+            // the app.
+            .setGroup(id)
     }
 
     private fun window(intent: Intent, number: Int) =
