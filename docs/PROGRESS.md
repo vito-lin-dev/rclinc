@@ -972,3 +972,27 @@ The branch is `phase-8`. The specification is not part of the repository.
 - The first run of the emulators on GitHub failed before any test: the two tools of Android looked for the
   emulator at different places. `scripts/emulator.sh` names the place now.
 - On the Mac, all checks passed, including `scripts/check-android.sh aarch64`.
+
+## J5 Receiving and staying connected
+
+- In front, the newest text goes into the clipboard, like on a computer. In the background it does too if the
+  user has turned on staying connected, and otherwise as soon as the app is opened again.
+- `KeepService` keeps the process for that. It has the type `connectedDevice`, a notification that says to how
+  many devices the phone is connected, and a button that ends it.
+- The documents of Android do not say whether writing works in the background, so the app finds it out on each
+  phone, and a notification with a button takes over where it does not. The page "Check" says what it has found.
+- New tests in the emulator: receiving in front, staying connected with the time limit of Android 15 for other
+  services set to three seconds, a system that ignores what is written, and a process that the system has ended.
+- What the first run of the emulators has shown: the emulators of GitHub start in about half a minute, and the app
+  ended at once, because Kotlin and Rust disagreed about the type of one parameter. That is corrected.
+- A test of J3 read a file on Windows while it was locked. It gives the lock back before now.
+
+## J6 Four ways to send
+
+- The button on the first page, sharing, the menu of a selected text and the quick settings. The clipboard is
+  only read after the user has pressed something, except if "Send when opening" is on, which is off at first.
+- What another app has marked as private is not sent, and the reason is shown. A phone that has not been set up
+  leads to the first setup, which says that the text has to be sent again afterwards.
+- Other apps reach the main window, the small window for sharing and the tile, and nothing else (S35).
+  `scripts/check-android.sh` reads that from the finished APK.
+- Each way has a test in the emulator that ends with the text on the other device.

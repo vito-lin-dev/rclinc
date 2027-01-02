@@ -993,3 +993,27 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   (D92), and ZXing is a second large one in Java. `rqrr` runs on the Mac as well, so that tests cover it.
 - `androidx.camera` 1.7.0 gives the picture of the camera. Without it, we would have to deal with the
   differences between cameras ourselves. The pictures stay in memory and only until the next one.
+- **The setting for staying connected is off at first, and the app says what it costs.** With it, a service in the
+  foreground keeps the process (D88). Its type is `connectedDevice`, which is for work with other devices over
+  the network and has no limit in time. `dataSync` would end after six hours a day since Android 15.
+- **The service only keeps the process.** The node runs in the process with or without it, so nothing has to be
+  handed over, and ending the service cannot lose anything.
+- **Android does not say whether an app in the background may write to the clipboard,** and it does not
+  tell the app if it has ignored that. So the app marks what it writes, and looks for the mark when it is in front
+  again. The mark is in the description of the clipboard, which can be read without the notice of Android that an
+  app has pasted something. Once a phone has ignored it, a notification with a button takes over from then
+  on. Another version of the system is tried again.
+- **Whoever has just copied something and opens the app wants to send it.** What arrives during the first 15
+  seconds does not replace something that was copied on the phone in the two minutes before. It is still in the
+  recent copies.
+- **A small window sends what other apps share, and the app itself does not open.** It says what has become of it
+  for two seconds, or longer if there is something to explain. It is an entry of its own, because the main window
+  is exported as well and should not take content from others.
+- **The tile opens such a window too,** because Android only lets the app in front read the clipboard. This one
+  is not exported: another app could otherwise make rclinc send the clipboard whenever it wants.
+- **Nothing is read from the clipboard before the user asks for it.** The page only needs to know whether there
+  is something and when it was copied, and Android tells that without reading.
+- **The settings of phones are in `[mobile]` of `config.toml`.** Computers know the part and ignore it, like
+  `[gui]` in phase 5, so that one check covers the whole file.
+- **AndroidX brings a receiver for developers that other apps can reach, and the manifest removes it** (S35). The
+  check looks at the manifest in the finished APK, because libraries add to it.
