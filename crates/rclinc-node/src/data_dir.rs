@@ -14,6 +14,7 @@ use rclinc_core::{
     DeviceId, DeviceKey, DeviceName, Membership, PersistentState,
     codec::{HEADER_BYTES, decode_payload, encode_frame},
 };
+use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::Config;
@@ -42,8 +43,9 @@ const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
 /// So many copies of state files in one old format are kept.
 const MAX_BACKUPS: u32 = 20;
 
-/// Another process is using the data directory.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Another node is using the data directory, in this process or in another one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error("another rclinc is already using this data directory")]
 pub struct InUse;
 
 /// The directory of one device, locked for exclusive use.
@@ -64,7 +66,7 @@ impl DataDir {
     }
 
     /// The same without looking at key and state, to delete them.
-    pub(crate) fn open_unchecked(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
+    pub fn open_unchecked(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
         Self::open_checked(path, |_| Ok(()))
     }
 
@@ -97,19 +99,17 @@ impl DataDir {
 
     /// The same, but waits a moment if the directory is in use. A command that works
     /// without a daemon locks it only briefly, and so does a daemon that is ending.
-    pub(crate) async fn open_patiently(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
+    pub async fn open_patiently(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
         patiently(|| Self::open(path)).await
     }
 
     /// Both at once.
-    pub(crate) async fn open_unchecked_patiently(
-        path: &Path,
-    ) -> anyhow::Result<Result<Self, InUse>> {
+    pub async fn open_unchecked_patiently(path: &Path) -> anyhow::Result<Result<Self, InUse>> {
         patiently(|| Self::open_unchecked(path)).await
     }
 
     /// Fails if a daemon would refuse the key and the state in `directory`. Changes nothing.
-    pub(crate) fn check(directory: &Path) -> anyhow::Result<()> {
+    pub fn check(directory: &Path) -> anyhow::Result<()> {
         refuse_newer_state(directory)?;
         Self::check_identity(directory)
     }
@@ -120,7 +120,7 @@ impl DataDir {
     ///
     /// A state without a group does not say whose it is, but then there are no timestamps
     /// either. Files that cannot be read are left to whoever needs their content.
-    pub(crate) fn check_identity(directory: &Path) -> anyhow::Result<()> {
+    pub fn check_identity(directory: &Path) -> anyhow::Result<()> {
         const ADVICE: &str = "Nothing has been changed. Put back both files from the same \
                               backup, or run `rclinc reset` to start over with a new identity";
         let Ok(key) = read_key(directory) else {
@@ -174,7 +174,7 @@ impl DataDir {
 
     /// Everything that makes up the identity of the device in `directory`, in the order in
     /// which it has to be deleted: without the key, no daemon starts with the rest.
-    pub(crate) fn identity_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+    pub fn identity_files(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
         let mut files = vec![directory.join(KEY_FILE), directory.join(STATE_FILE)];
         // Also a link that leads nowhere has to go.
         files.retain(|path| path.symlink_metadata().is_ok());
@@ -183,7 +183,7 @@ impl DataDir {
     }
 
     /// Id and name of the device in `directory`, as far as they can be found out.
-    pub(crate) fn identity(directory: &Path) -> (Option<DeviceId>, Option<DeviceName>) {
+    pub fn identity(directory: &Path) -> (Option<DeviceId>, Option<DeviceName>) {
         let key = read_key(directory).ok().flatten();
         let id = key.map(|key| key.id());
         let state = fs::read(directory.join(STATE_FILE)).ok();
@@ -198,7 +198,7 @@ impl DataDir {
     }
 
     /// Whether nobody else can use the key in `directory`, or nothing if there is none.
-    pub(crate) fn key_is_private(directory: &Path) -> std::io::Result<Option<bool>> {
+    pub fn key_is_private(directory: &Path) -> std::io::Result<Option<bool>> {
         match platform::is_private(&directory.join(KEY_FILE)) {
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             result => result.map(Some),
@@ -285,7 +285,7 @@ impl DataDir {
     }
 
     /// The same without opening the directory.
-    pub(crate) fn read_config(directory: &Path) -> anyhow::Result<Config> {
+    pub fn read_config(directory: &Path) -> anyhow::Result<Config> {
         let path = directory.join(CONFIG_FILE);
         match fs::read_to_string(&path) {
             Ok(text) => {

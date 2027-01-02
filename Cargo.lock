@@ -3275,6 +3275,7 @@ dependencies = [
  "rclinc-core",
  "rclinc-image",
  "rclinc-net",
+ "rclinc-node",
  "rclinc-ui-model",
  "rclinc-update",
  "serde",
@@ -3313,6 +3314,27 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-stream",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
+name = "rclinc-node"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "rclinc-client",
+ "rclinc-clipboard",
+ "rclinc-core",
+ "rclinc-image",
+ "rclinc-net",
+ "rclinc-ui-model",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "zeroize",

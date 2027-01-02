@@ -1,4 +1,4 @@
-//! Talks to a running daemon over its local control channel.
+//! Talks to a running daemon over its local control channel, or to a node in the same process.
 //!
 //! The command line and the graphical interface both use this crate, so they cannot
 //! disagree about what the daemon says. It has no rules of its own about what is
@@ -16,6 +16,8 @@ pub const COMMIT: &str = env!("RCLINC_COMMIT");
 mod client;
 #[cfg(feature = "connection")]
 mod connection;
+#[cfg(feature = "connection")]
+mod local;
 mod protocol;
 mod report;
 
@@ -23,6 +25,8 @@ mod report;
 pub use client::{Client, ClientError, Copied, Subscription};
 #[cfg(feature = "connection")]
 pub use connection::{Connection, ConnectionError};
+#[cfg(feature = "connection")]
+pub use local::{Answer, LocalNode, Topics};
 pub use protocol::{
     CONTROL_VERSION, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic,
 };

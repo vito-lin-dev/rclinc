@@ -38,17 +38,17 @@ use crate::{
         GroupReport, HistoryReport, ImageState, LoggedEvent, NotifyReport, PairingReport,
         PeerReport, Request, Response, StatusReport,
     },
-    daemon::{answer_offline, now},
     doctor::{self, DaemonFacts, Facts, Level, Words},
     json,
     logging::LogSettings,
     menu::Menu,
+    offline::answer_offline,
     pick::pick,
-    repetition::Repetitions,
     reset::{CONFIRMATION, Reset},
     rotation::LogFile,
     service, update,
 };
+use rclinc_node::{Repetitions, now};
 
 /// Share the clipboard, texts and images, between your own computers.
 #[derive(Debug, Parser)]

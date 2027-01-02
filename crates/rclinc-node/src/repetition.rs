@@ -54,7 +54,7 @@ impl Repetitions {
         }
     }
 
-    pub(crate) fn in_real_time() -> Self {
+    pub fn in_real_time() -> Self {
         let start = Instant::now();
         Self::new(move || start.elapsed())
     }
@@ -67,7 +67,7 @@ impl Repetitions {
     }
 
     /// The same for all that have begun.
-    pub(crate) fn report_all(&self) {
+    pub fn report_all(&self) {
         self.report_older_than(|_| true);
     }
 

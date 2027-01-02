@@ -929,3 +929,13 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   paste the new copy, with or without rclinc, so there is nothing that rclinc could report.
 - **GNOME Shell is started six times in the test of an update.** Each start is a login of the same
   made-up user, whose home directory is temporary. The old extension is the released one of 0.1.1.
+
+## Phase 8
+
+- **The node is a crate of its own, `rclinc-node` (D86).** An app on Android cannot rely on running another
+  program, so there the node runs inside the app. The daemon is the same node with a control channel. Two
+  copies of the code that drives the engine would drift apart.
+- **Whoever starts a node shares the lock of the data directory with it.** The daemon may only give it up
+  after its socket is gone. Otherwise it could remove the socket of the next one.
+- **Rules in `RCLINC_LOG` for `rclinc_daemon` also apply to `rclinc_node`,** unless there are some for that.
+  `docs/VERIFY.md` and the notes of users name the daemon, and what it said then now comes from the node.

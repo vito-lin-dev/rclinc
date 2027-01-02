@@ -14,6 +14,7 @@ pub(crate) const MAX_SUBSCRIBERS: usize = 8;
 /// So many announcements wait for a client that does not read them.
 const QUEUE_LENGTH: usize = 64;
 
+#[derive(Debug)]
 struct Subscriber {
     number: u64,
     /// Whether it shows notifications.
@@ -23,7 +24,7 @@ struct Subscriber {
     _present: oneshot::Sender<()>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct List {
     subscribers: Vec<Subscriber>,
     /// How many there have been so far.
@@ -35,12 +36,13 @@ struct List {
 }
 
 /// All of them. Clones share the list.
-#[derive(Clone, Default)]
-pub(crate) struct Subscribers(Arc<Mutex<List>>);
+#[derive(Debug, Clone, Default)]
+pub struct Subscribers(Arc<Mutex<List>>);
 
 /// What one subscriber still has to be told. It is no subscriber any more once this is
 /// dropped.
-pub(crate) struct Queue {
+#[derive(Debug)]
+pub struct Queue {
     number: u64,
     events: u64,
     topics: mpsc::Receiver<Topic>,
@@ -54,7 +56,7 @@ impl Subscribers {
     }
 
     /// Returns nothing if there are too many.
-    pub(crate) fn add(&self, notifies: bool) -> Option<Queue> {
+    pub fn add(&self, notifies: bool) -> Option<Queue> {
         let mut list = self.list();
         if list.closed || list.subscribers.len() >= MAX_SUBSCRIBERS {
             return None;
@@ -114,17 +116,17 @@ impl Subscribers {
 
 impl Queue {
     /// How many events there had been before.
-    pub(crate) fn events(&self) -> u64 {
+    pub fn events(&self) -> u64 {
         self.events
     }
 
     /// The next announcement.
-    pub(crate) async fn next(&mut self) -> Option<Topic> {
+    pub async fn next(&mut self) -> Option<Topic> {
         self.topics.recv().await
     }
 
     /// Completes when this subscriber is cut off. Can be asked for once.
-    pub(crate) fn cut_off(&mut self) -> impl Future<Output = ()> + Unpin + use<> {
+    pub fn cut_off(&mut self) -> impl Future<Output = ()> + Unpin + use<> {
         let cut_off = self.cut_off.take();
         Box::pin(async move {
             if let Some(cut_off) = cut_off {

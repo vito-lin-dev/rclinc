@@ -6,6 +6,7 @@ members = [
     "crates/rclinc-clipboard",
     "crates/rclinc-image",
     "crates/rclinc-net",
+    "crates/rclinc-node",
     "crates/rclinc-daemon",
     "crates/rclinc-ui-model",
     "crates/rclinc-update",
@@ -27,6 +28,7 @@ rclinc-core = { path = "crates/rclinc-core" }
 rclinc-clipboard = { path = "crates/rclinc-clipboard" }
 rclinc-image = { path = "crates/rclinc-image" }
 rclinc-net = { path = "crates/rclinc-net" }
+rclinc-node = { path = "crates/rclinc-node" }
 rclinc-update = { path = "crates/rclinc-update" }
 
 anyhow = "1.0"

@@ -1,5 +1,9 @@
 # Progress
 
+**The application ID on Android is `io.github.vito_lin_dev.rclinc`.** It can never change once an app with it
+has been released (D90). Tauri makes it from the identifier `io.github.vito-lin-dev.rclinc` by turning `-`
+into `_`, see `src/mobile/mod.rs` of `tauri-cli` 2.13.1.
+
 One entry per finished milestone.
 
 ## M0
@@ -905,3 +909,24 @@ The branch is `phase-8`. The specification is not part of the repository.
   37.0, build tools 36.0.0, NDK 30.0.16248370, emulator 37.3.10, JDK Temurin 17.0.20.1 and the 25.0.4.1 of
   Android Studio, `tauri-cli` 2.13.1.
 - The version is `0.3.0`. The tests between versions use `v0.1.1`, `v0.2.0` and `v0.2.1`.
+- CI of `be30e76`, run 53325300199: everything for Linux and Windows passed. In the run 53325300120 for
+  desktops, `a_text_goes_before_an_image_and_files_are_neither` failed once on GNOME, and passed when it was
+  run again. That commit changes nothing but the version, so this is not new. After a file had been copied,
+  the text that the test copied next never got into the clipboard. Why is not known.
+
+## J1 A node inside a process
+
+- `crates/rclinc-node` is everything of the daemon that does not depend on the services of the system:
+  driving the engine, the network, the settings, the files, the history and the answers to requests.
+  `rclinc-daemon` is that with a control channel, a service and the commands.
+- `Node::client()` gives a `rclinc_client::Client` that asks the node directly. The interface cannot tell the
+  difference.
+- No assertion of a test was changed. `reset.rs` passes the two things that `control::serve` needs as one.
+- New tests: `crates/rclinc-node/tests/in_process.rs` creates a group, pairs, shares a text in both
+  directions and an image, and subscribes, all in one process without a control channel.
+  `crates/rclinc-daemon/tests/one_node.rs` starts a daemon next to a node with the same data directory, and
+  the other way round. Both are refused with a reason.
+- `scripts/check.sh`, `scripts/cross-check.sh`, `scripts/check-gui.sh` and `scripts/interop.sh` for `v0.1.1`,
+  `v0.2.0` and `v0.2.1` passed on the Mac.
+- The daemon on the Mac, eight starts each in turns, both built without optimisation: `v0.2.1` starts in
+  47 ms (23 to 50) and has 23.4 MiB when idle, this version 46 ms (45 to 47) and 23.6 MiB.

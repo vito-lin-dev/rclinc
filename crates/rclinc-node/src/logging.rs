@@ -21,7 +21,8 @@ use crate::Repetitions;
 
 /// What to log unless the user says otherwise. iroh warns about every connection
 /// we refuse; those that matter are in our own events.
-const DEFAULT: &str = "warn,rclinc_daemon=info,rclinc_net=info,iroh::protocol=error";
+const DEFAULT: &str =
+    "warn,rclinc_daemon=info,rclinc_node=info,rclinc_net=info,iroh::protocol=error";
 
 /// Environment variable with filter rules.
 const RULES: &str = "RCLINC_LOG";
@@ -30,7 +31,7 @@ const RULES: &str = "RCLINC_LOG";
 const DEPENDENCIES: &str = "RCLINC_LOG_DEPENDENCIES";
 
 /// The user has to know this before passing the log on.
-pub(crate) const WARNING: &str = "this log contains debug messages of other libraries, because \
+pub const WARNING: &str = "this log contains debug messages of other libraries, because \
                        RCLINC_LOG_DEPENDENCIES is set; check it before you share it";
 
 /// What the user wants to see in the log.
@@ -72,14 +73,14 @@ impl LogSettings {
     where
         W: for<'writer> MakeWriter<'writer> + Send + Sync + 'static,
     {
-        let rules = self.rules.as_deref();
+        let rules = self.rules.as_deref().map(with_node);
         let mut rules = rules
             .and_then(|rules| EnvFilter::try_new(rules).ok())
             .unwrap_or_else(|| EnvFilter::new(DEFAULT));
         // Warnings about the log itself must get through, whatever the rules say.
         for rule in [
             concat!(module_path!(), "=warn"),
-            "rclinc_daemon::repetition=warn",
+            "rclinc_node::repetition=warn",
         ] {
             if let Ok(rule) = rule.parse() {
                 rules = rules.add_directive(rule);
@@ -96,7 +97,7 @@ impl LogSettings {
     }
 
     /// What every log file has to start with.
-    pub(crate) fn heading(&self) -> Option<&'static str> {
+    pub fn heading(&self) -> Option<&'static str> {
         self.debug_dependencies.then_some(WARNING)
     }
 
@@ -107,6 +108,21 @@ impl LogSettings {
             eprintln!("warning: {WARNING}");
         }
     }
+}
+
+/// The node used to be a part of the daemon. Rules for the daemon still include it, unless there
+/// are some for the node.
+fn with_node(rules: &str) -> String {
+    let mut all = rules.to_owned();
+    if !rules.contains("rclinc_node") {
+        for rule in rules.split(',') {
+            if let Some(rest) = rule.trim().strip_prefix("rclinc_daemon") {
+                all.push_str(",rclinc_node");
+                all.push_str(rest);
+            }
+        }
+    }
+    all
 }
 
 pub(crate) fn is_ours(metadata: &Metadata<'_>) -> bool {
@@ -193,6 +209,27 @@ mod tests {
         // The limit is not for our own messages, and lets INFO pass.
         let all = log(Some("trace"), false);
         assert!(all.contains("own trace") && all.contains("foreign info"));
+    }
+
+    #[test]
+    fn rules_for_the_daemon_include_the_node() {
+        for (rules, expected) in [
+            ("debug", "debug"),
+            (
+                "info, rclinc_daemon=debug",
+                "info, rclinc_daemon=debug,rclinc_node=debug",
+            ),
+            (
+                "rclinc_daemon::events=off,warn",
+                "rclinc_daemon::events=off,warn,rclinc_node::events=off",
+            ),
+            (
+                "rclinc_daemon=off,rclinc_node=info",
+                "rclinc_daemon=off,rclinc_node=info",
+            ),
+        ] {
+            assert_eq!(with_node(rules), expected);
+        }
     }
 
     #[test]

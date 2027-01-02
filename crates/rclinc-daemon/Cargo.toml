@@ -28,6 +28,7 @@ rclinc-clipboard.workspace = true
 rclinc-core.workspace = true
 rclinc-image.workspace = true
 rclinc-net.workspace = true
+rclinc-node.workspace = true
 rclinc-update = { workspace = true, features = ["request"] }
 serde.workspace = true
 serde_json.workspace = true

@@ -113,7 +113,7 @@ pub(crate) fn join_problem(error: &JoinError) -> JoinProblem {
 }
 
 /// Describes the engine.
-pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> StatusReport {
+pub fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> StatusReport {
     let mut peers = peers(engine);
     let members = peers.len();
     peers.retain(|peer| peer.online.is_some());
@@ -149,7 +149,7 @@ pub(crate) fn status(engine: &Engine, clipboard: Option<ClipboardReport>) -> Sta
 }
 
 /// Lists the members. How they are connected is not known here.
-pub(crate) fn peers(engine: &Engine) -> Vec<PeerReport> {
+pub fn peers(engine: &Engine) -> Vec<PeerReport> {
     let membership = engine.membership();
     membership
         .members()

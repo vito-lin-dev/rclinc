@@ -1,0 +1,29 @@
+[package]
+name = "rclinc-node"
+description = "One device of rclinc, to run inside any program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rclinc-client = { workspace = true, features = ["connection"] }
+rclinc-clipboard.workspace = true
+rclinc-core.workspace = true
+rclinc-image.workspace = true
+rclinc-net.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+rclinc-ui-model.workspace = true

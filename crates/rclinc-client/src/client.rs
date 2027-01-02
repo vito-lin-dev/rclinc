@@ -4,6 +4,7 @@ use std::{
     io,
     net::SocketAddr,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use rclinc_clipboard::platform::{ControlStream, connect_control};
@@ -19,6 +20,7 @@ use tokio::{
 
 use crate::{
     connection::{Connection, ConnectionError, HELLO_BYTES, MAGIC},
+    local::{LocalNode, Topics},
     protocol::{MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, Request, Response, TIMEOUT, Topic},
     report::{
         Diagnosis, HistoryReport, JoinProblem, LoggedEvent, PairingReport, PeerReport,
@@ -72,11 +74,14 @@ impl From<ConnectionError> for ClientError {
     }
 }
 
-/// Asks the daemon that uses a certain data directory. Every request uses a connection of
-/// its own, so it does not matter if the daemon has been restarted in between.
+/// Asks the daemon that uses a certain data directory, or a node in this process. Every request
+/// to a daemon uses a connection of its own, so it does not matter if the daemon has been
+/// restarted in between.
 #[derive(Debug, Clone)]
 pub struct Client {
     data_dir: PathBuf,
+    /// Without one, the request goes to whoever listens in the data directory.
+    local: Option<Arc<dyn LocalNode>>,
 }
 
 /// Declares functions that only unwrap the answer.
@@ -170,6 +175,15 @@ impl Client {
     pub fn new(data_dir: impl Into<PathBuf>) -> Self {
         Self {
             data_dir: data_dir.into(),
+            local: None,
+        }
+    }
+
+    /// For a node that runs in this process and uses `data_dir`. Nothing leaves the process.
+    pub fn in_process(data_dir: impl Into<PathBuf>, node: Arc<dyn LocalNode>) -> Self {
+        Self {
+            data_dir: data_dir.into(),
+            local: Some(node),
         }
     }
 
@@ -196,10 +210,16 @@ impl Client {
         let exchange = self.exchange(&request);
         let result = timeout(TIMEOUT, exchange).await;
         match result.map_err(|_| ClientError::Timeout)?? {
-            (Response::Subscribed { events }, connection) => Ok(Subscription {
+            (Response::Subscribed { events }, Origin::Local(Some(topics))) => Ok(Subscription {
                 events,
-                stream: connection.into_stream(),
-                received: Vec::new(),
+                source: Source::Local(topics),
+            }),
+            (Response::Subscribed { events }, Origin::Daemon(connection)) => Ok(Subscription {
+                events,
+                source: Source::Daemon {
+                    stream: connection.into_stream(),
+                    received: Vec::new(),
+                },
             }),
             (Response::Failed(reason), _) => Err(ClientError::Refused(reason)),
             _ => Err(ClientError::Unexpected),
@@ -209,6 +229,9 @@ impl Client {
     /// Ends an older daemon, which [`Client::stop`] cannot. `other` is the version that
     /// [`ConnectionError::Version`] names. Does nothing for one that is not older.
     pub async fn stop_older(&self, other: Option<u16>) -> io::Result<()> {
+        if self.local.is_some() {
+            return Ok(());
+        }
         let stop = match other {
             None => STOP_WITHOUT_VERSION,
             Some(1 | 2) => STOP_VERSION_1_AND_2,
@@ -230,7 +253,11 @@ impl Client {
         timeout(TIMEOUT, exchange).await?
     }
 
-    async fn exchange(&self, request: &Request) -> Result<(Response, Connection), ClientError> {
+    async fn exchange(&self, request: &Request) -> Result<(Response, Origin), ClientError> {
+        if let Some(node) = &self.local {
+            let (response, topics) = node.ask(request.clone()).await?;
+            return Ok((response, Origin::Local(topics)));
+        }
         let mut connection = match Connection::open(&self.data_dir).await {
             Ok(connection) => connection?,
             Err(error) => {
@@ -244,17 +271,31 @@ impl Client {
         };
         connection.send(request, MAX_REQUEST_BYTES).await?;
         let response = connection.receive(MAX_RESPONSE_BYTES).await?;
-        Ok((response, connection))
+        Ok((response, Origin::Daemon(connection)))
     }
 }
 
-/// A connection on which the daemon tells what has changed. Dropping it ends it.
+/// Where an answer came from, and where more may come from.
+enum Origin {
+    Daemon(Connection),
+    Local(Option<Box<dyn Topics>>),
+}
+
+/// Tells what has changed. Dropping it ends that.
 #[derive(Debug)]
 pub struct Subscription {
     events: u64,
-    stream: ControlStream,
-    /// Bytes that have arrived but do not make a whole message yet.
-    received: Vec<u8>,
+    source: Source,
+}
+
+#[derive(Debug)]
+enum Source {
+    Daemon {
+        stream: ControlStream,
+        /// Bytes that have arrived but do not make a whole message yet.
+        received: Vec<u8>,
+    },
+    Local(Box<dyn Topics>),
 }
 
 impl Subscription {
@@ -268,33 +309,38 @@ impl Subscription {
     /// An error means that there will be no more, because the daemon has ended or this side
     /// was too slow. Then subscribe again and ask for the state.
     pub async fn next(&mut self) -> Result<Topic, ClientError> {
+        let (stream, received) = match &mut self.source {
+            Source::Daemon { stream, received } => (stream, received),
+            Source::Local(topics) => return topics.next().await.ok_or_else(ended),
+        };
         loop {
-            if let Some(topic) = self.take().map_err(ConnectionError::from)? {
+            if let Some(topic) = take(received).map_err(ConnectionError::from)? {
                 return Ok(topic);
             }
             let mut chunk = [0; 64];
-            match self.stream.read(&mut chunk).await {
-                Ok(0) => {
-                    let end = io::Error::from(io::ErrorKind::UnexpectedEof);
-                    return Err(ConnectionError::from(end).into());
-                }
-                Ok(length) => self.received.extend(&chunk[..length]),
+            match stream.read(&mut chunk).await {
+                Ok(0) => return Err(ended()),
+                Ok(length) => received.extend(&chunk[..length]),
                 Err(error) => return Err(ConnectionError::from(error).into()),
             }
         }
     }
+}
 
-    /// Takes a message out of what has arrived.
-    fn take(&mut self) -> Result<Option<Topic>, FrameError> {
-        let Some((header, rest)) = self.received.split_first_chunk::<HEADER_BYTES>() else {
-            return Ok(None);
-        };
-        let length = payload_length(*header, MAX_TOPIC_BYTES)?;
-        let Some(payload) = rest.get(..length) else {
-            return Ok(None);
-        };
-        let topic = decode_payload(payload)?;
-        self.received.drain(..HEADER_BYTES + length);
-        Ok(Some(topic))
-    }
+fn ended() -> ClientError {
+    ConnectionError::from(io::Error::from(io::ErrorKind::UnexpectedEof)).into()
+}
+
+/// Takes a message out of what has arrived.
+fn take(received: &mut Vec<u8>) -> Result<Option<Topic>, FrameError> {
+    let Some((header, rest)) = received.split_first_chunk::<HEADER_BYTES>() else {
+        return Ok(None);
+    };
+    let length = payload_length(*header, MAX_TOPIC_BYTES)?;
+    let Some(payload) = rest.get(..length) else {
+        return Ok(None);
+    };
+    let topic = decode_payload(payload)?;
+    received.drain(..HEADER_BYTES + length);
+    Ok(Some(topic))
 }

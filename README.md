@@ -680,8 +680,9 @@ Also good to know:
 | `crates/rclinc-core` | All rules, without any I/O |
 | `crates/rclinc-net` | Connections, membership check, pairing protocol |
 | `crates/rclinc-clipboard` | Clipboard backends and everything else that depends on the platform |
-| `crates/rclinc-client` | Talks to a running daemon, for every other program |
-| `crates/rclinc-daemon` | The program |
+| `crates/rclinc-client` | Talks to a running daemon, or to a node in the same process |
+| `crates/rclinc-node` | One device: drives the rules, the connections, the clipboard and the files |
+| `crates/rclinc-daemon` | The program, a node that others can ask |
 | `crates/rclinc-update` | Asks GitHub for the newest version, only for the interface and `check-update` |
 | `crates/rclinc-ui-model` | What the graphical interface shows, in two languages, without a window |
 | `crates/rclinc-gui` | The graphical interface, in a workspace of its own |
