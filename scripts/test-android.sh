@@ -912,7 +912,9 @@ test_local_network() {
 
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
-    tests=(screens layout pictures download welcome offline pair reconnect receive stay ignored return share
+    # The first time that the network goes away has to be while the app is in front: twice, an
+    # Android 14 has hung there.
+    tests=(screens layout pictures download welcome pair reconnect offline pair receive stay ignored return share
         button tile private reconnect image send_image large_image reconnect metered
         secure check scan camera early backup key local_network)
 fi
