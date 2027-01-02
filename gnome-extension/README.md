@@ -46,9 +46,11 @@ starts, for up to five seconds.
 **Updating:** copy both files again, then **log out and in
 again**. GNOME Shell goes on using the old one until then.
 
-- A daemon of 0.2.0 with the extension of 0.1: texts work, images do not. `rclinc status`
+- A daemon of 0.2 with the extension of 0.1: texts work, images do not. `rclinc status`
   shows `degraded` with the reason, and `rclinc doctor` and the app say what to do.
-- The extension of 0.2.0 with a daemon of 0.1 behaves like the old one.
+- The extension of 0.2 with a daemon of 0.1 behaves like the old one.
+- The extensions of 0.2.0 and 0.2.1 have the same version number, 2, because what they can do is the
+  same. Nothing tells you to log in again after this update, but a correction only counts after that.
 
 To remove it, run `gnome-extensions uninstall rclinc@localhost`.
 

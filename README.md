@@ -91,8 +91,8 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
   0.1, but devices with 0.1 get no images, and images do not pass through them. "Devices" says which
   ones are older.
 - **On GNOME with Wayland, log out and in again after the update,** so that GNOME loads the new
-  extension. Until then, only texts are shared. The app says so, and also if an old copy of the
-  extension [is in the way](docs/GUI.md#the-extension-for-gnome).
+  extension. After an update from 0.1, only texts are shared until then. The app says so, and also if
+  an old copy of the extension [is in the way](docs/GUI.md#the-extension-for-gnome).
 - Each device keeps at most 64 MiB of images in memory. It fetches an older one from the others when
   you choose it. If nobody has it any more, "Recent" says so.
 - Images above 2 MB are not fetched automatically through a relay. Choose them under "Recent".
@@ -104,7 +104,7 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
 | Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows |
 | --- | --- | --- | --- | --- |
 | Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Virtual machine |
-| Copying and pasting images | Real clipboard on CI | Real clipboard on CI | X11 and Sway: real clipboard on CI | Real clipboard on CI |
+| Copying and pasting images | Real devices | Real devices | X11 and Sway: real clipboard on CI | Real clipboard on CI |
 | Direct connection in the same local network | Real devices | Real devices | Only automated tests | Virtual machine |
 | Pairing with a code | Real devices | Real devices | Only automated tests | Virtual machine, with `--peer` |
 | Connecting across networks | Real devices, never through a relay | Real devices, never through a relay | Only automated tests | Only automated tests |
@@ -170,8 +170,12 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
   program copies marked and unmarked texts there, and reads what rclinc wrote. Images are made by
   the test. Nobody has used the backends for X11 and Sway on a desktop, with other devices or with
   a real password manager.
-- **Nobody has copied and pasted an image by hand yet,** on any system. It is not known which
-  common programs can paste what rclinc writes, or in which formats they offer what they copy.
+- **Images on real devices:** on 2027-01-01, the owner copied images with 0.2.0 on a Mac with Apple
+  silicon and pasted them on Ubuntu with GNOME 46, and the other way round. Which programs these were
+  was not written down, so it is not known which common programs can paste what rclinc writes, or in
+  which formats they offer what they copy.
+- **Nobody has used the buttons for the GNOME extension yet** on a computer with a screen. They are new
+  in 0.2.1. The CI turns the extension on and removes an old copy in a real GNOME Shell 46.
 - **Real service on CI:** the test sets up a real service on a virtual machine, sees that
   the system starts the daemon, and removes it again. Nobody has logged out and in there.
 - **Real message bus on CI:** the test takes the place of the desktop and receives the
@@ -322,8 +326,8 @@ do: it cannot recognise everything that is private to you. `status` and `peers` 
 addresses, too, and have no such option.
 
 If two devices cannot talk to each other because their versions of rclinc do not fit, `peers`,
-`status` and `doctor` say so. 0.1.0, 0.1.1 and 0.2.0 fit together; `peers` shows the version of each
-device from 0.2.0 on.
+`status` and `doctor` say so. 0.1.0, 0.1.1, 0.2.0 and 0.2.1 fit together; `peers` shows the version
+of each device from 0.2.0 on.
 
 `status`, `peers`, `history`, `events`, `doctor` and `check-update` print JSON with `--json`, for scripts. The
 fields are described in [docs/JSON.md](docs/JSON.md); they are stable, unlike the text

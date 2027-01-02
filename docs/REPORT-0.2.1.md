@@ -15,7 +15,7 @@
 | E. 跨版本測試 | 同時涵蓋 `v0.1.1` 與 `v0.2.0` |
 | F. 實機上的其他問題 | 沒有項目。您的測試結果中，除了 A 沒有列出別的問題 |
 
-- 只推送了 `fix-0.2.1`。沒有推送 `main` 或標籤，沒有 force push，沒有建立 release 或 pull request。
+- 完成 A 到 F 時只推送了 `fix-0.2.1`，沒有推送 `main` 或標籤，沒有 force push，沒有建立 release 或 pull request。之後依您的同意合併進 `main`，包含[第 7 節](#7-合併之後找到的問題)的修正。
 - `rclinc/sync/1`、`rclinc/sync/2`、`rclinc/pair/1` 與 `state` 的格式沒有改變。
 - 除了 C 允許的那一項，沒有更動任何既有測試的斷言。
 - 開發機上沒有啟用、停用、安裝或移除任何 GNOME 擴充套件，也沒有登出。

@@ -125,8 +125,9 @@ again.
 - **Devices with 0.1 get no images.** "Devices" says so and leads to the download page. Texts go on
   as before, whichever computer you update first. Two new computers that are only connected through an
   old one do not get each other's images either.
-- **GNOME:** log out and in again after an update from 0.1. Until then GNOME uses the old extension,
-  which only knows texts, and the app [says so](#the-extension-for-gnome).
+- **GNOME:** log out and in again after an update. Until then GNOME uses the old extension. The one of
+  0.1 only knows texts, and the app [says so](#the-extension-for-gnome). The one of 0.2.0 also shares
+  images, and only lacks a correction of 0.2.1.
 - **To turn it off,** use "Share images" in the settings. This computer then neither sends images nor
   gets any. The other devices are not affected.
 - **"Hide what was copied"** also hides images, until you choose "Show".
