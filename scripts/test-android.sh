@@ -53,8 +53,17 @@ log() {
 
 # Starts the app for the self-test $1, which can have something behind its name. $2 is for "am".
 launch() {
+    local starting
     adb logcat -c
-    adb shell "am start -W ${2:-} -n $app/.MainActivity --es self_test '$1'" >/dev/null
+    adb shell "am start -W ${2:-} -n $app/.MainActivity --es self_test '$1'" >/dev/null &
+    starting=$!
+    # Android may wait for the app as long as it likes.
+    eventually "Android to open the window for $1" has_ended "$starting"
+    wait "$starting"
+}
+
+has_ended() {
+    ! kill -0 "$1" 2>/dev/null
 }
 
 fail() {
@@ -256,6 +265,8 @@ test_pictures() {
         launch "picture $screen"
         await "picture $screen" 'self-test: passed'
         name=$kind-$language-$(tr -c 'a-zA-Z\n' - <<<"$screen").png
+        # The page is complete a moment before the system has drawn it.
+        eventually "something to see of $screen" is_drawn
         adb exec-out screencap -p >"$RCLINC_PICTURES/$name"
         echo "ok   picture $name"
     done 3<<'SCREENS'
@@ -809,25 +820,37 @@ test_secure() {
         fail "secure: the window is not protected"
     is_blank front || fail "secure: a picture of the screen shows the page"
     adb shell input keyevent KEYCODE_APP_SWITCH
-    sleep 3
+    eventually "the recent apps" not_in_front
+    eventually "the end of the movement" is_still
     is_blank recent || fail "secure: the recent apps show the page"
     adb shell input keyevent KEYCODE_HOME
-    sleep 2
-    ! is_blank home || fail "secure: pictures of the screen are always blank here"
+    # Otherwise, the two pictures before would prove nothing.
+    eventually "a picture that is not blank" is_drawn
     adb shell am force-stop "$app"
     echo "ok   secure"
 }
 
-# Whether the middle of the screen has nothing in it.
+# Whether nothing moves on the screen.
+is_still() {
+    adb exec-out screencap >"$work/still.raw"
+    adb exec-out screencap >"$work/again.raw"
+    [ -s "$work/still.raw" ] && cmp -s "$work/still.raw" "$work/again.raw"
+}
+
+is_drawn() {
+    is_still && ! is_blank drawn 10
+}
+
+# Whether the middle of the screen has nothing in it, from $2 percent of its height.
 is_blank() {
     adb exec-out screencap >"$work/$1.raw"
-    python3 -I - "$work/$1.raw" <<'PYTHON'
+    python3 -I - "$work/$1.raw" "${2:-35}" <<'PYTHON'
 import struct, sys
 data = open(sys.argv[1], "rb").read()
 width, height = struct.unpack("<II", data[:8])
 start = len(data) - width * height * 4
 colours = set()
-for y in range(height * 35 // 100, height * 65 // 100, 3):
+for y in range(height * int(sys.argv[2]) // 100, height * 65 // 100, 3):
     for x in range(width * 30 // 100, width * 70 // 100, 3):
         at = start + (y * width + x) * 4
         colours.add(data[at:at + 3])

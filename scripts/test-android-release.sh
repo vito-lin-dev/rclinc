@@ -33,6 +33,11 @@ says() {
             echo "FAIL the window never said \"$1\"" >&2
             adb logcat -d -s rclinc:V RustStdoutStderr:V AndroidRuntime:E libc:F DEBUG:F chromium:V |
                 grep -v 'bind attrib' | tail -80 >&2
+            {
+                adb shell dumpsys window | grep -m2 -e mCurrentFocus -e mFocusedApp
+                adb logcat -d -b events,system | grep -F "$app" | grep -i -e kill -e died -e anr | tail -5
+                adb shell cat /data/local/tmp/window.xml | grep -o 'text="[^"]\+"' | head -20
+            } >&2 || true
             exit 1
         fi
         sleep 1
