@@ -88,7 +88,8 @@ impl CopiedImage {
         }
     }
 
-    /// The report about it.
+    /// The report about it. Nothing on Android may see what was copied elsewhere.
+    #[cfg(not(target_os = "android"))]
     fn into_change(self) -> ClipboardChange {
         ClipboardChange {
             text: ClipText::new(""),

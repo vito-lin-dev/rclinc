@@ -71,6 +71,12 @@ impl Screen {
         self.0.borrow().view.picture(id).cloned()
     }
 
+    /// The present view and its revision, for a test.
+    pub fn present(&self) -> (u64, View) {
+        let shown = self.0.borrow();
+        (shown.revision, shown.view.clone())
+    }
+
     pub(crate) fn revision(&self) -> u64 {
         self.0.borrow().revision
     }

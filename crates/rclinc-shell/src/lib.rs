@@ -13,4 +13,4 @@ pub use driver::{
     DIRECTORY, Driver, Host, Inbox, Inputs, Later, Stage, channel, knows_closing, updates,
 };
 pub use screen::{Report, Screen, Shown};
-pub use self_test::{MARKER, PATIENCE, SelfTest};
+pub use self_test::{MARKER, PATIENCE, SelfTest, compare};

@@ -90,7 +90,8 @@ impl SelfTest {
     }
 }
 
-fn compare(view: &View, report: &Report) -> Result<(), String> {
+/// Fails if the page does not show exactly this view.
+pub fn compare(view: &View, report: &Report) -> Result<(), String> {
     if report.marked {
         return Err("a script in a text has run".to_owned());
     }
