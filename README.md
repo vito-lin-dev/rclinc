@@ -1,7 +1,8 @@
 # rclinc
 
-rclinc shares the clipboard, texts and images, between your own computers: copy on one, paste
-on another, whether or not they are on the same network. macOS, Windows and Linux can be mixed.
+rclinc shares the clipboard, texts and images, between your own computers, phones and tablets:
+copy on one, paste on another, whether or not they are on the same network. macOS, Windows, Linux and
+Android can be mixed.
 
 - What you copy goes directly to your own devices, encrypted end to end. There is no account
   and no server that sees what you copy.
@@ -25,6 +26,7 @@ Download the file for your system from the
 | Windows 10 or 11, **experimental** | `rclinc-<version>-windows-setup.exe`: run it. Only tried in a virtual machine, never on a physical computer. Please [report problems](https://github.com/vito-lin-dev/rclinc/issues) |
 | Debian 12, Ubuntu 22.04 or later | `rclinc-<version>-linux.deb`: `sudo apt install ./rclinc-<version>-linux.deb` |
 | Other Linux | `rclinc-<version>-linux.AppImage`: make it executable and start it |
+| Android 10 or later, **new in 0.3.0** | `rclinc-<version>-android.apk`: open it on the phone, see [Android](#android). So far, it has only run in emulators |
 
 **macOS and Windows will warn you**, because the app is not signed. On a Mac:
 
@@ -61,6 +63,21 @@ To add another computer later, choose "Add a device" under "Devices".
 open "Devices" on the one that should move and choose "Connect this computer to my other
 devices". It gets a new ID and leaves the devices it had; its name and settings stay.
 [docs/GUI.md](docs/GUI.md#connecting-a-computer-that-is-set-up-already) tells more.
+
+## Android
+
+The app for phones and tablets is new in 0.3.0. **It has only run in emulators so far, never on a real device.**
+
+- **To connect a phone,** choose "Add a device" under "Devices" on a computer, and scan the QR code with rclinc on the
+  phone. Or enter the six digits.
+- **To send from the phone,** use the share menu, "Send to my devices" in the menu of a selected text, the tile "Send
+  clipboard" in the quick settings, or the button in rclinc. Android lets no app notice what you copy elsewhere, so it
+  cannot happen by itself.
+- **To receive,** open rclinc. The newest copy is then in the clipboard. With "Stay connected" in the settings, it also
+  arrives while you use other apps, if your phone allows that.
+
+[docs/ANDROID.md](docs/ANDROID.md) has everything else: installing it, the permissions, the battery, and what does not work
+and why.
 
 ## Everyday use
 
@@ -101,32 +118,34 @@ devices". It gets a new ID and leaves the devices it had; its name and settings 
 
 ## What has been verified
 
-| Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows |
-| --- | --- | --- | --- | --- |
-| Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Virtual machine |
-| Copying and pasting images | Real devices | Real devices | X11 and Sway: real clipboard on CI | Real clipboard on CI |
-| Direct connection in the same local network | Real devices | Real devices | Only automated tests | Virtual machine |
-| Pairing with a code | Real devices | Real devices | Only automated tests | Virtual machine, with `--peer` |
-| Connecting across networks | Real devices, never through a relay | Real devices, never through a relay | Only automated tests | Only automated tests |
-| Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Virtual machine |
-| Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Revoking a device and pairing it again | Real devices | Real devices | Only automated tests | Only automated tests |
-| `pause` | Real devices | Real devices | Only automated tests | Only automated tests |
-| Addresses set by hand, `copy`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Own relay | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Virtual machine |
-| `service install`, starting at login | Real devices | Real devices | Real service on CI | Virtual machine |
-| `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests |
-| Desktop notifications | Real devices | Real devices | Real message bus on CI | Virtual machine, only from the graphical interface |
-| `reset`, `pair join --name` | Test devices on one Mac | Only automated tests | Only automated tests | Only automated tests |
-| Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Telling about new versions, "Clear all", explaining other versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Graphical interface | Real devices | Real devices, one computer | Only automated tests | Virtual machine |
-| Connecting a computer in use to other devices | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
-| Installer from the Releases page | Real device, only Apple silicon | Real device, only the Debian package | Nobody has tried it | Nobody has tried it |
-| Command line from the Releases page | Nobody has tried it | Nobody has tried it | Nobody has tried it | Nobody has tried it |
-| Homebrew formula | Only on CI, with Apple silicon | – | Nobody has tried it | – |
+| Feature | macOS | Linux (GNOME) | Linux (other desktops) | Windows | Android |
+| --- | --- | --- | --- | --- | --- |
+| Copying and pasting between devices | Real devices | Real devices | X11: real clipboard on CI | Virtual machine | Only in the emulator, sending by hand |
+| Copying and pasting images | Real devices | Real devices | X11 and Sway: real clipboard on CI | Real clipboard on CI | Only in the emulator |
+| Direct connection in the same local network | Real devices | Real devices | Only automated tests | Virtual machine | Only in the emulator, with a known address |
+| Pairing with a code | Real devices | Real devices | Only automated tests | Virtual machine, with `--peer` | Only in the emulator, also with a QR code |
+| Connecting across networks | Real devices, never through a relay | Real devices, never through a relay | Only automated tests | Only automated tests | Nobody has tried it |
+| Skipping sensitive content | Real devices | Real devices | X11: real clipboard on CI | Virtual machine | Only in the emulator |
+| Shared history, clearing it | Only automated tests | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Revoking a device and pairing it again | Real devices | Real devices | Only automated tests | Only automated tests | Only automated tests |
+| `pause` | Real devices | Real devices | Only automated tests | Only automated tests | Only automated tests |
+| Addresses set by hand, `copy`, `sync.direction`, `--json` | Only automated tests | Only automated tests | Only automated tests | Only automated tests | – |
+| Own relay | Only automated tests | Only automated tests | Only automated tests | Only automated tests | – |
+| Control channel and private key closed to other users | Only automated tests | Only automated tests | Only automated tests | Virtual machine | Private key: only in the emulator |
+| `service install`, starting at login | Real devices | Real devices | Real service on CI | Virtual machine | –, see "Stay connected" |
+| `pick`, `doctor` | Real devices | Real devices | Only automated tests | Only automated tests | –, the page Check: only in the emulator |
+| Desktop notifications | Real devices | Real devices | Real message bus on CI | Virtual machine, only from the graphical interface | Notifications: only in the emulator |
+| `reset`, `pair join --name` | Test devices on one Mac | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Starting the log over | Only automated tests | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Updating the data of earlier versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests | – |
+| Telling about new versions, "Clear all", explaining other versions | Only automated tests | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| QR code for pairing, scanned with the camera | Only automated tests | Only automated tests | Only automated tests | Only automated tests | The code: only in the emulator. The camera: nobody has tried it |
+| "Stay connected" | – | – | – | – | Only in the emulator |
+| Graphical interface | Real devices | Real devices, one computer | Only automated tests | Virtual machine | Only in the emulator |
+| Connecting a computer in use to other devices | Only automated tests | Only automated tests | Only automated tests | Only automated tests | Only automated tests |
+| Installer from the Releases page | Real device, only Apple silicon | Real device, only the Debian package | Nobody has tried it | Nobody has tried it | Nobody has tried it |
+| Command line from the Releases page | Nobody has tried it | Nobody has tried it | Nobody has tried it | Nobody has tried it | – |
+| Homebrew formula | Only on CI, with Apple silicon | – | Nobody has tried it | – | – |
 
 - **Real devices:** macOS 27 and GNOME 46 on Wayland, on 2026-12-25 and 2026-12-26, in the
   same local network, in one without internet access, and across two home networks. That was

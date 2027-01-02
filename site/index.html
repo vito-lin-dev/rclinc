@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="rclinc shares the texts and images you copy between your own computers, with macOS, Linux and Windows in any mix." />
-    <title>rclinc: one clipboard for all your computers</title>
+    <meta name="description" content="rclinc shares the texts and images you copy between your own computers, phones and tablets, with macOS, Linux, Windows and Android in any mix." />
+    <title>rclinc: one clipboard for all your devices</title>
     <link rel="icon" href="images/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -18,8 +18,8 @@
     <main>
       <section class="start">
         <div>
-          <h1>Copy on one computer, paste on another</h1>
-          <p class="lead">rclinc shares the texts and images you copy between your own computers, with macOS, Linux and Windows in any mix.</p>
+          <h1>Copy on one device, paste on another</h1>
+          <p class="lead">rclinc shares the texts and images you copy between your own computers, phones and tablets, with macOS, Linux, Windows and Android in any mix.</p>
           <a class="button" href="#download">Download</a>
         </div>
         <img class="window" src="images/en-recent.png" width="500" height="640" alt="The app with made-up content, not a photo of a real window: connected to 2 devices, buttons to pause, and three recent copies from different computers." />
@@ -33,7 +33,7 @@
           </li>
           <li>
             <h3>No account</h3>
-            <p>Connect two computers once with a code of six digits. There is nothing to sign up for.</p>
+            <p>Connect two devices once with a code of six digits, or a phone with a QR code. There is nothing to sign up for.</p>
           </li>
           <li>
             <h3>Never written to disk</h3>
@@ -58,6 +58,10 @@
             <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">Windows</a></h3>
             <p>Windows 10 or 11, experimental. The file ends with <code>-windows-setup.exe</code>.</p>
           </li>
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/ANDROID.md#installing">Android</a></h3>
+            <p>Android 10 or later, new in version 0.3.0. So far it has only run in emulators. The file ends with <code>-android.apk</code>.</p>
+          </li>
         </ul>
         <p class="note">macOS and Windows will warn you, because the app is not signed. <a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/GUI.md#installing">How to install it, and what the warnings mean</a>.</p>
       </section>
@@ -79,6 +83,7 @@
         <ul class="limits">
           <li>The app is not signed. macOS and Windows warn before the first start, and a company can forbid such apps.</li>
           <li>Windows support is experimental. It has only been tried in a virtual machine.</li>
+          <li>On Android, you send what you copy with the share menu, a button or a tile. Android lets no app notice what you copy elsewhere. <a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/ANDROID.md#what-does-not-work-and-why">What else does not work, and why</a>.</li>
           <li>Texts up to 1 MB and images up to 16 MB are shared, but no files. For images, all devices need version 0.2.</li>
           <li>On GNOME with Wayland, a small extension is needed. The Debian package contains it, and the app turns it on.</li>
           <li>New versions are not installed by themselves. The app tells you when there is one.</li>

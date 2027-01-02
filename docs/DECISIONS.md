@@ -1035,3 +1035,12 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **An image that is on its way is not stopped when the network changes.** What has arrived would be lost.
 - **A second app plays the other apps in the emulator.** It is in `gen/android/tester`, and nobody gets it. Only
   another app can show that Android refuses it an address (S35) and that what it pastes is the same file.
+- **The page is the same on phones, and only the style knows about fingers.** It asks the browser whether the
+  pointer is a coarse one. Computers with a mouse look as before.
+- **The self-test also looks for what is too wide,** on computers as well. No person has to look at hundreds of
+  screens in six sizes for that.
+- **The list of devices says "Phone" or "Tablet",** and nothing about computers, so it looks as before for
+  everybody without a phone. The kind has been in the protocol since 0.2.0. `PeerReport` has a new field for it,
+  which older programs ignore, and the output of `--json` has not changed.
+- **Pictures for the documents come from a debug build with made-up content.** Only the window of that test may be
+  photographed, and it never shows anything of the real node (S33).

@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="rclinc 在你自己的電腦之間分享你複製的文字與圖片，macOS、Linux 與 Windows 可以任意混用。" />
-    <title>rclinc：所有電腦共用一個剪貼簿</title>
+    <meta name="description" content="rclinc 在你自己的電腦、手機與平板之間分享你複製的文字與圖片，macOS、Linux、Windows 與 Android 可以任意混用。" />
+    <title>rclinc：所有裝置共用一個剪貼簿</title>
     <link rel="icon" href="images/icon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -19,7 +19,7 @@
       <section class="start">
         <div>
           <h1>在這台複製，在那台貼上</h1>
-          <p class="lead">rclinc 在你自己的電腦之間分享你複製的文字與圖片，macOS、Linux 與 Windows 可以任意混用。</p>
+          <p class="lead">rclinc 在你自己的電腦、手機與平板之間分享你複製的文字與圖片，macOS、Linux、Windows 與 Android 可以任意混用。</p>
           <a class="button" href="#download">下載</a>
         </div>
         <img class="window" src="images/zh-hant-recent.png" width="500" height="640" alt="應用程式的頁面，內容是虛構的，不是真正視窗的截圖：已連接 2 台裝置、暫停的按鈕，以及來自不同電腦的三筆最近複製的內容。" />
@@ -33,7 +33,7 @@
           </li>
           <li>
             <h3>不需要帳號</h3>
-            <p>兩台電腦只要用六位數的配對碼連接一次，不必註冊任何服務。</p>
+            <p>兩台裝置只要用六位數的配對碼連接一次，手機也可以掃描 QR code，不必註冊任何服務。</p>
           </li>
           <li>
             <h3>不寫入磁碟</h3>
@@ -58,6 +58,10 @@
             <h3><a href="https://github.com/vito-lin-dev/rclinc/releases">Windows</a></h3>
             <p>Windows 10 或 11，實驗性支援。檔名以 <code>-windows-setup.exe</code> 結尾。</p>
           </li>
+          <li>
+            <h3><a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/ANDROID.md#installing">Android</a></h3>
+            <p>Android 10 或更新版本，0.3.0 新增，目前只在模擬器上執行過。檔名以 <code>-android.apk</code> 結尾。</p>
+          </li>
         </ul>
         <p class="note">因為應用程式沒有簽章，macOS 與 Windows 會顯示警告。<a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/GUI.md#installing">如何安裝，以及警告的意思（英文）</a>。</p>
       </section>
@@ -79,6 +83,7 @@
         <ul class="limits">
           <li>應用程式沒有簽章。macOS 與 Windows 會在第一次開啟前顯示警告，公司也可能禁止這類程式。</li>
           <li>Windows 是實驗性支援，只在虛擬機中試過。</li>
+          <li>在 Android 上，要用分享選單、按鈕或快速設定傳送你複製的內容，因為系統不讓 app 知道你在別處複製了什麼。<a href="https://github.com/vito-lin-dev/rclinc/blob/main/docs/ANDROID.md#what-does-not-work-and-why">其他做不到的事與原因（英文）</a>。</li>
           <li>可以分享 1 MB 以內的文字與 16 MB 以內的圖片，不能分享檔案。分享圖片時，每台裝置都需要 0.2 版。</li>
           <li>在使用 Wayland 的 GNOME 上需要一個小型擴充套件，Debian 套件已經包含它，應用程式會協助啟用。</li>
           <li>不會自動安裝新版本，但有新版本時應用程式會告訴你。</li>

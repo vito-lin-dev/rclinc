@@ -20,6 +20,26 @@ to `0.2`, but not with the third.
 
 It works together with 0.2 and 0.1: the protocols and the `state` file stay the same.
 
+**An app for Android,** for phones and tablets with Android 10 or later. So far, it has only run in emulators,
+never on a real device. [docs/ANDROID.md](docs/ANDROID.md) has everything about it.
+
+- It shares texts and images with your other devices, directly and encrypted, like on computers.
+- Scan the QR code on a computer to connect the phone, or enter the six digits.
+- Send with the share menu, the menu of a selected text, a tile in the quick settings, or the button in the app. Android
+  lets no app notice what you copy elsewhere, so this does not happen by itself.
+- What was copied elsewhere is in the clipboard when you open the app. With "Stay connected", which is off at first, also
+  while you use other apps, if the phone allows that.
+- Photos that become too large can be sent as a smaller copy. Over mobile data, images wait until you tap them.
+- The secret key is encrypted by the system, nothing that you copy is written to the storage, and screenshots of the app
+  stay black.
+- "Check" looks at the network, the clipboard in the background, the camera and more, and makes a report without names,
+  addresses and copied content.
+
+On computers:
+
+- "Add a device" also shows a QR code.
+- "Devices" says which ones are phones and tablets.
+
 ## 0.2.1 (2027-01-02)
 
 It works together with 0.2.0 and 0.1: the protocols and the `state` file are the same.
