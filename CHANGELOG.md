@@ -33,6 +33,8 @@ Also corrected:
 
 - After two images had arrived one after the other, copying the first one again had no effect the first
   time.
+- On GNOME, the same could happen with a text that had arrived just when a program was closed. This
+  correction is in the extension, so it counts after the next login.
 
 Changed:
 

@@ -861,6 +861,18 @@ Corrections after the owner had used 0.2.0 on a Mac and on Ubuntu with GNOME 46.
   Run 53152036654 of the same commit: all 17 jobs passed in the first attempt. macOS 654 passed and 18
   ignored, Linux 650 and 27, Windows 610 and 20, and 38 and 13 for the graphical interface on each.
 
+After that, a test with texts on GNOME failed in one run of `main` (53158040776) and passed in the next
+one. Measurements in a real GNOME Shell on the CI found two causes, both right after a program had ended
+(runs 53266613801 and 53267223941 before the correction, 53267924817 after it):
+
+- GNOME puts back the text of the ended program, over a copy that another one makes at about that time. 8
+  of 720 such copies were lost, and pasting gave the old text each time. If no program ended, none of
+  1100 was lost. rclinc cannot change that. The tests now let the other programs run.
+- **A mistake in the extension:** it also took a text that the daemon wrote in that moment for one that
+  GNOME had put back, and did not report it. That were 33 of 1600 before the correction and 0 of
+  1600 after it. The daemon then waited for the report, so a later copy of the same text by the user would
+  not have been shared the first time.
+
 Known problems:
 
 - Nobody has used the new buttons on a computer with a screen. The dialog of GNOME for logging out is
@@ -870,5 +882,5 @@ Known problems:
   `docs/VERIFY.md`.
 - On GNOME, if another program offers an older image of ours again in the same moment in which a newer
   one arrives, that could be taken for a late report. This has not been seen.
-- On GNOME, if a program ends in the same moment in which another one copies something, GNOME itself
-  may put back what the first one had. rclinc then shares what is in the clipboard.
+- On GNOME, if a program ends at about the same time at which another one copies something, GNOME itself
+  may put back what the first one had. The new copy is then lost for all programs, also for rclinc.

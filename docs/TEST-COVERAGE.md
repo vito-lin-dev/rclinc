@@ -142,7 +142,7 @@ GNOME 與 data-control 後端在獨立的 workflow `.github/workflows/desktops.y
 
 這些測試都沒有看到真正的桌面：圖示、通知、系統的詢問視窗與安裝程式的畫面不在其中。
 
-另外，`scripts/check-extension.sh` 的 26 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，在 Linux CI 上執行。
+另外，`scripts/check-extension.sh` 的 27 項 GNOME 擴充套件測試使用 Node.js，不在上面的數字內，在 Linux CI 上執行。
 
 ## 安全不變量
 

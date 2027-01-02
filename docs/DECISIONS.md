@@ -921,5 +921,11 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   image that it had written. Most clipboards never send one, so the copy of an older image was taken for
   it. Now it knows when its own image is there, and everything after that is a copy by the user. The
   fingerprint still keeps the present image from becoming a new entry (S28).
+- **A text that the daemon writes is never taken for one that GNOME has put back.** Both are in the
+  memory of GNOME Shell, which is how the extension recognised the latter. GNOME puts a text back while it
+  still tells that the program has ended, so a call by the daemon always comes after that.
+- **The tests let other programs run until the end.** When a program with X11 ends, Mutter 46 puts its
+  text back, and that can replace what another program copies at about the same time. Then nobody can
+  paste the new copy, with or without rclinc, so there is nothing that rclinc could report.
 - **GNOME Shell is started six times in the test of an update.** Each start is a login of the same
   made-up user, whose home directory is temporary. The old extension is the released one of 0.1.1.
