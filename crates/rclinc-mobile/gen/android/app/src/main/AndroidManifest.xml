@@ -104,6 +104,17 @@
             android:authorities="${applicationId}.picture"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <!-- The page brings its own symbols. Otherwise, a library would ask Google Play services for
+             theirs, and Android ends an app that does so together with those services. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
         <service
             android:name=".KeepService"
             android:exported="false"

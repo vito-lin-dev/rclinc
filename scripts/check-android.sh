@@ -69,6 +69,8 @@ for line in sys.stdin:
         name = name or found[1]
     if re.search(r"android:exported\(.*?\)=true", line):
         print("exported", name.rsplit(".", 1)[1])
+    if "EmojiCompatInitializer" in line:
+        print("asks Google Play services for symbols")
     if found := re.search(r"=\"(android\.permission\..*?)\"", line):
         print("uses", found[1].rsplit(".", 1)[1])
 ' | sort -u)
