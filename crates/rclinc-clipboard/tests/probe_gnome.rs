@@ -58,21 +58,24 @@ fn pasted() -> String {
 #[ignore = "only for the CI"]
 fn a_program_ends_before() {
     let (_backend, reports) = open_well();
+    // It goes on running until the next one has copied something.
+    let mut last = None;
     for delay in [
-        0, 3000, 6000, 8000, 9000, 9500, 10_000, 10_500, 11_000, 12_000, 15_000, 25_000,
+        0, 1000, 2000, 3000, 4000, 6000, 8000, 10_000, 12_000, 15_000, 25_000, 50_000,
     ] {
         let delay = Duration::from_micros(delay);
         let (mut lost, mut old, mut new) = (0, 0, 0);
-        for _ in 0..40 {
+        for _ in 0..100 {
             let before = copy("old", Marking::None).unwrap();
             reports.recv_timeout(ENOUGH).unwrap();
+            drop(last.take());
             sleep(Duration::from_millis(20));
             drop(before);
             let end = Instant::now() + delay;
             while Instant::now() < end {
                 std::hint::spin_loop();
             }
-            let _after = copy("new", Marking::Sensitive).unwrap();
+            last = Some(copy("new", Marking::Sensitive).unwrap());
             if !is_reported(&reports) {
                 lost += 1;
                 match pasted().as_str() {
@@ -84,7 +87,7 @@ fn a_program_ends_before() {
             sleep(Duration::from_millis(20));
             reports.try_iter().count();
         }
-        println!("ended {delay:?} before: {lost} of 40 lost; pasting gives old {old}, new {new}");
+        println!("ended {delay:?} before: {lost} of 100 lost; pasting gives old {old}, new {new}");
     }
 }
 
