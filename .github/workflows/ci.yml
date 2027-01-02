@@ -161,6 +161,76 @@ jobs:
           RCLINC_REAL_SERVICE: 1
         run: cargo test --test driver --locked -- --ignored --nocapture --test-threads=1 the_switch
 
+  # The app for Android, only for tests: it is signed with a key that everybody has, and a release
+  # cannot replace it.
+  android:
+    name: android (test build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: 30.0.16248370
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: >
+          rustup toolchain install stable --profile minimal --component clippy
+          --target aarch64-linux-android,x86_64-linux-android
+      - name: Install the tools for Android
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-37.0' 'build-tools;36.0.0' "ndk;$NDK_VERSION" > /dev/null
+          {
+            echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
+            echo "JAVA_HOME=$JAVA_HOME_17_X64"
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        id: bundler
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-2.13.1-ubuntu-latest
+      - name: Install the bundler of Tauri
+        if: ${{ steps.bundler.outputs.cache-hit != 'true' }}
+        run: cargo install tauri-cli --version 2.13.1 --locked
+      - name: Build, lints and tests
+        run: scripts/check-android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rclinc-android-debug
+          path: crates/rclinc-mobile/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          if-no-files-found: error
+      - name: What this is for
+        run: |
+          echo 'rclinc-android-debug is only for tests. It is not a release and cannot be' \
+            'replaced by one: uninstall it first.' >> "$GITHUB_STEP_SUMMARY"
+
+  # In an emulator without a window. These machines can run one at full speed.
+  android-emulator:
+    name: android ${{ matrix.api }} (emulator)
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 35, 37]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v5
+        with:
+          name: rclinc-android-debug
+          path: apk
+      - name: Let everybody use the virtualisation of the processor
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Tests
+        env:
+          RCLINC_APK: apk/app-universal-debug.apk
+          RCLINC_EMULATOR_MEMORY: 4096
+        run: scripts/emulator.sh ${{ matrix.api }} scripts/test-android.sh
+
   # The programs as a release would have them, kept with the run.
   build:
     name: build

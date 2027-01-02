@@ -930,3 +930,21 @@ The branch is `phase-8`. The specification is not part of the repository.
   `v0.2.0` and `v0.2.1` passed on the Mac.
 - The daemon on the Mac, eight starts each in turns, both built without optimisation: `v0.2.1` starts in
   47 ms (23 to 50) and has 23.4 MiB when idle, this version 46 ms (45 to 47) and 23.6 MiB.
+- CI of `d9d4e2e`, run 53326833492: everything passed, on macOS as well.
+
+## J2 The project for Android
+
+- `crates/rclinc-mobile` is the app, with the project for Android in `gen/android`. `crates/rclinc-shell` has
+  what both interfaces need and was a part of `rclinc-gui` before, and `rclinc-ui-model` has the texts and the
+  choices that differ on a phone.
+- The app shows the pages of the computers. The node starts inside its process once the user has read the
+  first page. Before that, nothing is written.
+- `scripts/check-android.sh` builds the APK for tests and runs the lints and the unit tests in Kotlin.
+  `scripts/emulator.sh` runs a command with an emulator of its own, and `scripts/test-android.sh` starts the
+  app there with its self-tests. See `docs/ANDROID.md`.
+- S20 to S22 are checked for the configuration of Android in `crates/rclinc-mobile/tests/security.rs`.
+- No assertion of a test was changed. Images and notifications do nothing on Android yet.
+- The CI builds the artifact `rclinc-android-debug`, which is only for tests, and starts it in emulators with
+  Android 14, 15 and 17.
+- On the Mac, `scripts/check.sh` passed with 664 tests and 18 ignored. `scripts/cross-check.sh` and
+  `scripts/check-android.sh aarch64` passed.

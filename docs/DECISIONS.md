@@ -939,3 +939,23 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   after its socket is gone. Otherwise it could remove the socket of the next one.
 - **Rules in `RCLINC_LOG` for `rclinc_daemon` also apply to `rclinc_node`,** unless there are some for that.
   `docs/VERIFY.md` and the notes of users name the daemon, and what it said then now comes from the node.
+- **The app for phones belongs to the workspace of the graphical interface** and is a crate of its own. It needs
+  Tauri, like that one (D56). The program for computers does not depend on it, so nobody needs the tools
+  of Android for a computer.
+- **What the two interfaces share is in `rclinc-shell`.** It connects the model with a node and a page, and
+  knows neither Tauri nor the system.
+- **Android 10 (API 29) is the oldest version.** Since then, an app in the background cannot read the
+  clipboard, so all versions that can install this one have the same rules. The owner asked for Android 14.
+- **Our part in Kotlin is in the app and not in a plugin of Tauri.** A plugin could be called by the page,
+  and S22 allows nothing but our four commands. The node also has to run without any page.
+- **`jni` 0.22 is the only new dependency in Rust**, and only on Android. Tauri and iroh use it already. Its
+  macro checks the types of our functions, so that `unsafe` is still not needed in our code.
+- **The process starts the node, and not the window.** Android may close the window and keep the process.
+- **Nothing is created before the user has read the first page**, so there is no key of somebody who only
+  looked at the app.
+- **The self-tests are part of the app, but not of a release.** They are compiled only with
+  `debug_assertions`, and Kotlin asks for them only if `BuildConfig.DEBUG` is set.
+- **Gradle 9.9.2, the plugin for Android 9.5.2 and Kotlin 2.2.10 come from Tauri's template**, and so do
+  `androidx.webkit` 1.14.0, `androidx.appcompat` 1.7.1, `androidx.activity` 1.10.1 and
+  `androidx.lifecycle` 2.10.0. `com.google.android.material` was removed, because nothing uses it. JUnit
+  4.13.2 is only for tests. The wrapper checks the hash of the Gradle it downloads.
