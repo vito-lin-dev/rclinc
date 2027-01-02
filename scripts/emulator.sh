@@ -61,8 +61,20 @@ finish() {
 }
 trap finish EXIT
 
+is_ready() {
+    [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] &&
+        "$adb" -s "$serial" shell pm path android >/dev/null 2>&1
+}
+
 started=$SECONDS
-until [ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+# The system may say that it is ready and then go away once more.
+ready=0
+while [ "$ready" -lt 3 ]; do
+    if is_ready; then
+        ready=$((ready + 1))
+    else
+        ready=0
+    fi
     if ! kill -0 "$process" 2>/dev/null; then
         echo "the emulator has ended:" >&2
         tail -30 "$directory/log" >&2
