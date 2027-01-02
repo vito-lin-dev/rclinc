@@ -50,10 +50,10 @@ if adb shell run-as "$app" id >/dev/null 2>&1; then
     exit 1
 fi
 # Nobody has set it up, so it connects to nothing.
-adb shell am start -W -n "$app/.MainActivity" >/dev/null
+adb shell am start -n "$app/.MainActivity" >/dev/null
 says 'rclinc shares what you copy'
 adb shell input keyevent KEYCODE_HOME
-adb shell "am start -W -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
+adb shell "am start -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
     --es android.intent.extra.TEXT 'something'" >/dev/null
 says ':id/open"'
 adb uninstall "$app" >/dev/null

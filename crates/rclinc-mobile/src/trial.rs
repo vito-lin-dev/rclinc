@@ -373,11 +373,15 @@ async fn metered(hands: Hands) -> anyhow::Result<String> {
     let hash = arrival.await?;
     let offer = hands.trial.page("the offer", contains("Tap to get it"));
     offer.await?;
-    hands.press(Action::Copy(hash.clone()));
-    eventually("the image", async || {
-        (newest_image(&hands).await? == (hash.clone(), ImageState::Here)).then_some(())
-    })
-    .await?;
+    // If the connection was just lost, the image does not come, and the user can try again.
+    let arrived = async || {
+        hands.press(Action::Copy(hash.clone()));
+        let arrived = eventually_within(Duration::from_secs(5), "the image", async || {
+            (newest_image(&hands).await? == (hash.clone(), ImageState::Here)).then_some(())
+        });
+        arrived.await.ok()
+    };
+    eventually_within(LONG, "the image", arrived).await?;
     Ok("it waited for the user, and then it came".to_owned())
 }
 
@@ -484,24 +488,25 @@ fn lines(value: &serde_json::Value, found: &mut Vec<String>) {
     }
 }
 
-/// The part in Kotlin has just removed the key from the Keystore. That only matters next time.
+/// The part in Kotlin has just removed the key from the Keystore. That only matters next time,
+/// unless the node has not read it yet.
 async fn lose_key(hands: Hands) -> anyhow::Result<String> {
-    let id = eventually("an answer of the node", async || {
-        hands.client.id().await.ok()
-    });
-    id.await?;
+    eventually("an answer of the node", async || {
+        let is_running = hands.client.id().await.is_ok();
+        let view = hands.trial.latest();
+        (is_running || view.is_some_and(|view| contains(LOST)(&view))).then_some(())
+    })
+    .await?;
     Ok("the key is gone".to_owned())
 }
+
+/// What the page says then.
+const LOST: &str = "secret key of this device is lost";
 
 /// The app explains that it cannot go on, and starts over if the user wants that.
 async fn key_lost(hands: Hands) -> anyhow::Result<String> {
     let trial = &hands.trial;
-    trial
-        .page(
-            "what has happened",
-            contains("secret key of this device is lost"),
-        )
-        .await?;
+    trial.page("what has happened", contains(LOST)).await?;
     hands.press(Action::AskStartOver);
     trial.page("the question", is_step("StartingOver")).await?;
     hands.press(Action::StartOver);

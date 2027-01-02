@@ -52,18 +52,19 @@ log() {
 }
 
 # Starts the app for the self-test $1, which can have something behind its name. $2 is for "am".
+# Opens the app for a test, with options for "am" in $2. That command could wait for the window by
+# itself, but on Android 14 it sometimes never ends then.
 launch() {
-    local starting
+    launched=("$@")
     adb logcat -c
-    adb shell "am start -W ${2:-} -n $app/.MainActivity --es self_test '$1'" >/dev/null &
-    starting=$!
-    # Android may wait for the app as long as it likes.
-    eventually "Android to open the window for $1" has_ended "$starting"
-    wait "$starting"
+    adb logcat -b events -c
+    adb shell "am start ${2:-} -n $app/.MainActivity --es self_test '$1'" >/dev/null
 }
 
-has_ended() {
-    ! kill -0 "$1" 2>/dev/null
+# Whether Android has ended the app together with Google Play services. They replace themselves on a
+# new emulator, and the WebView of Android gets fonts from them.
+went_with_google() {
+    adb logcat -d -b events | grep am_kill | grep -F ",$app," | finds 'depends on provider com.google'
 }
 
 fail() {
@@ -87,6 +88,10 @@ where_it_is() {
     # If the system has ended it, this is why.
     adb logcat -d -b events,system | grep -F "$app" |
         grep -i -e am_kill -e am_proc_died -e am_anr -e 'killing' -e 'has died' | tail -5
+    # Which windows were opened lately, and by what.
+    adb logcat -d -b events | grep -e notification_clicked -e notification_action -e wm_create_activity |
+        grep -F "$app" | tail -5
+    [ -z "$daemon" ] || { computer history | head -4; tail -15 "$work/log"; }
     process=$(adb shell pidof "$app" | tr -d '\r')
     [ -n "$process" ] || { echo "the app is not running"; return; }
     adb shell top -H -b -n 1 -p "$process" | head -30
@@ -108,7 +113,12 @@ await() {
                 line=${line##*self-test: }
                 return
                 ;;
-            '') ;;
+            '')
+                if went_with_google; then
+                    echo "     once more, because Google Play services have taken the app with them"
+                    launch "${launched[@]}"
+                fi
+                ;;
             *) fail "$1: $line" ;;
         esac
         [ "$SECONDS" -lt "$end" ] || fail "$1: waited 2 minutes for \"$2\""
@@ -400,7 +410,8 @@ go_home() {
 
 # Brings the app back as the user would.
 come_back() {
-    adb shell am start -W -n "$app/.MainActivity" >/dev/null
+    adb shell am start -n "$app/.MainActivity" >/dev/null
+    eventually "the app in front" in_front "$app/.MainActivity"
 }
 
 is_running() {
@@ -555,7 +566,7 @@ tester() {
     eventually "the end of the small window" no_small_window
     adb logcat -c
     adb shell "am force-stop $app.tester; \
-        am start -W -n $app.tester/.TesterActivity --es do $doing $*" >/dev/null
+        am start -n $app.tester/.TesterActivity --es do $doing $*" >/dev/null
     while true; do
         line=$(adb logcat -d -s tester:I AndroidRuntime:E |
             grep -m1 -E "$wanted|Process: $app.tester," || true)
@@ -576,7 +587,7 @@ copy() {
 # Sharing in another app (needs "pair").
 test_share() {
     adb shell am force-stop "$app"
-    adb shell "am start -W -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
+    adb shell "am start -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
         --es android.intent.extra.TEXT 'RCLINC_TEST_MARKER_shared'" >/dev/null
     eventually "the shared text" computer_has 'RCLINC_TEST_MARKER_shared'
     # The app in which the text was selected gets nothing back.
@@ -685,9 +696,20 @@ is_image_size() {
     [ "$(computer_image_size)" = "$1" ]
 }
 
-# How many copies the computer knows.
-count_copies() {
-    computer history --json | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)["entries"]))'
+# Which copies the computer has. It only keeps the last ten, so their number says nothing.
+copies() {
+    computer history --json | python3 -I -c '
+import json, sys
+for entry in json.load(sys.stdin)["entries"]:
+    print(entry["device"], entry["counter"])'
+}
+
+remember_copies() {
+    copies >"$work/copies"
+}
+
+count_new_copies() {
+    copies | grep -cvxF -f "$work/copies" || true
 }
 
 no_screen() {
@@ -696,7 +718,7 @@ no_screen() {
 
 # From the computer into another app on the phone, which gets the same file (needs "pair").
 test_image() {
-    local hash address copies
+    local hash address
     no_screen image && return
     adb shell am force-stop "$app"
     launch image
@@ -711,14 +733,14 @@ test_image() {
     echo "ok   image: the other app has pasted the same file"
 
     # Sending it back makes no new item (S28).
-    copies=$(count_copies)
+    remember_copies
     go_home
     eventually "another app in front" not_in_front
     tap_tile
     eventually "the small window" in_front ClipActivity
     eventually "the end of it" not_in_front
     from_computer 'after the image'
-    [ "$(count_copies)" -eq $((copies + 1)) ] || fail "image: it became a new item"
+    [ "$(count_new_copies)" -eq 1 ] || fail "image: it became a new item"
 
     # Nobody gets at it without the system: neither with the address of before nor with others (S35).
     for address in "$address" "content://$app.picture/0123456789abcdef0123456789abcdef" \
@@ -750,9 +772,9 @@ test_send_image() {
 
 # An image that is too large leads to a question (needs "pair").
 test_large_image() {
-    local copies size swipe
+    local size swipe
     no_screen large_image && return
-    copies=$(count_copies)
+    remember_copies
     # The worst that can happen to the question: a small phone on its side, and large letters.
     pretend 1280x720 320 2.0
     swipe='640 500 640 250'
@@ -763,7 +785,7 @@ test_large_image() {
     eventually "the answer" not_in_front
     swipe=
     pretend_nothing
-    [ "$(count_copies)" -eq "$copies" ] || fail "large_image: it was sent"
+    [ "$(count_new_copies)" -eq 0 ] || fail "large_image: it was sent"
     tester share_image offers '--es kind large'
     tap yes
     eventually "a smaller copy" is_smaller_copy
@@ -772,7 +794,7 @@ test_large_image() {
         fail "large_image: the answer was forgotten"
     # Now it does not ask any more.
     tester share_image offers '--es kind large'
-    eventually "another smaller copy" has_copies $((copies + 2))
+    eventually "another smaller copy" has_new_copies 2
     echo "ok   large_image: became $size"
 }
 
@@ -782,8 +804,8 @@ is_smaller_copy() {
     [ "${size%x*}" -gt 2000 ] && [ "${size%x*}" -lt 4000 ]
 }
 
-has_copies() {
-    [ "$(count_copies)" -eq "$1" ]
+has_new_copies() {
+    [ "$(count_new_copies)" -eq "$1" ]
 }
 
 # Images wait for the user where the traffic costs money (needs "pair").
@@ -803,7 +825,7 @@ test_metered() {
 # Sharing before the first setup leads there.
 test_early() {
     start_over
-    adb shell "am start -W -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
+    adb shell "am start -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
         --es android.intent.extra.TEXT 'RCLINC_TEST_MARKER_too early'" >/dev/null
     tap open
     eventually "the app" in_front MainActivity
@@ -820,7 +842,7 @@ test_secure() {
         fail "secure: the window is not protected"
     is_blank front || fail "secure: a picture of the screen shows the page"
     adb shell input keyevent KEYCODE_APP_SWITCH
-    eventually "the recent apps" not_in_front
+    eventually "the recent apps" is_behind
     eventually "the end of the movement" is_still
     is_blank recent || fail "secure: the recent apps show the page"
     adb shell input keyevent KEYCODE_HOME
@@ -828,6 +850,11 @@ test_secure() {
     eventually "a picture that is not blank" is_drawn
     adb shell am force-stop "$app"
     echo "ok   secure"
+}
+
+# The system can show something else while the app still counts as the one in front.
+is_behind() {
+    ! adb shell dumpsys window | grep mCurrentFocus | finds "$app/"
 }
 
 # Whether nothing moves on the screen.
