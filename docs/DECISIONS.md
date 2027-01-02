@@ -1017,3 +1017,21 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
   `[gui]` in phase 5, so that one check covers the whole file.
 - **AndroidX brings a receiver for developers that other apps can reach, and the manifest removes it** (S35). The
   check looks at the manifest in the finished APK, because libraries add to it.
+- **Images reach other apps through a provider of our own, from memory** (S37). Android has no other way to put an
+  image into the clipboard. It is not exported: the system gives the app in which the user pastes the right to
+  read that one address. The address is random, and there is only ever one image. It is gone when the system ends
+  the process, and then pasting does nothing. Writing a file would avoid that and break S37.
+- **A PNG file is sent as it is.** Everything else is decoded and encoded by Android, in memory, so there is no new
+  library. Photos are turned as the camera was held.
+- **A smaller copy has at most four million pixels.** So much fits into 16 MB even if nothing can be compressed,
+  so one attempt is enough. Images with more than 24 million pixels are not even tried in full size: as a PNG
+  they would be too large, and some phones do not have the memory.
+- **The question about large images is in the small window,** also if the user has pressed the button in the app.
+  There is one place for it, and it works without the app being open.
+- **The box for remembering the answer is checked at first,** because whoever shares photos would be asked each
+  time. The settings can change it.
+- **`Input::SavesData` is new in the engine.** An image then waits in the history until the user wants it, which
+  the second version of the protocol has been made for. Computers never send this input.
+- **An image that is on its way is not stopped when the network changes.** What has arrived would be lost.
+- **A second app plays the other apps in the emulator.** It is in `gen/android/tester`, and nobody gets it. Only
+  another app can show that Android refuses it an address (S35) and that what it pastes is the same file.

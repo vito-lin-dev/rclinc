@@ -996,3 +996,20 @@ The branch is `phase-8`. The specification is not part of the repository.
 - Other apps reach the main window, the small window for sharing and the tile, and nothing else (S35).
   `scripts/check-android.sh` reads that from the finished APK.
 - Each way has a test in the emulator that ends with the text on the other device.
+
+## J7 Images
+
+- Images from computers go into the clipboard of the phone, and images are sent from the share menu, the clipboard
+  and the tile. Files in the format PNG arrive unchanged. Others are converted, and a question comes up if the
+  result is larger than 16 MB. The answer is remembered and can be changed in the settings.
+- Nothing is written to the storage (S37). Another app only gets the image that it pastes (S35).
+- In networks that may cost money, images wait until the user taps them. A setting turns that off.
+- The engine has a new input for that, which computers do not use. The protocol and the file `state` have not
+  changed.
+- New tests in the emulator, with a second app that plays the others: the same file in both directions, a photo,
+  the question with both answers, a network that costs money, and addresses that the system refuses. The computer
+  has a screen of its own there, because its clipboard needs one.
+- ASUS describes a switch of its own for what may run in the background. The page "Check" names it on phones from
+  ASUS if they are to stay connected. Whether rclinc needs it on a Zenfone 9 is not confirmed.
+- CI of J5 and J6: one test about the manifest failed on Windows, because Git had given the file the line ends of
+  Windows. The test reads both now.
