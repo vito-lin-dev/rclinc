@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/version.sh, scripts/update-formula.sh, scripts/test-formula.sh (only whether there
-# is a version to install), scripts/publish.sh with scripts/release-notes.sh, the search for the
+# is a version to install), scripts/publish.sh with scripts/release-notes.sh and
+# scripts/check-apk.sh, the search for the
 # commit, and the site with scripts/check-site.py in a copy, without the network.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -171,6 +172,67 @@ grep -q "^A candidate for $version, for testing" notes || fail "a candidate is n
 ! PATH="$PWD/fake:$PATH" GITHUB_ACTIONS= scripts/publish.sh "v$version" packages 2> /dev/null ||
     fail "a release can be published outside of the CI"
 [ ! -e asked ] || fail "a release was created outside of the CI"
+
+# With an app for Android, and tools for it that say what these files say.
+mkdir -p android/build-tools/36.0.0 android/build-tools/9.0.0
+cat > android/build-tools/36.0.0/apksigner << 'END'
+#!/bin/sh
+for apk; do :; done
+grep '^Signer' "$apk"
+END
+cat > android/build-tools/36.0.0/aapt2 << 'END'
+#!/bin/sh
+for apk; do :; done
+grep -v '^Signer' "$apk"
+END
+chmod +x android/build-tools/36.0.0/*
+export ANDROID_HOME=$PWD/android
+app="package: name='io.github.vito_lin_dev.rclinc' versionCode='1' versionName='$version'"
+signed="Signer #1 certificate DN: CN=somebody
+Signer #1 certificate SHA-256 digest: 00"
+apk=packages/rclinc-$version-android.apk
+printf '%s\n' "$signed" "$app" > "$apk"
+computers=$files
+files="aarch64-apple-darwin.tar.gz android.apk ${files#* }"
+publish "v$version" || fail "a release with an app for Android cannot be published"
+asked "$apk" || fail "the release has no app for Android"
+grep -q "  rclinc-$version-android.apk\$" packages/SHA256SUMS || fail "it has no checksum"
+check_notes "v$version"
+for words in 'Android 10 or later' 'does not come from Google Play' 'has not verified'; do
+    grep -q "$words" notes || fail "the notes do not say '$words'"
+done
+# refused <what is wrong with the app for Android> [line...]
+refused() {
+    local what=$1
+    shift
+    printf '%s\n' "$@" > "$apk"
+    ! publish "v$version" || fail "an app $what is published"
+    [ ! -e asked ] || fail "a release with an app $what was created"
+}
+refused "without a signature" "$app"
+refused "with the key for tests" "$signed" "Signer #1 certificate DN: C=US, O=Android, CN=Android Debug" "$app"
+refused "for debugging" "$signed" "$app" application-debuggable
+refused "of another version" "$signed" "${app/versionName=\'$version/versionName=\'9.9.9}"
+refused "of somebody else" "$signed" "${app/io.github/com.example}"
+rm packages/rclinc-9
+printf '%s\n' "$signed" "$app" > "$apk"
+! publish "v$version" || fail "an app for Android takes the place of another package"
+echo 9 > packages/rclinc-9
+mv "$apk" packages/rclinc-android-debug.apk
+! publish "v$version" || fail "an APK with another name is published"
+[ ! -e asked ] || fail "a release with another APK was created"
+mv packages/rclinc-android-debug.apk packages/app-universal-debug.apk
+! publish "v$version" || fail "the APK for tests is published"
+rm packages/app-universal-debug.apk
+files=$computers
+publish "v$version" || fail "a release without an app for Android cannot be published"
+check_notes "v$version"
+! grep -q -i android notes || fail "the notes promise an app for Android"
+unset ANDROID_HOME
+# Without a key, nothing is built, and that is no mistake.
+says=$(ANDROID_HOME=x NDK_HOME=x JAVA_HOME=x ANDROID_KEYSTORE= GITHUB_ACTIONS=true \
+    scripts/package-android.sh) || fail "no key is a mistake"
+grep -q '^::notice title=Android::No app' <<< "$says" || fail "nobody says that there is no key"
 
 # What the build script says about the commit. It must never fail.
 commit() {

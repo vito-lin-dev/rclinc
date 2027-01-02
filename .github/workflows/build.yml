@@ -38,6 +38,57 @@ jobs:
           path: target/package/rclinc-*
           if-no-files-found: error
 
+  # The app for Android, if there is a key to sign it with. The one for tests is a job of ci.yml:
+  # nobody but the owner should get that one, so it is never near a release.
+  android:
+    name: android (signed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NDK_VERSION: 30.0.16248370
+      HAS_KEY: ${{ secrets.ANDROID_KEYSTORE != '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Without a key, there is nothing to do
+        if: ${{ env.HAS_KEY != 'true' }}
+        run: |
+          echo "::notice title=Android::No app for Android, because there is no key to sign it with."
+      - name: Install Rust
+        if: ${{ env.HAS_KEY == 'true' }}
+        run: rustup toolchain install stable --profile minimal --target aarch64-linux-android
+      - name: Install the tools for Android
+        if: ${{ env.HAS_KEY == 'true' }}
+        run: |
+          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-37.0' 'build-tools;36.0.0' "ndk;$NDK_VERSION" > /dev/null
+          {
+            echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION"
+            echo "JAVA_HOME=$JAVA_HOME_17_X64"
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache@v5
+        if: ${{ env.HAS_KEY == 'true' }}
+        id: bundler
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: tauri-cli-2.13.1-ubuntu-latest
+      - name: Install the bundler of Tauri
+        if: ${{ env.HAS_KEY == 'true' && steps.bundler.outputs.cache-hit != 'true' }}
+        run: cargo install tauri-cli --version 2.13.1 --locked
+      - name: Build and sign
+        if: ${{ env.HAS_KEY == 'true' }}
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: scripts/package-android.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ env.HAS_KEY == 'true' }}
+        with:
+          name: rclinc-android
+          path: target/package/rclinc-*.apk
+          if-no-files-found: error
+
   # The graphical interface with the command line inside, as people download it.
   installer:
     name: installer (${{ matrix.target }})

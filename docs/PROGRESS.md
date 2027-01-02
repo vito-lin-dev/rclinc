@@ -1013,3 +1013,46 @@ The branch is `phase-8`. The specification is not part of the repository.
   ASUS if they are to stay connected. Whether rclinc needs it on a Zenfone 9 is not confirmed.
 - CI of J5 and J6: one test about the manifest failed on Windows, because Git had given the file the line ends of
   Windows. The test reads both now.
+
+## First results of the emulator
+
+CI run 53336313284 of `a25ad1b` (J5 and J6), on machines of GitHub with Linux. In the emulator:
+
+| Android | Passed | Failed |
+| --- | --- | --- |
+| 17 | welcome, pair, reconnect, receive, stay, private, check, scan, camera, backup, key | screens, ignored, return, share, button, tile, secure, early, local_network |
+| 15 | screens, welcome, pair, reconnect, receive, share, tile, private, secure, check, scan, camera, early, backup, key | stay, ignored, return, button |
+
+Most of these were mistakes of the script: it took a crash of Google's services for one of the app, found its own
+commands in the log of the system, and did not wait for the rest of an output. The app did not write its own
+messages to the log of the system, so the script waited for them in vain; that was a mistake of the app. What was
+wrong with `local_network` on Android 17 is still open. The script says more about it now.
+
+## J8 Layout, languages and the notice about updates
+
+- All screens are checked in six sizes: two phones and a tablet, each upright and on its side, the smaller phone
+  with letters twice as large. Nothing may be wider than the window or than what is around it.
+- On touch screens, buttons are at least 48 pixels high. In landscape, the row at the top moves with the page.
+- The question about large images can be answered on a small phone on its side with the largest letters.
+- Traditional Chinese, English, and English for all other languages. Pictures of these with made-up content are
+  kept with the run as `pictures-android-<version>`.
+- The list of devices says what is a phone or a tablet.
+- The button for a newer version opens the same page as on computers, and no other page can be opened.
+- Android 14 (job 165181999336 of the run above): screens, welcome, pair, check, camera, early and backup passed.
+  After "reconnect" had switched the emulator to airplane mode, the app did not notice within two minutes that it was
+  offline. The script left that mode on, so the tests after that could not reach the computer. Without a network, the
+  first pages also took 85 seconds. Being looked into: there is a new test that starts without a network, and a test
+  that waits in vain now says where each thread is.
+- CI run 53338267555 of `c4001cf` (J7): in the job `gui`, pairing in a test failed once on Linux and once on
+  Windows. The test had asked for a second code and sometimes read the picture of the first one. On the Mac, this
+  failed once in 26 runs before the correction, and never in 140 runs after it.
+
+## J9 Publishing
+
+- `scripts/package-android.sh` builds the app as people get it and signs it with a key from the environment.
+  Without one, it says so and builds nothing. `build.yml` has a job for it, which only `Release` gives the secrets.
+- `scripts/check-apk.sh` refuses an APK without a signature, with the key for tests, for debugging, of another version
+  or of another app. `scripts/publish.sh` uses it, and takes 10 packages with the app and 9 without.
+- In the CI, a key that only exists during one step signs the app, and every emulator installs and opens the result.
+- `scripts/release-notes.sh` describes the installation, the warnings and the registration of developers, only if the
+  release has the app. `scripts/test-scripts.sh` covers both cases.

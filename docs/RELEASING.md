@@ -157,7 +157,7 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 ## 3. 確認 release
 
 1. 在 Actions 頁面等 `Release` 完成。
-2. release 應該有十個檔案：下面的五個，以及「圖形介面的安裝檔」中的五個。
+2. release 應該有十個檔案：下面的五個，以及「圖形介面的安裝檔」中的五個。已經放入 [Android 的簽章金鑰](#android-的簽章金鑰)時，再加上 `rclinc-0.1.0-android.apk`，以下的九與十也都多一。
 
    | 檔案 | 平台 |
    | --- | --- |
@@ -220,6 +220,96 @@ GitHub 會執行 `Release`：檢查標籤與版本、建置四個壓縮檔與五
 - Windows 的方式只適用於能匯出成 `.pfx` 的憑證。Tauri 的文件說明這只包含 2023 年 6 月 1 日之前取得的 OV 憑證；之後的憑證要使用發行單位提供的工具或 Azure，那時要修改 `scripts/package-gui.sh`。
 - 有簽章也不保證 Windows 立刻不再警告，它還看檔案與憑證累積的信譽。
 - 不要把憑證或密碼放進這個 repository、commit 訊息或 issue。
+
+## Android 的簽章金鑰
+
+**沒有金鑰時，release 就沒有 Android 的檔案，** 其他都照舊；執行紀錄的最上方會寫出「This release has no app for Android」。CI 上的 `rclinc-android-debug` 只供您自己測試，`scripts/publish.sh` 會拒絕它，也拒絕任何沒有簽章、以測試用金鑰簽章或版本不符的 APK。
+
+### 為什麼金鑰不能遺失
+
+Android 只在新舊兩個 APK 以**同一把金鑰**簽章時才允許更新。**金鑰或密碼遺失後，再也無法更新已經安裝的 app**：每個人都要移除再重新安裝，而移除會刪除那支手機的身分，必須重新配對。Google 也說明，遺失金鑰的套件名稱無法完成開發者驗證的登記。應用程式 ID `io.github.vito_lin_dev.rclinc` 發佈後同樣不能更改。
+
+金鑰外洩的後果更嚴重：拿到的人可以做出您的使用者會接受的「更新」。
+
+### 產生金鑰
+
+**只能由您自己執行，** 開發過程中沒有產生過。在這個 repository **之外**的資料夾執行；需要 JDK 的 `keytool`。
+
+```bash
+mkdir -p ~/rclinc-android-key && cd ~/rclinc-android-key
+```
+
+```bash
+"$(/usr/libexec/java_home -v 17)/bin/keytool" -genkeypair -keystore rclinc.p12 -storetype PKCS12 -alias rclinc -keyalg RSA -keysize 4096 -validity 20000 -dname "CN=rclinc"
+```
+
+它會請您輸入兩次新的密碼。以密碼管理程式產生一個長的密碼並存在那裡。這種格式只有一個密碼，所以下面的兩個密碼相同。`CN=` 的內容每個人都看得到，不要填您的姓名或電子郵件。
+
+確認可以讀取，並記下 `SHA256:` 那一行。它不是機密，之後用來核對發佈的 APK：
+
+```bash
+"$(/usr/libexec/java_home -v 17)/bin/keytool" -list -v -keystore rclinc.p12 -alias rclinc
+```
+
+**保存至少兩份** `rclinc.p12`，放在不同的地方，例如密碼管理程式的附件與一個離線的隨身碟。GitHub 的 Secrets **不是備份**：放進去之後就再也讀不出來。
+
+### 放進 GitHub
+
+在 repository 的 Settings → Secrets and variables → Actions 新增四個機密值。只有 `Release` 會使用。
+
+| 名稱 | 內容 |
+| --- | --- |
+| `ANDROID_KEYSTORE` | `rclinc.p12` 以 base64 編碼，見下面的指令 |
+| `ANDROID_KEYSTORE_PASSWORD` | 剛才的密碼 |
+| `ANDROID_KEY_ALIAS` | `rclinc` |
+| `ANDROID_KEY_PASSWORD` | 同一個密碼 |
+
+下面的指令把第一個值放進剪貼簿。**先暫停 rclinc，** 否則金鑰會傳到您所有的裝置，也會出現在「最近複製」：
+
+```bash
+rclinc pause
+```
+
+```bash
+base64 -i rclinc.p12 | pbcopy
+```
+
+貼到 GitHub 之後清空剪貼簿，再恢復：
+
+```bash
+printf '' | pbcopy
+```
+
+```bash
+rclinc resume
+```
+
+只設定了一部分時，流程會失敗並說明缺了哪一個，不會發佈。
+
+### 確認
+
+- release 會有十一個檔案，`SHA256SUMS` 有十行，包含 `rclinc-<版本>-android.apk`。
+- `Release` 中「android (signed)」這個工作印出 `certificate SHA-256 digest`。它必須與您記下的相同，也必須與前一版相同。
+- **安裝簽章版之前要先移除測試版，** 兩者的簽章不同。移除會刪除這支手機的身分，需要重新配對，並在電腦的「裝置」頁移除舊的那一個。
+
+**狀態：** CI 在每次推送以一把臨時產生、用完即丟的金鑰執行同一支腳本，並在模擬器上安裝與開啟產生的 APK。以真正的金鑰從來沒有執行過。
+
+### 開發者驗證
+
+Google 要求在通過認證的 Android 裝置上安裝的 app 必須來自已登記的開發者，不在 Google Play 上的也一樣。以下是 [Google 的說明](https://developer.android.com/developer-verification)與[常見問答](https://developer.android.com/developer-verification/guides/faq)在 2027-01-03 的內容：
+
+- 2026 年 9 月 30 日起在巴西、印尼、新加坡與泰國實施，2027 年擴大到全球，沒有寫確切的日期。**台灣屬於 2027 年。**
+- 以 adb 安裝不受影響，所以您自己測試時永遠可以使用。
+
+您有三個選擇。程式不需要因此修改，所以可以晚一點再決定：
+
+| 選擇 | 需要 | 對使用者的影響 |
+| --- | --- | --- |
+| 完整的開發者帳號 | 25 美元與身分證明文件；組織另需 D-U-N-S 編號 | 照一般方式安裝 |
+| 給學生與業餘開發者的有限帳號 | 免費，不需要身分證明文件 | 最多 50 台裝置。之後可以改成完整的帳號，但不能改回來 |
+| 不登記 | 無 | 使用者必須做一次「進階流程」：開啟開發人員模式、重新開機、等待一天、再確認一次。release 的說明與 [ANDROID.md](ANDROID.md#when-android-refuses-to-install-it) 已經寫進這個選擇 |
+
+登記之後，請修改 `scripts/release-notes.sh` 中「rclinc is not registered」那一段，以及 ANDROID.md 的同一節。登記時要證明您擁有套件名稱的簽章金鑰，所以先產生金鑰。
 
 ## 4. 更新 Homebrew formula
 
