@@ -170,6 +170,10 @@ impl Host for Keeper {
                 }
                 Effect::Check => Input::Checked(Ok(check(&self.client(), &*self.system).await)),
                 Effect::AskPermit(permit) => self.tell(self.system.ask(permit)),
+                Effect::Scan { hint, cancel } => match self.system.scan(&hint, &cancel) {
+                    Ok(()) => Input::Phone(self.system.facts().phone),
+                    Err(problem) => Input::NotScanned(problem),
+                },
                 Effect::OpenSystem => self.tell(self.system.open_settings()),
                 // Starting is all that is left of what a phone has.
                 _ => Input::Started(self.start().await.map_err(|error| Failure {

@@ -57,13 +57,13 @@ fail() {
     exit 1
 }
 
-# Waits until the self-test $1 says $2.
+# Waits until the log says $2 during the self-test $1.
 await() {
     local end=$((SECONDS + 180)) line
     while true; do
-        line=$(log | grep -m1 -E "self-test: $2|self-test: failed|FATAL EXCEPTION|Fatal signal" || true)
+        line=$(log | grep -m1 -E "$2|self-test: failed|FATAL EXCEPTION|Fatal signal" || true)
         case $line in
-            *"self-test: $2"*)
+            *"$2"*)
                 line=${line##*self-test: }
                 return
                 ;;
@@ -79,7 +79,7 @@ await() {
 self_test() {
     local started=$SECONDS
     launch "$1"
-    await "${1%% *}" passed
+    await "${1%% *}" 'self-test: passed'
     echo "ok   ${1%% *} ($((SECONDS - started)) s): $(log | sed -n 's/.*self-test: passed: //p')"
 }
 
@@ -179,6 +179,39 @@ test_pair() {
     leaves_nothing pair
 }
 
+# The phone reads a QR code, says no, and then yes.
+test_scan() {
+    local address code id window
+    start_computer
+    start_over
+    computer pair start >"$work/code" &
+    window=$!
+    eventually "a code" has_code
+    code=$(sed -n 's/.*pair join \([0-9]*\).*/\1/p' "$work/code" | head -1)
+    address=$(computer id --addr | head -1)
+    id=$(tr '[:lower:]' '[:upper:]' <<<"${address%%@*}")
+    # As the page would show it, but with the address that the emulator has to use.
+    self_test "scan RCLINC 1 $id $code 10.0.2.2+${address##*:}"
+    wait "$window"
+}
+
+# The system asks about the camera, and it shows something. What the emulator sees has no QR code.
+test_camera() {
+    start_over
+    launch camera
+    await camera 'at: scanning'
+    tap 'permission_allow_foreground_only_button'
+    eventually "the window for the camera" in_front ScanActivity
+    await camera 'the camera works'
+    adb shell input keyevent KEYCODE_BACK
+    eventually "the page before" in_front MainActivity
+    echo "ok   camera"
+}
+
+in_front() {
+    adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q "$1"
+}
+
 # The network goes away and comes back (needs "pair").
 test_reconnect() {
     local started=$SECONDS
@@ -189,7 +222,7 @@ test_reconnect() {
     await reconnect 'at: offline'
     printf 'RCLINC_TEST_MARKER_while the phone was offline' | computer push >/dev/null
     adb shell cmd connectivity airplane-mode disable
-    await reconnect passed
+    await reconnect 'self-test: passed'
     echo "ok   reconnect ($((SECONDS - started)) s): $line"
 }
 
@@ -285,13 +318,13 @@ test_local_network() {
     tap 'permission_deny.*'
     await local_network 'at: asked twice'
     tap 'permission_deny.*'
-    await local_network passed
+    await local_network 'self-test: passed'
     echo "ok   local_network: $line"
 }
 
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
-    tests=(screens welcome pair reconnect secure check backup key local_network)
+    tests=(screens welcome pair reconnect secure check scan camera backup key local_network)
 fi
 adb install -r -g "$apk" >/dev/null
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')

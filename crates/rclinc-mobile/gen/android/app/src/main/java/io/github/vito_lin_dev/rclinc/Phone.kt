@@ -69,6 +69,13 @@ class Phone(private val context: Context) {
         window.runOnUiThread { window.ask(permit) }
     }
 
+    /** Lets the user scan a QR code. The system may ask about the camera before. */
+    fun scan(hint: String, cancel: String): String? = attempt {
+        val window = checkNotNull(window.get()) { "there is no window" }
+        val scanner = ScanActivity.intent(window, hint, cancel)
+        window.runOnUiThread { window.askAndOpen(Permit.CAMERA, scanner) }
+    }
+
     /** See `Facts` in `src/system.rs`. */
     fun facts(): String = JSONObject()
         .put("android", Build.VERSION.RELEASE)
@@ -77,6 +84,7 @@ class Phone(private val context: Context) {
         .put("webview", WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "")
         .put("key", KeyVault.level())
         .putOpt("network", network.describe())
+        .put("camera", ScanActivity.last)
         .put("listens", ears.areOpen)
         .put("permits", permits.describe())
         .toString()

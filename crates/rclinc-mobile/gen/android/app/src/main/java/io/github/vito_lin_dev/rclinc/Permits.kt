@@ -1,5 +1,6 @@
 package io.github.vito_lin_dev.rclinc
 
+import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -10,6 +11,7 @@ import org.json.JSONObject
 /** Something the system asks the user about, if it is at least version [since]. */
 internal enum class Permit(val key: String, val permission: String, val since: Int) {
     LOCAL_NETWORK("local_network", "android.permission.ACCESS_LOCAL_NETWORK", 37),
+    CAMERA("camera", Manifest.permission.CAMERA, 0),
 }
 
 /** What the user has allowed. */

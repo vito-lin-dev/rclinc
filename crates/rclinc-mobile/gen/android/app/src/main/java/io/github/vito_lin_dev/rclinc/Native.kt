@@ -21,6 +21,15 @@ object Native {
     /** The network, the permissions or something else may be different now. */
     external fun changed()
 
+    /** What the first QR code in a picture says, if there is one. One byte is one dot. */
+    external fun read(picture: ByteArray, width: Int, height: Int, stride: Int): String?
+
+    /** The user has scanned this. */
+    external fun scanned(text: String)
+
+    /** The camera does not work, for this reason. */
+    external fun notScanned(reason: String)
+
     /** The next window is for the self-test with this name. */
     external fun selfTest(name: String)
 }

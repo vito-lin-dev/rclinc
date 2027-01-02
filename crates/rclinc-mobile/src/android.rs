@@ -11,13 +11,16 @@ use jni::{
     strings::JNIStr,
 };
 use rclinc_shell::SelfTest;
-use rclinc_ui_model::{Permit, Platform};
+use rclinc_ui_model::{Input, Permit, Platform};
 use rclinc_update::Checker;
 use tauri::{AppHandle, RunEvent, WebviewWindowBuilder, Wry};
 
 use zeroize::Zeroizing;
 
-use crate::{About, App, Facts, System, Test, Unreadable, WINDOW, build};
+use crate::{
+    About, App, Facts, System, Test, Unreadable, WINDOW, build,
+    scanner::{self, Picture},
+};
 
 /// Starts with the process and ends with it.
 static APP: OnceLock<App> = OnceLock::new();
@@ -111,8 +114,13 @@ impl System for Phone {
             jni_str!("ask"),
             &[match permit {
                 Permit::LocalNetwork => "local_network",
+                Permit::Camera => "camera",
             }],
         )
+    }
+
+    fn scan(&self, hint: &str, cancel: &str) -> Result<(), String> {
+        self.call(jni_str!("scan"), &[hint, cancel])
     }
 
     fn open_settings(&self) -> Result<(), String> {
@@ -151,6 +159,68 @@ const _: jni::NativeMethod = native_method! {
     java_type = "io.github.vito_lin_dev.rclinc.Native",
     extern fn changed(),
 };
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn read(picture: jbyte[], width: jint, height: jint, stride: jint) -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn scanned(text: JString),
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn not_scanned(reason: JString),
+};
+
+/// Looks for a QR code in a picture.
+fn read<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    picture: JByteArray<'local>,
+    width: i32,
+    height: i32,
+    stride: i32,
+) -> jni::errors::Result<JString<'local>> {
+    let luma = env.convert_byte_array(picture)?;
+    let size = |number| usize::try_from(number).unwrap_or(0);
+    let picture = Picture {
+        luma: &luma,
+        width: size(width),
+        height: size(height),
+        stride: size(stride),
+    };
+    match scanner::read(picture) {
+        Some(text) => env.new_string(text),
+        None => Ok(JString::null()),
+    }
+}
+
+fn scanned<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    text: JString<'local>,
+) -> jni::errors::Result<()> {
+    tell(Input::Scanned(text.try_to_string(env)?));
+    Ok(())
+}
+
+fn not_scanned<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    reason: JString<'local>,
+) -> jni::errors::Result<()> {
+    tell(Input::NotScanned(reason.try_to_string(env)?));
+    Ok(())
+}
+
+fn tell(input: Input) {
+    if let Some(app) = APP.get() {
+        app.inputs.send(input);
+    }
+}
 
 /// See [`App::changed`].
 fn changed<'local>(_env: &mut Env<'local>, _this: JObject<'local>) -> jni::errors::Result<()> {

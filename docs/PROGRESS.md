@@ -961,3 +961,14 @@ The branch is `phase-8`. The specification is not part of the repository.
   device is the program for computers, on the same machine as the emulator.
 - On the Mac, `scripts/check.sh`, `scripts/cross-check.sh`, `scripts/check-gui.sh` and
   `scripts/check-android.sh aarch64` passed.
+
+## J4 Pairing with a QR code
+
+- Computers and phones show a QR code below the six digits. It has the ID, the code and at most three
+  addresses, so pairing needs no search for devices. It goes away together with the code.
+- The app for phones scans it, and always asks before it joins. An address that was scanned is used once and
+  not stored (S36). Two real nodes that cannot find each other in any other way have shown that.
+- The reader is written in Rust and is tested with turned, uneven and noisy pictures.
+- The first run of the emulators on GitHub failed before any test: the two tools of Android looked for the
+  emulator at different places. `scripts/emulator.sh` names the place now.
+- On the Mac, all checks passed, including `scripts/check-android.sh aarch64`.

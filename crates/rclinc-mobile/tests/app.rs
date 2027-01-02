@@ -6,15 +6,18 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use rclinc_client::{Client, ClientError};
-use rclinc_mobile_lib::{About, App, Facts, System, Unreadable};
+use rclinc_mobile_lib::{
+    About, App, Facts, System, Unreadable,
+    scanner::{self, Picture},
+};
 use rclinc_shell::Screen;
-use rclinc_ui_model::{Action, Fields, Grant, Input, Permit, Phone, Step, View};
+use rclinc_ui_model::{Action, Block, Fields, Grant, Input, Permit, Phone, Squares, Step, View};
 use rclinc_update::Checker;
 use tokio::time::timeout;
 use zeroize::Zeroizing;
@@ -32,6 +35,7 @@ struct FakePhone {
     facts: Mutex<Facts>,
     asked: Mutex<Vec<Permit>>,
     has_lost_key: AtomicBool,
+    scans: AtomicUsize,
 }
 
 impl System for FakePhone {
@@ -71,6 +75,11 @@ impl System for FakePhone {
 
     fn ask(&self, permit: Permit) -> Result<(), String> {
         self.asked.lock().unwrap().push(permit);
+        Ok(())
+    }
+
+    fn scan(&self, _: &str, _: &str) -> Result<(), String> {
+        self.scans.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
@@ -210,4 +219,71 @@ fn what_the_user_allows_is_asked_for_and_followed() {
         app.changed();
         eventually(async || !shown(&app).contains("may not talk")).await;
     });
+}
+
+/// The camera is a stand-in. Everything else is as on a phone, with another node to join.
+#[test]
+fn whoever_scans_and_agrees_is_paired() {
+    let (computer, directory) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let phone = Arc::<FakePhone>::default();
+    let computer = start(computer.path(), &Arc::default());
+    let app = start(directory.path(), &phone);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        for app in [&computer, &app] {
+            press(app, Action::Setup(Step::Name));
+            let client = app.client();
+            eventually(async || client.id().await.is_ok()).await;
+        }
+        press(&computer, Action::Setup(Step::Kind));
+        press(&computer, Action::Found);
+        let client = computer.client();
+        let status = async || client.status().await.unwrap();
+        eventually(async || status().await.members == 1).await;
+        press(&computer, Action::Add);
+        eventually(async || squares(&computer).is_some()).await;
+        let luma = picture(&squares(&computer).unwrap());
+        let width = luma.len().isqrt();
+        let scanned = scanner::read(Picture {
+            luma: &luma,
+            width,
+            height: width,
+            stride: width,
+        });
+
+        press(&app, Action::Setup(Step::Join));
+        press(&app, Action::Scan);
+        eventually(async || phone.scans.load(Ordering::Relaxed) == 1).await;
+        app.inputs.send(Input::Scanned(scanned.unwrap()));
+        page(&app.screen, "Accepting").await;
+        assert_eq!(status().await.members, 1);
+        press(&app, Action::Accept);
+        page(&app.screen, "SetupDone").await;
+        eventually(async || status().await.members == 2).await;
+        // The code is used up, and the picture goes with it.
+        eventually(async || squares(&computer).is_none()).await;
+    });
+}
+
+fn squares(app: &App) -> Option<Squares> {
+    let blocks = app.screen.present().1.blocks.into_iter();
+    let mut found = blocks.filter_map(|block| match block {
+        Block::Scan { squares, .. } => Some(squares),
+        _ => None,
+    });
+    found.next()
+}
+
+/// What a camera sees in front of a screen.
+fn picture(squares: &Squares) -> Vec<u8> {
+    const DOTS: usize = 5;
+    let side = (squares.size + 8) * DOTS;
+    let dark = squares.dark.as_bytes();
+    let at = |dot: usize| (dot / DOTS).checked_sub(4).filter(|it| *it < squares.size);
+    let all = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
+    all.map(|(x, y)| match at(x).zip(at(y)) {
+        Some((x, y)) if dark[y * squares.size + x] == b'1' => 30,
+        _ => 220,
+    })
+    .collect()
 }

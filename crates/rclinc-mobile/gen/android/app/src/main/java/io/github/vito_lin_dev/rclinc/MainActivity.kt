@@ -1,5 +1,6 @@
 package io.github.vito_lin_dev.rclinc
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
@@ -16,6 +17,7 @@ import androidx.core.view.WindowInsetsCompat
 class MainActivity : TauriActivity() {
     private val phone get() = (application as RclincApp).phone
     private var wanted: Permit? = null
+    private var next: Intent? = null
     private val question = registerForActivityResult(RequestPermission()) { isGiven ->
         wanted?.let {
             val explains = shouldShowRequestPermissionRationale(it.permission)
@@ -23,6 +25,8 @@ class MainActivity : TauriActivity() {
         }
         wanted = null
         Native.changed()
+        next?.takeIf { isGiven }?.let(::startActivity)
+        next = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,6 +62,16 @@ class MainActivity : TauriActivity() {
             wanted = permit
             phone.permits.beforeAsking(shouldShowRequestPermissionRationale(permit.permission))
             question.launch(permit.permission)
+        }
+    }
+
+    /** Opens another window of this app that needs a [permit], if the user agrees. */
+    internal fun askAndOpen(permit: Permit, window: Intent) {
+        if (phone.permits.isGiven(permit)) {
+            startActivity(window)
+        } else if (wanted == null) {
+            next = window
+            ask(permit)
         }
     }
 

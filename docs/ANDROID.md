@@ -80,3 +80,4 @@ Each one in the manifest has a reason:
 | `ACCESS_NETWORK_STATE` | noticing another network, to connect again at once and to use its servers for names |
 | `CHANGE_WIFI_MULTICAST_STATE` | hearing other devices in the same network, while the app is in front |
 | `ACCESS_LOCAL_NETWORK` | talking to them. Android 17 asks the user. Without it, devices still meet over the internet |
+| `CAMERA` | scanning a QR code for pairing. The user is asked when pressing the button for that |

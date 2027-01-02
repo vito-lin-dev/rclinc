@@ -100,6 +100,15 @@ it had.** The page says so, and why it failed. Get a new code and try again, or 
 "Start with this computer" to use it as the first one of a new group. If you quit in
 between, the first setup appears the next time, and you can go on there.
 
+## The QR code
+
+"Add a device" also shows a QR code below the six digits, for the app on a phone. It says the same as the
+page: the ID of this computer, the code, and up to three addresses where the phone can find it. Nothing else has
+to work for that, so it also helps where devices do not find each other. It goes away as soon as the code is
+used or no longer valid.
+
+The phone asks before it joins. Only let your own devices scan it: whoever joins gets what you copy.
+
 ## Images
 
 What you copy as an image goes to your other computers like a text, for example a screenshot in the

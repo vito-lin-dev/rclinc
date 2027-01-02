@@ -976,3 +976,20 @@ Answers to the points the specification wanted confirmed, from iroh 1.7.0:
 - **`FLAG_SECURE` also prevents screenshots that the user wants.** Hiding the page from the recent apps alone is
   only possible in newer versions, and other apps could still record the screen.
 - `zeroize` 1.9 is used directly by the app now. The workspace has used it before.
+- **A QR code of rclinc is a text and not a link (D89):** `RCLINC 1 <id> <code> <IP>+<port>...`, in the
+  characters that need the least space. No other app offers to open it. A higher number than 1 means that the
+  phone needs a newer version of rclinc, and the page says so.
+- **It has at most three addresses,** first those of networks at home and in offices. Each one makes the picture
+  harder to read. Without any, the devices can still find each other like those who type the code.
+- **`Request::Accept` is a request of its own,** beside the one for a typed code. An address that somebody has
+  typed is kept, and one that was scanned is not (S36). The protocol between devices has not changed: a
+  computer with 0.1.1 cannot tell whether the phone has scanned or typed.
+- **The page draws the squares one by one.** The policy of the page forbids pictures from texts (S20), and this
+  needs neither those nor any code from elsewhere.
+- **The page asks for the addresses when it has the code.** The digits are there at once, and the picture
+  follows. If there is a problem with the addresses, the digits are enough.
+- `qrcodegen` 1.8 draws the QR code. It has no dependencies.
+- `rqrr` 0.12 reads them, only in the app for phones and in tests. Google's library needs the Play services
+  (D92), and ZXing is a second large one in Java. `rqrr` runs on the Mac as well, so that tests cover it.
+- `androidx.camera` 1.7.0 gives the picture of the camera. Without it, we would have to deal with the
+  differences between cameras ourselves. The pictures stay in memory and only until the next one.

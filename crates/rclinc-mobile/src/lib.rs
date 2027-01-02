@@ -13,6 +13,7 @@ mod clipboard;
 mod keeper;
 mod log;
 mod page;
+pub mod scanner;
 mod system;
 #[cfg(debug_assertions)]
 pub mod trial;

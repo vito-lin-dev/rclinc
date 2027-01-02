@@ -143,6 +143,7 @@ fn the_manifest_asks_for_no_more_than_it_has_to() {
             "ACCESS_NETWORK_STATE",
             "CHANGE_WIFI_MULTICAST_STATE",
             "ACCESS_LOCAL_NETWORK",
+            "CAMERA",
         ]
     );
     let reasons = file("../../docs/ANDROID.md");
@@ -151,7 +152,12 @@ fn the_manifest_asks_for_no_more_than_it_has_to() {
         assert!(reasons.contains(&row), "no reason for {permission}");
     }
     let exported = values(&manifest, "android:exported");
-    assert_eq!(exported, ["true"], "only the window");
+    // The window, and not the one for the camera.
+    assert_eq!(exported, ["true", "false"]);
+    assert!(
+        !manifest.contains("android:scheme"),
+        "nothing opens the app with a link (D89)"
+    );
     assert_eq!(values(&manifest, "android:usesCleartextTraffic"), ["false"]);
     assert_eq!(values(&manifest, "android:allowBackup"), ["false"]);
     assert!(!manifest.contains("FileProvider"));
@@ -203,7 +209,7 @@ fn invariant_s33_the_system_takes_no_pictures_of_the_window() {
         }
         assert!(!content.contains("clearFlags"), "{path:?}");
     }
-    assert_eq!(windows, 1);
+    assert_eq!(windows, 2);
 }
 
 fn call(window: &WebviewWindow<MockRuntime>, command: &str, body: Value) -> Result<Value, Value> {

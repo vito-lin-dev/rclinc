@@ -27,6 +27,9 @@ pub trait System: Send + Sync + 'static {
     fn facts(&self) -> Facts;
     /// Lets the system ask the user.
     fn ask(&self, permit: Permit) -> Result<(), String>;
+    /// Opens the camera to scan a QR code. What is in it comes later, through
+    /// [`App::inputs`](crate::App::inputs). The window shows both texts, one on a button.
+    fn scan(&self, hint: &str, cancel: &str) -> Result<(), String>;
     /// Shows what the system allows this app.
     fn open_settings(&self) -> Result<(), String>;
 }
@@ -57,6 +60,9 @@ pub struct Facts {
     pub key: String,
     /// The network in use, if there is one.
     pub network: Option<NetworkFacts>,
+    /// How the camera was the last time: nothing if nobody has used it since the app started,
+    /// "works", or what went wrong.
+    pub camera: String,
     /// Whether the app gets what is sent to all devices in the local network.
     pub listens: bool,
     /// What the user has allowed.

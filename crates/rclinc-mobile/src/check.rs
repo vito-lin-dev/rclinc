@@ -39,6 +39,7 @@ fn report(facts: &Facts, node: &Result<Diagnosis, ClientError>, settings: bool) 
         ("settings", readable(settings)),
         ("local_network", permit(facts, Permit::LocalNetwork)),
         ("network", network(facts, node.as_ref().ok())),
+        ("camera", camera(facts)),
     ];
     if let Ok(node) = node {
         found.extend([
@@ -96,6 +97,18 @@ fn permit(facts: &Facts, permit: Permit) -> Found {
         Some(Grant::Given) => ok("allowed"),
         Some(Grant::Open) => warn("not allowed yet"),
         Some(Grant::Refused) => warn("refused, and Android does not ask again"),
+    }
+}
+
+/// Nobody needs the camera, so it is no problem if the user has not been asked yet.
+fn camera(facts: &Facts) -> Found {
+    let grant = facts.phone.permits.get(&Permit::Camera);
+    match (grant, facts.camera.as_str()) {
+        (Some(Grant::Refused), _) => warn("refused, and Android does not ask again"),
+        (Some(Grant::Open), _) => ok("not allowed yet, asks when it is needed"),
+        (_, "") => ok("allowed, not used since the start"),
+        (_, "works") => ok("has worked"),
+        (_, problem) => warn(format!("has not worked: {problem}")),
     }
 }
 
@@ -294,6 +307,24 @@ mod tests {
             facts.phone = Phone { permits };
             let report = report(&facts, &Ok(node()), true);
             assert_eq!(level(&report, "local_network"), expected, "{grant:?}");
+        }
+    }
+
+    #[test]
+    fn a_camera_matters_only_to_those_who_want_to_use_it() {
+        let mut facts = facts();
+        for (grant, last, expected) in [
+            (Grant::Open, "", "ok"),
+            (Grant::Given, "", "ok"),
+            (Grant::Given, "works", "ok"),
+            (Grant::Given, "in use", "warn"),
+            (Grant::Refused, "", "warn"),
+        ] {
+            let permits = [(Permit::Camera, grant)].into();
+            facts.phone = Phone { permits };
+            facts.camera = last.to_owned();
+            let report = report(&facts, &Ok(node()), true);
+            assert_eq!(level(&report, "camera"), expected, "{grant:?} {last}");
         }
     }
 

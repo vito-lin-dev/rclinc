@@ -6,8 +6,10 @@ use anyhow::{Context, bail};
 use rclinc_client::Client;
 use rclinc_core::{ClipText, Command, PeerAddr};
 use rclinc_shell::{Inputs, Report, Screen, compare};
-use rclinc_ui_model::{Action, Fields, Input, Permit, Step, Tab, View};
+use rclinc_ui_model::{Action, Fields, Input, Permit, Squares, Step, Tab, View};
 use tokio::{sync::watch, time::timeout};
+
+use crate::scanner::{self, Picture};
 
 /// What was on the page the last time it told: the view, or what was wrong with it.
 type Page = Option<Result<View, String>>;
@@ -72,6 +74,8 @@ pub async fn run(name: &str, hands: Hands) -> anyhow::Result<String> {
     match name {
         "welcome" => welcome(hands).await,
         "pair" => pair(hands, with).await,
+        "scan" => scan(hands, with).await,
+        "camera" => camera(hands).await,
         "reconnect" => reconnect(hands).await,
         "show" => show(hands).await,
         "check" => check(hands).await,
@@ -116,6 +120,73 @@ async fn pair(hands: Hands, with: &str) -> anyhow::Result<String> {
     hands.client.execute(Command::Push(text)).await?;
     has(&hands, "from the computer").await?;
     Ok("paired, and both texts have arrived".to_owned())
+}
+
+/// Joins `with` what a QR code says. The camera is the only part that is not real. Saying no
+/// first leaves the code of the other device valid, because that one hears nothing about it.
+async fn scan(hands: Hands, with: &str) -> anyhow::Result<String> {
+    let trial = &hands.trial;
+    let squares = Squares::of(with).context("too long for a QR code")?;
+    let (picture, width) = picture(&squares);
+    let scanned = scanner::read(Picture {
+        luma: &picture,
+        width,
+        height: width,
+        stride: width,
+    });
+    let scanned = scanned.context("the code cannot be read")?;
+    to_joining(&hands).await?;
+    for answer in [Action::Dismiss, Action::Accept] {
+        hands.inputs.send(Input::Scanned(scanned.clone()));
+        trial.page("the question", is_step("Accepting")).await?;
+        let is_no = answer == Action::Dismiss;
+        hands.press(answer);
+        if is_no {
+            trial.page("the page before", is_step("SetupJoin")).await?;
+            let status = hands.client.status().await?;
+            anyhow::ensure!(status.members == 0, "the phone has joined somebody");
+        }
+    }
+    trial
+        .page("the end of the setup", is_step("SetupDone"))
+        .await?;
+    online(&hands, 1).await?;
+    Ok("nothing happened after no, and the phone has joined after yes".to_owned())
+}
+
+/// What a camera sees in front of a screen, and how wide that is.
+fn picture(squares: &Squares) -> (Vec<u8>, usize) {
+    const DOTS: usize = 6;
+    let side = (squares.size + 8) * DOTS;
+    let dark = squares.dark.as_bytes();
+    let at = |dot: usize| (dot / DOTS).checked_sub(4).filter(|it| *it < squares.size);
+    let all = (0..side).flat_map(|y| (0..side).map(move |x| (at(x), at(y))));
+    let is_dark = |(x, y): (Option<usize>, Option<usize>)| {
+        let place = x.zip(y).map(|(x, y)| y * squares.size + x);
+        place.and_then(|place| dark.get(place)) == Some(&b'1')
+    };
+    let dots = all.map(|dot| if is_dark(dot) { 30 } else { 220 });
+    (dots.collect(), side)
+}
+
+/// The system asks about the camera, and the window for it opens. Whoever runs this allows it and
+/// goes back.
+async fn camera(hands: Hands) -> anyhow::Result<String> {
+    to_joining(&hands).await?;
+    hands.press(Action::Scan);
+    at("scanning");
+    Ok("the camera was asked for".to_owned())
+}
+
+/// Goes through the first setup until the user can join other devices.
+async fn to_joining(hands: &Hands) -> anyhow::Result<()> {
+    let trial = &hands.trial;
+    trial.page("the first page", is_step("Welcome")).await?;
+    hands.press(Action::Setup(Step::Name));
+    trial.page("the name", is_step("Name")).await?;
+    hands.press(Action::Setup(Step::Join));
+    trial.page("the page to join", is_step("SetupJoin")).await?;
+    Ok(())
 }
 
 /// Loses the connection and gets it back, without anybody doing something here. What was copied
@@ -199,10 +270,7 @@ async fn local_network(hands: Hands) -> anyhow::Result<String> {
     const OPEN: &str = "may not talk to devices in your network yet";
     const REFUSED: &str = "Open the system settings";
     let trial = &hands.trial;
-    trial.page("the first page", is_step("Welcome")).await?;
-    hands.press(Action::Setup(Step::Name));
-    trial.page("the name", is_step("Name")).await?;
-    hands.press(Action::Setup(Step::Join));
+    to_joining(&hands).await?;
     trial.page("the reason", contains(OPEN)).await?;
     for time in ["asked once", "asked twice"] {
         hands.press(Action::Allow(Permit::LocalNetwork));
