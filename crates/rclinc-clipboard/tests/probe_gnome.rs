@@ -14,13 +14,15 @@ use std::{
 
 use rclinc_clipboard::{
     BackendOptions, ClipboardBackend, ClipboardChange, Health, open,
-    testing::{Marking, copy},
+    testing::{Copied, Marking, copy},
 };
 use rclinc_core::Sensitivity;
 
 const ENOUGH: Duration = Duration::from_millis(500);
 
-fn open_well() -> (Box<dyn ClipboardBackend>, Receiver<ClipboardChange>) {
+type Reports = Receiver<ClipboardChange>;
+
+fn open_well() -> (Box<dyn ClipboardBackend>, Reports) {
     let give_up = Instant::now() + Duration::from_secs(10);
     loop {
         let (sender, reports) = channel();
@@ -36,21 +38,47 @@ fn open_well() -> (Box<dyn ClipboardBackend>, Receiver<ClipboardChange>) {
     }
 }
 
-fn is_reported(reports: &Receiver<ClipboardChange>) -> bool {
-    let end = Instant::now() + ENOUGH;
-    while let Ok(change) = reports.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        if change.sensitivity == Sensitivity::Sensitive {
-            return true;
-        }
+/// What a report says, in short.
+fn show(change: &ClipboardChange) -> String {
+    match change.sensitivity {
+        Sensitivity::Sensitive => "(sensitive)".to_owned(),
+        _ => change.text.as_str().to_owned(),
     }
-    false
 }
 
-/// What other programs would paste.
-fn pasted() -> String {
+/// Waits for this report. If it does not come, says what came instead, whether it was only late,
+/// and what others would paste.
+fn expect(reports: &Reports, wanted: &str, when: &str) -> bool {
+    let start = Instant::now();
+    let mut others = Vec::new();
+    while let Ok(change) = reports.recv_timeout((start + ENOUGH).duration_since(Instant::now())) {
+        let found = show(&change);
+        if found == wanted {
+            return true;
+        }
+        others.push((found, start.elapsed()));
+    }
     let mut xclip = Command::new("timeout");
     xclip.args(["2", "xclip", "-selection", "clipboard", "-o"]);
-    String::from_utf8_lossy(&xclip.output().unwrap().stdout).into_owned()
+    let pasted = String::from_utf8_lossy(&xclip.output().unwrap().stdout).into_owned();
+    let mut formats = Command::new("timeout");
+    formats.args([
+        "2",
+        "xclip",
+        "-selection",
+        "clipboard",
+        "-o",
+        "-t",
+        "TARGETS",
+    ]);
+    let formats = String::from_utf8_lossy(&formats.output().unwrap().stdout).replace('\n', " ");
+    let late = reports.recv_timeout(Duration::from_secs(6));
+    let late = late.ok().map(|change| (show(&change), start.elapsed()));
+    println!(
+        "MISSING {wanted:?} {when}: came {others:?}, late {late:?}, pasting gives {pasted:?}, \
+         formats {formats}"
+    );
+    false
 }
 
 /// One program ends, and another one copies after a certain time. rclinc runs all the time.
@@ -59,35 +87,53 @@ fn pasted() -> String {
 fn a_program_ends_before() {
     let (_backend, reports) = open_well();
     // It goes on running until the next one has copied something.
-    let mut last = None;
-    for delay in [
-        0, 1000, 2000, 3000, 4000, 6000, 8000, 10_000, 12_000, 15_000, 25_000, 50_000,
-    ] {
-        let delay = Duration::from_micros(delay);
-        let (mut lost, mut old, mut new) = (0, 0, 0);
-        for _ in 0..100 {
-            let before = copy("old", Marking::None).unwrap();
-            reports.recv_timeout(ENOUGH).unwrap();
+    let mut last: Option<Copied> = None;
+    for delay in [0, 1, 2, 3, 4, 6, 8, 10, 12, 15, 25, 50] {
+        let mut lost = 0;
+        for round in 0..60 {
+            let old = format!("old {delay}/{round}");
+            let before = copy(&old, Marking::None).unwrap();
+            expect(&reports, &old, "while the one before is running");
             drop(last.take());
             sleep(Duration::from_millis(20));
+            reports.try_iter().count();
             drop(before);
-            let end = Instant::now() + delay;
+            let end = Instant::now() + Duration::from_millis(delay);
             while Instant::now() < end {
                 std::hint::spin_loop();
             }
             last = Some(copy("new", Marking::Sensitive).unwrap());
-            if !is_reported(&reports) {
+            if !expect(&reports, "(sensitive)", "after another program has ended") {
                 lost += 1;
-                match pasted().as_str() {
-                    "old" => old += 1,
-                    "new" => new += 1,
-                    other => println!("neither: {other:?}"),
-                }
             }
             sleep(Duration::from_millis(20));
             reports.try_iter().count();
         }
-        println!("ended {delay:?} before: {lost} of 100 lost; pasting gives old {old}, new {new}");
+        println!("RESULT ended {delay} ms before: {lost} of 60 lost");
+    }
+}
+
+/// No program ends, and rclinc runs all the time.
+#[test]
+#[ignore = "only for the CI"]
+fn nobody_ends() {
+    for pause in [0, 20] {
+        let (_backend, reports) = open_well();
+        let mut programs = Vec::new();
+        let mut lost = 0;
+        for round in 0..400 {
+            let text = format!("text {round}");
+            programs.push(copy(&text, Marking::None).unwrap());
+            if !expect(&reports, &text, "while all go on running") {
+                lost += 1;
+            }
+            sleep(Duration::from_millis(pause));
+            // Long after it had the clipboard.
+            if programs.len() > 20 {
+                programs.remove(0);
+            }
+        }
+        println!("RESULT nobody ends, {pause} ms in between: {lost} of 400 lost");
     }
 }
 
@@ -95,20 +141,15 @@ fn a_program_ends_before() {
 #[test]
 #[ignore = "only for the CI"]
 fn rclinc_has_just_started() {
-    let (mut lost, mut old, mut new) = (0, 0, 0);
+    let mut lost = 0;
     for _ in 0..300 {
         let _before = copy("old", Marking::None).unwrap();
         sleep(Duration::from_millis(20));
         let (_backend, reports) = open_well();
         let _after = copy("new", Marking::Sensitive).unwrap();
-        if !is_reported(&reports) {
+        if !expect(&reports, "(sensitive)", "right after the start") {
             lost += 1;
-            match pasted().as_str() {
-                "old" => old += 1,
-                "new" => new += 1,
-                other => println!("neither: {other:?}"),
-            }
         }
     }
-    println!("just started: {lost} of 300 lost; pasting gives old {old}, new {new}");
+    println!("RESULT just started: {lost} of 300 lost");
 }
