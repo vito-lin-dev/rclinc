@@ -271,7 +271,10 @@ fn the_camera_is_explained_if_the_user_does_not_allow_it() {
     let [mut model, _] = places();
     let camera = |grant| {
         let permits = [(Permit::Camera, grant)].into();
-        Input::Phone(Phone { permits })
+        Input::Phone(Phone {
+            permits,
+            ..Phone::default()
+        })
     };
     // Nobody has asked yet, so there is nothing to explain.
     model.handle(camera(Grant::Open), NOW);

@@ -25,7 +25,7 @@ pub use effect::{
     Purpose, Seen, Step, Surroundings, Tab,
 };
 pub use model::Model;
-pub use phone::{Grant, Permit, Phone};
+pub use phone::{Clip, Grant, Outcome, Permit, Phone, Receipt, arrival, copied, receipt};
 pub use qr::Squares;
 pub use screens::blocked;
 pub use service::{Loss, Origin, Plan, Situation, decide};
@@ -33,6 +33,6 @@ pub use settings::{Change, Settings, SettingsError};
 pub use text::{Language, Text, Trouble};
 pub use updates::Updates;
 pub use view::{
-    Block, Button, Details, Icon, Item, Line, Mood, Picture, Style, Tray, TrayItem, View,
+    Block, Button, Details, Icon, Item, Line, Mood, Notice, Picture, Style, Tray, TrayItem, View,
     WINDOW_TITLE,
 };

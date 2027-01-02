@@ -15,8 +15,9 @@ use rclinc_core::{
 use rclinc_update::Problem as NoAnswer;
 
 use crate::{
-    Action, Check, CheckReport, Extension, Failure, Fields, Grant, Input, Language, Loss, Model,
-    Permit, Phone, Platform, Purpose, Seen, Settings, Step, Surroundings, Tab, Trouble, Updates,
+    Action, Check, CheckReport, Clip, Extension, Failure, Fields, Grant, Input, Language, Loss,
+    Model, Outcome, Permit, Phone, Platform, Purpose, Seen, Settings, Step, Surroundings, Tab,
+    Trouble, Updates,
 };
 
 /// The time in all samples.
@@ -366,13 +367,21 @@ impl Samples {
             "local_network",
             "discovery",
             "camera",
+            "background",
+            "notifications",
             "something new",
         ];
         // The rest is about the two programs of a computer.
         let is_there = |kind: &&str| {
             let others: &[&str] = match self.is_phone() {
                 true => &["version", "control", "extension", "firewall"],
-                false => &["local_network", "discovery", "camera"],
+                false => &[
+                    "local_network",
+                    "discovery",
+                    "camera",
+                    "background",
+                    "notifications",
+                ],
             };
             !others.contains(kind)
         };
@@ -887,14 +896,12 @@ impl Samples {
         let broken = Self::after(join.clone(), [Input::NotScanned(self.reason.clone())]);
         all.push(("setup, no camera".into(), broken));
         for grant in [Grant::Open, Grant::Refused] {
-            let permits = [(Permit::Camera, grant)].into();
             let model = Self::acting(join.clone(), [Action::Scan]);
-            let model = Self::after(model, [Input::Phone(Phone { permits })]);
+            let model = Self::after(model, [allowing(Permit::Camera, grant)]);
             all.push((format!("setup, camera {grant:?}"), model));
         }
         for grant in [Grant::Given, Grant::Open, Grant::Refused] {
-            let permits = [(Permit::LocalNetwork, grant)].into();
-            let phone = Input::Phone(Phone { permits });
+            let phone = allowing(Permit::LocalNetwork, grant);
             let join = Self::acting(self.new_device(), [Action::Setup(Step::Join)]);
             let join = Self::after(join, [phone.clone()]);
             all.push((format!("setup Join, local network {grant:?}"), join));
@@ -909,7 +916,42 @@ impl Samples {
             let checked = Self::acting(self.with(|_| {}), [Action::Check]);
             let checked = Self::after(checked, [phone, report]);
             all.push((format!("checked, local network {grant:?}"), checked));
+            let keeps = Settings {
+                keep_connected: true,
+                ..Settings::default()
+            };
+            let keeps = Input::Saved(crate::Change::KeepConnected(true), Ok(keeps));
+            let notices = allowing(Permit::Notifications, grant);
+            let settings = Self::acting(self.with(|_| {}), [Action::Go(Tab::Settings)]);
+            let settings = Self::after(settings, [keeps, notices]);
+            all.push((format!("staying connected, notices {grant:?}"), settings));
         }
+        for clip in [Clip::Sendable, Clip::Private, Clip::Other] {
+            let phone = Phone {
+                clip: Some(clip),
+                ..Phone::default()
+            };
+            let model = Self::after(self.with(|_| {}), [Input::Phone(phone)]);
+            all.push((format!("clipboard {clip:?}"), model));
+        }
+        for outcome in [
+            Outcome::Sent(1),
+            Outcome::Sent(2),
+            Outcome::Waiting,
+            Outcome::Private,
+            Outcome::Empty,
+            Outcome::TooLarge,
+            Outcome::Other,
+            Outcome::Paused,
+            Outcome::ReceiveOnly,
+            Outcome::Failed(self.reason.clone()),
+        ] {
+            let name = format!("sending {outcome:?}");
+            let sent = Self::after(self.with(|_| {}), [Input::Sent(outcome)]);
+            all.push((name, sent));
+        }
+        let early = Self::after(self.new_device(), [Input::Sent(Outcome::NotSetUp)]);
+        all.push(("sending before the setup".into(), early));
     }
 
     fn with_extension(&self, all: &mut Vec<(String, Model)>) {
@@ -1208,6 +1250,14 @@ impl Samples {
         }
         all
     }
+}
+
+/// The user has answered one question of the system.
+fn allowing(permit: Permit, grant: Grant) -> Input {
+    Input::Phone(Phone {
+        permits: [(permit, grant)].into(),
+        ..Phone::default()
+    })
 }
 
 /// A QR code of the device itself.

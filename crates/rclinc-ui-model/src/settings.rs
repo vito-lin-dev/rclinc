@@ -25,6 +25,10 @@ pub struct Settings {
     pub local_only: bool,
     /// Whether to look for new versions once a day.
     pub check_updates: bool,
+    /// Whether a phone stays connected while the app is not in front (D88).
+    pub keep_connected: bool,
+    /// Whether opening the app on a phone sends what is in the clipboard.
+    pub send_on_open: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +41,8 @@ impl Default for Settings {
             direction: Direction::Both,
             local_only: false,
             check_updates: true,
+            keep_connected: false,
+            send_on_open: false,
         }
     }
 }
@@ -58,13 +64,21 @@ pub enum Change {
     LocalOnly(bool),
     /// See [`Settings::check_updates`].
     CheckUpdates(bool),
+    /// See [`Settings::keep_connected`].
+    KeepConnected(bool),
+    /// See [`Settings::send_on_open`].
+    SendOnOpen(bool),
 }
 
 impl Change {
     /// Whether the background service only notices it when it starts.
     pub fn needs_restart(self) -> bool {
         match self {
-            Self::Language(_) | Self::HidePreviews(_) | Self::CheckUpdates(_) => false,
+            Self::Language(_)
+            | Self::HidePreviews(_)
+            | Self::CheckUpdates(_)
+            | Self::KeepConnected(_)
+            | Self::SendOnOpen(_) => false,
             Self::Notify(_) | Self::Images(_) | Self::Direction(_) | Self::LocalOnly(_) => true,
         }
     }
@@ -129,6 +143,8 @@ impl Settings {
             local_only: !switch("discovery", "dns", true)?
                 && word("relay", "mode") == Some("disabled"),
             check_updates: switch("gui", "check_updates", true)?,
+            keep_connected: switch("mobile", "keep_connected", false)?,
+            send_on_open: switch("mobile", "send_on_open", false)?,
         })
     }
 
@@ -153,6 +169,12 @@ impl Settings {
             }
             Change::CheckUpdates(true) => {
                 section(&mut document, "gui")?.remove("check_updates");
+            }
+            Change::KeepConnected(on) => {
+                section(&mut document, "mobile")?.insert("keep_connected", value(on));
+            }
+            Change::SendOnOpen(on) => {
+                section(&mut document, "mobile")?.insert("send_on_open", value(on));
             }
             Change::Notify(on) => {
                 section(&mut document, "notify")?.insert("enabled", value(on));
@@ -218,6 +240,8 @@ mod tests {
             Change::Direction(Direction::SendOnly),
             Change::LocalOnly(true),
             Change::CheckUpdates(false),
+            Change::KeepConnected(true),
+            Change::SendOnOpen(true),
         ] {
             text = Settings::change(&text, change).unwrap();
         }
@@ -229,6 +253,8 @@ mod tests {
             direction: Direction::SendOnly,
             local_only: true,
             check_updates: false,
+            keep_connected: true,
+            send_on_open: true,
         };
         assert_eq!(Settings::read(&text).unwrap(), expected);
         assert!(text.starts_with("# mine\n[discovery]\nmdns = false # keep\n"));
@@ -240,6 +266,8 @@ mod tests {
             Change::Direction(Direction::Both),
             Change::LocalOnly(false),
             Change::CheckUpdates(true),
+            Change::KeepConnected(false),
+            Change::SendOnOpen(false),
         ] {
             text = Settings::change(&text, change).unwrap();
         }

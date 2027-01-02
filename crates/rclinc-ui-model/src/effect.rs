@@ -8,7 +8,7 @@ use rclinc_update::{Problem as NoAnswer, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    phone::{Permit, Phone},
+    phone::{Outcome, Permit, Phone},
     service::Loss,
     settings::{Change, Settings},
     text::{Language, Trouble},
@@ -111,6 +111,10 @@ pub enum Action {
     SetLocalOnly(bool),
     /// Look for new versions once a day.
     SetCheckUpdates(bool),
+    /// Stay connected while the app is not in front.
+    SetKeep(bool),
+    /// Send what is in the clipboard when the app is opened.
+    SetSendOnOpen(bool),
     /// Look for a new version now.
     CheckUpdate,
     /// Say nothing more about the new version there is.
@@ -127,6 +131,8 @@ pub enum Action {
     Scan,
     /// Join the device whose QR code was scanned, after reading the question about that.
     Accept,
+    /// Send what is in the clipboard.
+    SendClipboard,
     /// Let the system of a phone ask the user about this.
     Allow(Permit),
     /// Show what a phone allows this app.
@@ -256,6 +262,8 @@ pub enum Input {
     Scanned(String),
     /// The camera could not be used, and why.
     NotScanned(String),
+    /// What has become of something that the user wanted to send.
+    Sent(Outcome),
     /// The browser could not be opened, and why.
     NoBrowser(String),
     /// A notification could not be shown.
@@ -418,6 +426,8 @@ pub enum Effect {
     },
     /// Show what a phone allows this app.
     OpenSystem,
+    /// Read what is in the clipboard and send it. The answer is [`Input::Sent`].
+    SendClipboard,
     /// Do not explain again that closing the window does not end the program.
     RememberClosing,
     /// End the program, and the background service if the interface has started it.

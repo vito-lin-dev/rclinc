@@ -295,6 +295,19 @@ pub struct Tray {
     pub icon: Icon,
     /// Its menu, from top to bottom.
     pub items: Vec<TrayItem>,
+    /// What a phone shows instead, as long as it stays connected.
+    pub notice: Option<Notice>,
+}
+
+/// A notification of a phone. It never says what was copied (S34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// The first line.
+    pub title: String,
+    /// The rest.
+    pub body: String,
+    /// On its button.
+    pub button: String,
 }
 
 /// What the icon looks like.

@@ -134,6 +134,8 @@ pub struct Model {
     pub(crate) invitation: Option<Invitation>,
     /// The user has pressed the button for scanning, and the system may ask something first.
     pub(crate) wants_camera: bool,
+    /// The user wanted to send something before this device was set up.
+    pub(crate) was_sending: bool,
     pub(crate) search: String,
     /// Hidden texts the user wanted to see, by the beginning of their hash.
     pub(crate) revealed: BTreeMap<String, ClipText>,
@@ -204,6 +206,7 @@ impl Model {
             offer: None,
             invitation: None,
             wants_camera: false,
+            was_sending: false,
             search: String::new(),
             revealed: BTreeMap::new(),
             revealed_images: BTreeSet::new(),
@@ -291,7 +294,7 @@ impl Model {
             .map(|(text, _)| text.as_str())
     }
 
-    fn say(&mut self, text: String, now: Duration) {
+    pub(crate) fn say(&mut self, text: String, now: Duration) {
         self.message = Some((text, now + MESSAGE_TIME));
     }
 
@@ -471,9 +474,9 @@ impl Model {
             | Input::ExtensionEnabled(_)
             | Input::LogoutAsked(_)) => self.follow_extension(input, now),
             Input::Newest(newest) => self.take_newest(newest),
-            Input::Phone(phone) => {
-                self.phone = phone;
-                self.explain_camera();
+            Input::Phone(phone) => self.take_phone(phone),
+            Input::Sent(outcome) => {
+                self.has_sent(&outcome, now);
                 Vec::new()
             }
             Input::Scanned(text) => {
@@ -991,7 +994,7 @@ impl Model {
             Action::TakeLogin if !self.plan_login => self.page = self.last_step(),
             Action::TakeLogin => return self.set_login(true, now),
             Action::Finish => {
-                self.in_setup = false;
+                (self.in_setup, self.was_sending) = (false, false);
                 self.page = Page::Tab(Tab::Recent);
             }
 
@@ -1110,6 +1113,9 @@ impl Model {
             Action::Accept => return self.accept_invitation(now),
             Action::Allow(permit) => return vec![Effect::AskPermit(permit)],
             Action::OpenSystem => return vec![Effect::OpenSystem],
+            Action::SendClipboard => return self.send_clipboard(),
+            Action::SetSendOnOpen(on) => return vec![Effect::Save(Change::SendOnOpen(on))],
+            Action::SetKeep(on) => return self.set_keep(on),
 
             // Nothing goes on running.
             Action::AskQuit if self.around.is_new => return vec![Effect::Quit],

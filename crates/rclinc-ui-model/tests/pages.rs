@@ -782,7 +782,9 @@ fn the_check_names_the_extension_once_and_offers_help() {
 /// So that no new page or problem is forgotten in the samples.
 #[test]
 fn every_trouble_is_shown_somewhere() {
-    const ONLY_PHONES: [Trouble; 10] = [
+    const ONLY_PHONES: [Trouble; 12] = [
+        Trouble::NotificationsOpen,
+        Trouble::NotificationsRefused,
         Trouble::KeyLost,
         Trouble::LocalNetworkOpen,
         Trouble::LocalNetworkRefused,

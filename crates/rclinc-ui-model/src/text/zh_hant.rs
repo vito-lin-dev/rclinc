@@ -320,6 +320,49 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckNearbyGood => "rclinc 可以與同一個網路的裝置連線。",
         Text::CheckNearbyBad => "rclinc 不能與同一個網路的裝置連線。",
+        Text::SettingsKeep => "保持連線",
+        Text::SettingsKeepHint => {
+            "使用其他 app 時也會收到複製的內容。Android 會一直顯示一則通知，也會比較耗電。這台裝置重新開機後，請先開啟一次 rclinc。"
+        }
+        Text::SettingsSendOnOpen => "開啟 rclinc 時自動傳送",
+        Text::SettingsSendOnOpenHint => {
+            "一開啟 rclinc，就把剪貼簿的內容傳到你的其他裝置。Android 會顯示 rclinc 讀取了剪貼簿。"
+        }
+        Text::ClipNew => "你複製了其他裝置還沒有的內容。",
+        Text::ClipSend => "傳送剪貼簿",
+        Text::SentOne => "已傳送到 1 台裝置。",
+        Text::SentMany => "已傳送到 {count} 台裝置。",
+        Text::SentLater => "現在沒有連上其他裝置。",
+        Text::SentLaterBody => {
+            "連上之後會自動傳送。如果 Android 在那之前關閉了 rclinc，就需要再傳送一次。"
+        }
+        Text::SendSetUp => "請先連接你的其他裝置。",
+        Text::SendSetUpBody => "剛才的內容沒有傳送。完成之後，請再傳送一次。",
+        Text::SendStart => "開始設定",
+        Text::SendAfterwards => {
+            "剛才要傳送的內容還沒有送出。請先連接你的其他裝置，完成之後再傳送一次。"
+        }
+        Text::SendNothing => "沒有傳送任何內容。",
+        Text::SendPrivate => "你複製的內容被來源 app 標記為私密，所以 rclinc 不會傳送。",
+        Text::SendEmpty => "沒有可以傳送的內容。",
+        Text::SendTooLarge => "內容太大，rclinc 無法傳送。",
+        Text::SendOther => "rclinc 只能傳送文字與圖片。",
+        Text::SendPaused => "你已暫停 rclinc。請開啟 rclinc 來繼續。",
+        Text::SendReceiveOnly => "這台裝置設定為只接收。可以在 rclinc 的設定中更改。",
+        Text::SendFailed => "發生問題。請開啟 rclinc，到「檢查」了解原因。",
+        Text::KeepTitle => "rclinc 保持連線中",
+        Text::KeepStop => "停止",
+        Text::ArrivedTitle => "其他裝置有新的內容",
+        Text::ArrivedBody => "Android 不讓 rclinc 在背景放進剪貼簿。請按「複製」。",
+        Text::ArrivedCopy => "複製",
+        Text::ArrivedDone => "已複製，可以貼上了。",
+        Text::ArrivedGone => "沒有新的內容可以複製。開啟 rclinc 可以看到最近的內容。",
+        Text::CheckBackgroundGood => "使用其他 app 時，rclinc 可以照你的設定運作。",
+        Text::CheckBackgroundBad => {
+            "使用其他 app 時，Android 可能會中斷 rclinc 的連線。請開啟 rclinc 的系統設定，選「電池」，允許在背景使用。"
+        }
+        Text::CheckNoticesGood => "Android 會顯示 rclinc 的通知。",
+        Text::CheckNoticesBad => "Android 不會顯示 rclinc 的通知。",
         Text::CheckCameraGood => "掃描 QR code 沒有問題。",
         Text::CheckCameraBad => "相機無法掃描 QR code。你可以改為輸入配對碼與 ID。",
         Text::CheckSearchGood => "這台裝置會在同一個網路尋找你的其他裝置。",
@@ -472,6 +515,16 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "沒有與同一個網路的裝置連線的權限",
             "這項權限沒有被允許，所以你的裝置只能透過網際網路連線。",
             "請開啟 rclinc 的系統設定，選「權限」中的「鄰近裝置」，然後允許。",
+        ],
+        Trouble::NotificationsOpen => [
+            "還不能顯示通知",
+            "系統會先徵求你的同意。沒有通知時 rclinc 仍然可以運作，只是你看不到目前是否連線。",
+            "請選「允許」，並在系統詢問時同意。",
+        ],
+        Trouble::NotificationsRefused => [
+            "沒有顯示通知的權限",
+            "這項權限沒有被允許。沒有通知時 rclinc 仍然可以運作，只是你看不到目前是否連線。",
+            "請開啟 rclinc 的系統設定，選「通知」，然後允許。",
         ],
         Trouble::CameraOpen => [
             "還不能使用相機",

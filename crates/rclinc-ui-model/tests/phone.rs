@@ -4,8 +4,8 @@
 use rclinc_client::{GroupReport, Response, StatusReport};
 use rclinc_core::DeviceName;
 use rclinc_ui_model::{
-    Action, Effect, Fields, Input, Language, Loss, Model, Owner, Page, Platform, Purpose, Seen,
-    Settings, Step, samples,
+    Action, Change, Clip, Effect, Fields, Grant, Input, Language, Loss, Model, Outcome, Owner,
+    Page, Permit, Phone, Platform, Purpose, Seen, Settings, Step, Tab, receipt, samples,
 };
 use serde_json::Value;
 
@@ -139,4 +139,148 @@ fn the_first_setup_starts_rclinc_and_has_no_step_for_the_login() {
     let paired = Response::Paired(samples::device(2));
     model.handle(Input::Answered(Purpose::Join, Ok(paired)), now);
     assert_eq!(*model.page(), Page::Setup(Step::Done));
+}
+
+fn connected(change: impl FnOnce(&mut Settings)) -> Model {
+    let mut settings = Settings::default();
+    change(&mut settings);
+    let samples = samples(Language::English);
+    let (mut model, _) = Model::start(samples.surroundings(), Ok(settings));
+    let status = Response::Status(Box::new(samples.diagnosis("").status));
+    for input in [
+        Input::Connected {
+            events: 0,
+            seen: BY_APP,
+        },
+        Input::Answered(Purpose::Refresh, Ok(status)),
+    ] {
+        model.handle(input, samples::NOW);
+    }
+    model
+}
+
+fn with(clip: Option<Clip>) -> Input {
+    Input::Phone(Phone {
+        clip,
+        ..Phone::default()
+    })
+}
+
+fn act(model: &mut Model, action: Action) -> Vec<Effect> {
+    model.handle(Input::Act(action, Fields::new()), samples::NOW)
+}
+
+fn shown(model: &Model) -> String {
+    serde_json::to_string(&model.view(samples::NOW)).unwrap()
+}
+
+#[test]
+fn the_clipboard_is_only_read_when_the_user_wants_that() {
+    let mut model = connected(|_| {});
+    assert!(!shown(&model).contains("Send clipboard"));
+    assert_eq!(model.handle(with(Some(Clip::Sendable)), samples::NOW), []);
+    assert!(shown(&model).contains("Send clipboard"));
+    assert_eq!(
+        act(&mut model, Action::SendClipboard),
+        [Effect::SendClipboard]
+    );
+    model.handle(Input::Sent(Outcome::Sent(2)), samples::NOW);
+    model.handle(with(None), samples::NOW);
+    let view = shown(&model);
+    assert!(view.contains("Sent to 2 devices."), "{view}");
+    assert!(!view.contains("Send clipboard"), "{view}");
+    assert_eq!(act(&mut model, Action::SendClipboard), []);
+
+    // The source does not want that, and the page says why there is no button.
+    model.handle(with(Some(Clip::Private)), samples::NOW);
+    let view = shown(&model);
+    assert!(view.contains("marked it as private"), "{view}");
+    assert!(!view.contains("Send clipboard"), "{view}");
+    assert_eq!(act(&mut model, Action::SendClipboard), []);
+}
+
+#[test]
+fn opening_the_app_sends_only_if_that_is_turned_on() {
+    let mut model = connected(|settings| settings.send_on_open = true);
+    let sends = [Effect::SendClipboard];
+    assert_eq!(
+        model.handle(with(Some(Clip::Sendable)), samples::NOW),
+        sends
+    );
+    // Something else may change meanwhile.
+    assert_eq!(model.handle(with(Some(Clip::Sendable)), samples::NOW), []);
+    model.handle(with(None), samples::NOW);
+    assert_eq!(model.handle(with(Some(Clip::Private)), samples::NOW), []);
+    model.handle(with(None), samples::NOW);
+    assert_eq!(
+        model.handle(with(Some(Clip::Sendable)), samples::NOW),
+        sends
+    );
+}
+
+#[test]
+fn staying_connected_shows_a_notification_and_nothing_else_does() {
+    let model = connected(|_| {});
+    assert_eq!(model.tray(samples::NOW).notice, None);
+    let mut model = connected(|settings| settings.keep_connected = true);
+    let notice = model.tray(samples::NOW).notice.unwrap();
+    assert_eq!(notice.title, "rclinc stays connected");
+    assert_eq!(notice.body, "Connected to 1 device");
+    // Without a connection, it goes on.
+    model.handle(Input::NoConnection(Loss::NotRunning, BY_APP), samples::NOW);
+    assert!(model.tray(samples::NOW).notice.is_some());
+    // A computer has none, whatever is in its settings.
+    let computer = samples::Samples {
+        platform: Platform::Linux,
+        ..samples(Language::English)
+    };
+    for (name, model) in computer.all() {
+        assert_eq!(model.tray(samples::NOW).notice, None, "{name}");
+    }
+}
+
+#[test]
+fn the_system_is_only_asked_about_notifications_for_staying_connected() {
+    let mut model = connected(|_| {});
+    let save = |on| Effect::Save(Change::KeepConnected(on));
+    assert_eq!(act(&mut model, Action::SetKeep(true)), [save(true)]);
+    let open = Input::Phone(Phone {
+        permits: [(Permit::Notifications, Grant::Open)].into(),
+        ..Phone::default()
+    });
+    assert_eq!(model.handle(open, samples::NOW), []);
+    assert_eq!(
+        act(&mut model, Action::SetKeep(true)),
+        [save(true), Effect::AskPermit(Permit::Notifications)]
+    );
+    assert_eq!(act(&mut model, Action::SetKeep(false)), [save(false)]);
+}
+
+#[test]
+fn whoever_shares_too_early_is_reminded_after_the_setup() {
+    let all = samples(Language::English).all().into_iter();
+    let mut early = all.filter(|(name, _)| name == "sending before the setup");
+    let mut model = early.next().unwrap().1;
+    let reminder = "send it again";
+    act(&mut model, Action::Setup(Step::Name));
+    assert!(shown(&model).contains(reminder));
+    act(&mut model, Action::Setup(Step::Join));
+    assert!(shown(&model).contains(reminder));
+    act(&mut model, Action::Finish);
+    act(&mut model, Action::Go(Tab::Settings));
+    assert!(!shown(&model).contains(reminder));
+}
+
+/// The result of sharing in another app is not on the page, and never repeats what was shared
+/// (S34).
+#[test]
+fn invariant_s34_a_receipt_only_tells_the_result() {
+    for language in [Language::English, Language::Chinese] {
+        let receipt = receipt(language, &Outcome::Failed("RCLINC_TEST_MARKER_".to_owned()));
+        let text = format!("{} {}", receipt.title, receipt.body);
+        assert!(!text.contains("RCLINC_TEST_MARKER_"), "{text}");
+        assert_eq!(receipt.open, None);
+    }
+    let receipt = receipt(Language::English, &Outcome::NotSetUp);
+    assert_eq!(receipt.open.as_deref(), Some("Set up rclinc"));
 }

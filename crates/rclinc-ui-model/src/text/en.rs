@@ -384,6 +384,59 @@ pub(super) fn text(text: Text) -> &'static str {
         }
         Text::CheckNearbyGood => "rclinc may talk to devices in the same network.",
         Text::CheckNearbyBad => "rclinc may not talk to devices in the same network.",
+        Text::SettingsKeep => "Stay connected",
+        Text::SettingsKeepHint => {
+            "rclinc also receives copies while you use other apps. Android shows a notification all the time, and the battery lasts less long. After restarting this device, open rclinc once."
+        }
+        Text::SettingsSendOnOpen => "Send when opening rclinc",
+        Text::SettingsSendOnOpenHint => {
+            "What is in the clipboard goes to your other devices as soon as you open rclinc. Android then tells you that rclinc has read it."
+        }
+        Text::ClipNew => "You have copied something that your other devices do not have yet.",
+        Text::ClipSend => "Send clipboard",
+        Text::SentOne => "Sent to 1 device.",
+        Text::SentMany => "Sent to {count} devices.",
+        Text::SentLater => "No other device is connected right now.",
+        Text::SentLaterBody => {
+            "It is sent as soon as one is. If Android closes rclinc before that, you have to send it again."
+        }
+        Text::SendSetUp => "Connect this device to your other devices first.",
+        Text::SendSetUpBody => "Nothing was sent. Once that is done, send it again.",
+        Text::SendStart => "Set up rclinc",
+        Text::SendAfterwards => {
+            "What you wanted to send is still waiting for you: first connect this device to your other devices, and then send it again."
+        }
+        Text::SendNothing => "Nothing was sent.",
+        Text::SendPrivate => {
+            "The app where you copied this marked it as private, so rclinc does not send it."
+        }
+        Text::SendEmpty => "There is nothing to send.",
+        Text::SendTooLarge => "It is too large for rclinc.",
+        Text::SendOther => "rclinc can only send texts and images.",
+        Text::SendPaused => "You have paused rclinc. Open it to go on.",
+        Text::SendReceiveOnly => {
+            "This device only receives. You can change that in the settings of rclinc."
+        }
+        Text::SendFailed => {
+            "Something went wrong. Open rclinc and choose \"Check\" to find out more."
+        }
+        Text::KeepTitle => "rclinc stays connected",
+        Text::KeepStop => "Stop",
+        Text::ArrivedTitle => "Something new from another device",
+        Text::ArrivedBody => {
+            "Android does not let rclinc put it into the clipboard from here. Tap \"Copy\" to do that."
+        }
+        Text::ArrivedCopy => "Copy",
+        Text::ArrivedDone => "Copied. You can paste it now.",
+        Text::ArrivedGone => "There is nothing new to copy. Open rclinc to see recent copies.",
+        Text::CheckBackgroundGood => {
+            "Nothing keeps rclinc from working as you have set it while you use other apps."
+        }
+        Text::CheckBackgroundBad => {
+            "Android may end the connection of rclinc while you use other apps. Open the system settings of rclinc, choose \"Battery\", and allow use in the background."
+        }
+        Text::CheckNoticesGood => "Android shows the notifications of rclinc.",
+        Text::CheckNoticesBad => "Android does not show the notifications of rclinc.",
         Text::CheckCameraGood => "Nothing keeps rclinc from scanning QR codes.",
         Text::CheckCameraBad => {
             "The camera cannot scan QR codes. You can type the code and the ID instead."
@@ -562,6 +615,16 @@ pub(super) fn trouble(trouble: Trouble) -> [&'static str; 3] {
             "rclinc may not talk to devices in your network",
             "This was not allowed, so your devices only reach each other over the internet.",
             "Open the system settings of rclinc, choose \"Permissions\" and \"Nearby devices\", and allow it.",
+        ],
+        Trouble::NotificationsOpen => [
+            "rclinc may not show notifications yet",
+            "The system asks you before an app may do that. rclinc works without them, but you do not see whether it is connected.",
+            "Choose \"Allow\", and agree when the system asks.",
+        ],
+        Trouble::NotificationsRefused => [
+            "rclinc may not show notifications",
+            "This was not allowed. rclinc works without them, but you do not see whether it is connected.",
+            "Open the system settings of rclinc, choose \"Notifications\", and allow them.",
         ],
         Trouble::CameraOpen => [
             "rclinc may not use the camera",

@@ -15,6 +15,7 @@ use crate::{
     effect::{Action, Check, Extension, Owner, Page, Platform, Step, Tab},
     model::{CODE, ID, Link, Model, NAME, Offer, Problem, SEARCH, Stage, milliseconds},
     notes,
+    phone::Permit,
     qr::halves,
     text::{Language, Text, Trouble},
     updates::Search,
@@ -228,6 +229,7 @@ impl Model {
             action,
         };
         let pause = |minutes| (is_member && !is_paused).then_some(Action::Pause(minutes));
+        let notice = self.keeping(&text);
         let items = vec![
             TrayItem {
                 label: line(text),
@@ -240,7 +242,11 @@ impl Model {
             item(Text::Resume, is_paused.then_some(Action::Resume)),
             item(Text::TrayQuit, Some(Action::AskQuit)),
         ];
-        Tray { icon, items }
+        Tray {
+            icon,
+            items,
+            notice,
+        }
     }
 
     /// Whether the clipboard does not work as it should.
@@ -566,6 +572,7 @@ impl Model {
     }
 
     fn recent(&self, status: &StatusReport, blocks: &mut Vec<Block>) {
+        self.about_clipboard(blocks);
         blocks.push(heading(self.say_text(Text::RecentTitle)));
         let not_shared = status
             .dropped_sensitive
@@ -1258,6 +1265,8 @@ impl Model {
             "members" => (Text::CheckDeviceGood, Text::CheckDeviceBad),
             "local_network" => (Text::CheckNearbyGood, Text::CheckNearbyBad),
             "discovery" => (Text::CheckSearchGood, Text::CheckSearchBad),
+            "background" => (Text::CheckBackgroundGood, Text::CheckBackgroundBad),
+            "notifications" => (Text::CheckNoticesGood, Text::CheckNoticesBad),
             "camera" => (Text::CheckCameraGood, Text::CheckCameraBad),
             "firewall" => (Text::CheckFirewallGood, Text::CheckFirewallBad),
             "clock" => (Text::CheckClockGood, Text::CheckClockBad),
@@ -1334,7 +1343,23 @@ impl Model {
         });
         let starts_at_login = self.seen.installed == Some(true);
         if self.is_phone() {
-            // Nobody logs in there.
+            blocks.push(switch(
+                Text::SettingsKeep,
+                Text::SettingsKeepHint,
+                settings.keep_connected,
+                Action::SetKeep(!settings.keep_connected),
+            ));
+            if let Some(trouble) = self.missing(Permit::Notifications)
+                && settings.keep_connected
+            {
+                blocks.push(self.problem_block(&trouble.into()));
+            }
+            blocks.push(switch(
+                Text::SettingsSendOnOpen,
+                Text::SettingsSendOnOpenHint,
+                settings.send_on_open,
+                Action::SetSendOnOpen(!settings.send_on_open),
+            ));
         } else if self.starts_other_copy() {
             blocks.push(hint(self.say_text(Text::SettingsLoginOther)));
             self.offer_replacing(blocks);
@@ -1553,6 +1578,7 @@ impl Model {
             Step::Done => Text::DoneTitle,
         };
         blocks.push(title(self.say_text(head)));
+        self.about_sending(blocks);
         let back = |step| button(self.say_text(Text::Back), Action::Setup(step));
         let main = |text, action| main_button(self.say_text(text), action);
         // Without a connection, nothing of this works.
