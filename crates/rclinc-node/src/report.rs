@@ -163,6 +163,7 @@ pub fn peers(engine: &Engine) -> Vec<PeerReport> {
             address: engine.address_of(id),
             version_gap: None,
             about: engine.about(id).map(about),
+            kind: engine.about(id).map(|about| about.kind).unwrap_or_default(),
         })
         .collect()
 }

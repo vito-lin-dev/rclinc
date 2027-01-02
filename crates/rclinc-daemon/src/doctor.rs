@@ -832,6 +832,7 @@ mod tests {
             address: None,
             version_gap: None,
             about: None,
+            kind: Default::default(),
         }
     }
 

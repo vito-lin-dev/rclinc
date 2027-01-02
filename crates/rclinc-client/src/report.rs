@@ -4,6 +4,7 @@ use std::{fmt, net::SocketAddr, time::Duration};
 
 use rclinc_core::{
     ClipText, DeviceId, DeviceName, Direction, ImageData, LamportTs, Pause, VersionGap,
+    v2::DeviceKind,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 
@@ -169,6 +170,9 @@ pub struct PeerReport {
     pub version_gap: Option<VersionGap>,
     /// What it says about itself, while it is online.
     pub about: Option<AboutReport>,
+    /// What sort of device it is, while it is online.
+    #[serde(default)]
+    pub kind: DeviceKind,
 }
 
 /// What a connected member says about itself.

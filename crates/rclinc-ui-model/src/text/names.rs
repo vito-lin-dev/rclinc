@@ -175,6 +175,8 @@ names! {
         DeviceNoImages,
         DeviceImagesOff,
         DeviceMore,
+        DevicePhone,
+        DeviceTablet,
         DeviceVersion,
         DeviceId,
         DeviceFirst,

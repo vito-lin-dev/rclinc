@@ -10,7 +10,7 @@ use rclinc_client::{
 };
 use rclinc_core::{
     ClipText, ContentHash, DeviceId, DeviceName, Direction, ImageData, Invitation, LamportTs,
-    PairingCode, Pause, VersionGap,
+    PairingCode, Pause, VersionGap, v2::DeviceKind,
 };
 use rclinc_update::Problem as NoAnswer;
 
@@ -184,6 +184,7 @@ impl Samples {
             address: None,
             version_gap: None,
             about: None,
+            kind: Default::default(),
         }
     }
 
@@ -799,6 +800,8 @@ impl Samples {
         for (device, about) in devices.iter_mut().skip(1).zip(abouts) {
             device.about = Some(about);
         }
+        devices[2].kind = DeviceKind::Phone;
+        devices[3].kind = DeviceKind::Tablet;
         let devices = Input::Answered(Purpose::Refresh, Ok(Response::Peers(devices)));
         let devices = Self::after(model.clone(), [devices]);
         let devices = Self::acting(devices, [Action::Go(Tab::Devices)]);

@@ -202,6 +202,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::DeviceNoImages => "這台裝置的 rclinc 版本較舊，不會收到圖片。",
         Text::DeviceImagesOff => "這台裝置關閉了圖片同步。",
         Text::DeviceMore => "關於 {name}",
+        Text::DevicePhone => "手機",
+        Text::DeviceTablet => "平板",
         Text::DeviceVersion => "版本：{version}",
         Text::DeviceId => "裝置 ID：{id}",
         Text::DeviceFirst => "這是第一台裝置。",

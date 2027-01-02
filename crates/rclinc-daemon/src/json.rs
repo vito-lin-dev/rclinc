@@ -235,6 +235,7 @@ mod tests {
             address: (n == 2).then(|| "192.0.2.7:7420".parse().unwrap()),
             version_gap: (n == 4).then_some(VersionGap::Newer),
             about: None,
+            kind: Default::default(),
         };
         let path = |relayed, micros| PathReport {
             relayed,

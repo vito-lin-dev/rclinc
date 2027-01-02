@@ -1170,6 +1170,7 @@ mod tests {
             address: (label == "far").then(|| "192.0.2.7:7420".parse().unwrap()),
             version_gap: None,
             about: None,
+            kind: Default::default(),
         };
         let peers = vec![
             peer("near", true, Some((false, 1_240))),

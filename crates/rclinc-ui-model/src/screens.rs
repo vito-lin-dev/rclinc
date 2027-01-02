@@ -9,7 +9,7 @@ use rclinc_client::{
     ExtensionReport, GroupReport, HistoryReport, ImageReport, ImageState, PairingReport,
     PeerReport, StatusReport,
 };
-use rclinc_core::{DeviceId, Direction, VersionGap};
+use rclinc_core::{DeviceId, Direction, VersionGap, v2::DeviceKind};
 
 use crate::{
     effect::{Action, Check, Extension, Owner, Page, Platform, Step, Tab},
@@ -792,6 +792,12 @@ impl Model {
             _ => (Some(Mood::Quiet), Text::DeviceOffline),
         };
         let mut lines = vec![line(self.say_text(state))];
+        // Computers are what most people expect.
+        lines.extend(match device.kind {
+            DeviceKind::Phone if !is_own => Some(line(self.say_text(Text::DevicePhone))),
+            DeviceKind::Tablet if !is_own => Some(line(self.say_text(Text::DeviceTablet))),
+            _ => None,
+        });
         let mut buttons = Vec::new();
         if let Some(gap) = device.version_gap {
             lines.push(line(self.say_text(Text::DeviceOtherVersion)));

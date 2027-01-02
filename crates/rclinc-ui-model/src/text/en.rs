@@ -236,6 +236,8 @@ pub(super) fn text(text: Text) -> &'static str {
         Text::DeviceNoImages => "This device has an older version of rclinc and gets no images.",
         Text::DeviceImagesOff => "Images are turned off on this device.",
         Text::DeviceMore => "More about {name}",
+        Text::DevicePhone => "Phone",
+        Text::DeviceTablet => "Tablet",
         Text::DeviceVersion => "Version: {version}",
         Text::DeviceId => "ID: {id}",
         Text::DeviceFirst => "This was the first device.",
