@@ -13,7 +13,8 @@ use rclinc_core::v2::DeviceKind;
 use rclinc_net::SystemNetwork;
 use rclinc_shell::{DIRECTORY, Driver, Inputs, Screen, Stage, channel, updates};
 use rclinc_ui_model::{
-    Input, Language, Notice, Outcome, Platform, Receipt, Surroundings, Tray, View, copied, receipt,
+    Input, Language, LargeImages, Notice, Outcome, Platform, Question, Receipt, Surroundings, Tray,
+    View, about_large_image, copied, receipt,
 };
 use rclinc_update::Checker;
 use tokio::{
@@ -26,7 +27,7 @@ use crate::{
     clipboard::Board,
     keeper::{Keeper, phone},
     log,
-    send::{Parcel, is_new, send},
+    send::{Parcel, is_new, refusal, send},
     words::Words,
 };
 #[cfg(debug_assertions)]
@@ -169,7 +170,9 @@ impl App {
     /// some seconds, and must not be called from within the app's own threads.
     pub fn send(&self, parcel: Parcel) -> Receipt {
         let time = parcel.copied;
-        let outcome = self.runtime.block_on(send(&self.client, parcel));
+        let outcome = self
+            .runtime
+            .block_on(send(&self.client, &self.board, parcel));
         match outcome {
             Outcome::Sent(_) | Outcome::Waiting if time.is_some() => {
                 self.board.sent(time);
@@ -180,6 +183,31 @@ impl App {
             _ => {}
         }
         receipt(self.words.language(), &outcome)
+    }
+
+    /// Why nothing like that can be sent now, if there is a reason. Asking this first saves
+    /// reading and converting an image in vain.
+    pub fn refusal(&self, is_private: bool) -> Option<Receipt> {
+        let refusal = self.runtime.block_on(refusal(&self.client, is_private))?;
+        if refusal == Outcome::NotSetUp {
+            self.inputs.send(Input::Sent(refusal.clone()));
+        }
+        Some(receipt(self.words.language(), &refusal))
+    }
+
+    /// What the user wants to do with an image that is too large.
+    pub fn large_images(&self) -> LargeImages {
+        self.words.settings().large_images
+    }
+
+    /// What to ask about one.
+    pub fn about_large_image(&self) -> Question {
+        about_large_image(self.words.language())
+    }
+
+    /// Whether images wait until the user asks for them.
+    pub fn saves_data(&self) -> bool {
+        self.board.saves_data()
     }
 
     /// Puts what has arrived in the background into the clipboard, and says whether there was
@@ -231,12 +259,13 @@ async fn follow(
     loop {
         // Several changes at once are one.
         changes.notified().await;
-        let (system, board) = (system.clone(), board.clone());
-        let look = move || (system.facts(), phone(&*system, &board), system.glance());
+        let (system, seen) = (system.clone(), board.clone());
+        let look = move || (system.facts(), phone(&*system, &seen), system.glance());
         let Ok((facts, phone, glance)) = tokio::task::spawn_blocking(look).await else {
             continue;
         };
         let now = (facts.network, phone.permits.clone(), glance.is_visible);
+        board.set_metered(now.0.as_ref().is_some_and(|network| network.metered));
         // Whoever gets a permission may do more in the same network as well, and whoever comes
         // back to the app wants to see what is new at once.
         let (network_before, permits_before, was_visible) = &before;
@@ -272,6 +301,7 @@ impl Stage for PhoneStage {
 
     /// There is no icon with a menu, but perhaps a notification.
     fn show_tray(&self, tray: Tray) {
+        self.board.set_pays(tray.fetch_on_metered);
         let mut notice = self.notice.lock().unwrap_or_else(PoisonError::into_inner);
         if *notice == tray.notice {
             return;

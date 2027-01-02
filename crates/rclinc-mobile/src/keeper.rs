@@ -8,12 +8,12 @@ use std::{
 
 use anyhow::bail;
 use rclinc_client::{Answer, Client, ClientError, LocalNode, Request};
-use rclinc_clipboard::{BackendKind, ClipboardBackend, NoClipboard, notify, platform};
+use rclinc_clipboard::{BackendKind, ClipboardBackend, NoClipboard, OnChange, notify, platform};
 use rclinc_core::v2::DeviceKind;
 use rclinc_net::SystemNetwork;
 use rclinc_node::{Config, DataDir, KeyGuard, KeyLost, Node, NodeSetup, Requests};
 use rclinc_shell::{Host, Inputs, Later};
-use rclinc_ui_model::{Effect, Failure, Input, Outcome, Phone, Seen, Trouble};
+use rclinc_ui_model::{Clip, Effect, Failure, Input, Outcome, Phone, Seen, Trouble};
 
 use crate::{
     System,
@@ -94,12 +94,24 @@ impl Keeper {
             bail!("the data directory is still in use");
         };
         let config = data_dir.load_config()?;
-        let started = node.insert(Node::start(self.setup(data_dir, &config)?).await?);
+        let report = Arc::new(Mutex::new(None));
+        let setup = self.setup(data_dir, &config, report.clone())?;
+        let started = node.insert(Node::start(setup).await?);
         self.present.set(Some(started.requests()));
+        let report = report.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(report) = report {
+            self.board.set_node(report, started.data_saver());
+        }
         Ok(())
     }
 
-    fn setup(&self, data_dir: DataDir, config: &Config) -> anyhow::Result<NodeSetup> {
+    /// What the node needs. It puts into `report` whom to tell what was copied here.
+    fn setup(
+        &self,
+        data_dir: DataDir,
+        config: &Config,
+        report: Arc<Mutex<Option<OnChange>>>,
+    ) -> anyhow::Result<NodeSetup> {
         let clipboard: Box<dyn ClipboardBackend> = match config.clipboard.backend.0 {
             Some(BackendKind::None) => Box::new(NoClipboard),
             _ => Box::new(PhoneClipboard(self.board.clone())),
@@ -109,7 +121,10 @@ impl Keeper {
         Ok(NodeSetup {
             kind: self.kind,
             data_dir: Arc::new(data_dir),
-            clipboard: Box::new(|_| clipboard),
+            clipboard: Box::new(move |on_change| {
+                *report.lock().unwrap_or_else(PoisonError::into_inner) = Some(on_change);
+                clipboard
+            }),
             network,
             direction: config.sync.direction,
             images: config.sync.images,
@@ -190,11 +205,14 @@ impl Host for Keeper {
                     let (client, behind) = (self.client(), self.board.behind());
                     Input::Checked(Ok(check(&client, &*self.system, behind).await))
                 }
+                Effect::SendClipboard if self.system.glance().clip == Some(Clip::Image) => {
+                    self.tell(self.system.open_sender())
+                }
                 Effect::SendClipboard => Input::Sent(match self.system.read_clipboard() {
                     Err(problem) => Outcome::Failed(problem),
                     Ok(parcel) => {
                         let copied = parcel.copied;
-                        let outcome = send(&self.client(), parcel).await;
+                        let outcome = send(&self.client(), &self.board, parcel).await;
                         if matches!(outcome, Outcome::Sent(_) | Outcome::Waiting) {
                             self.board.sent(copied);
                             // The button goes.

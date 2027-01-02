@@ -29,8 +29,11 @@ class ClipActivity : ResultActivity() {
                 phone.borrowFocus { Native.copyArrived() }
             }
             else -> {
-                val parcel = phone.clipboard.read()
-                carryOut { Native.send(parcel.toString()) }
+                val copied = phone.clipboard.read()
+                carryOut {
+                    copied.image?.let { sendImage(it, false, copied.time) }
+                        ?: Native.send(copied.parcel().toString())
+                }
             }
         }
     }

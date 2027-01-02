@@ -25,8 +25,13 @@ fn path(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(path)
 }
 
+/// Git may give the files the line ends of Windows.
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 fn file(name: &str) -> String {
-    fs::read_to_string(path(name)).unwrap()
+    read(&path(name))
 }
 
 fn config(name: &str) -> Value {
@@ -50,7 +55,7 @@ fn kotlin() -> Vec<(PathBuf, String)> {
                     collect(&path, files);
                 }
             } else if path.extension().is_some_and(|end| end == "kt") {
-                let content = fs::read_to_string(&path).unwrap();
+                let content = read(&path);
                 files.push((path, content));
             }
         }

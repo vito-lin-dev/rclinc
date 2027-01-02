@@ -3,10 +3,10 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use anyhow::{Context, bail};
-use rclinc_client::Client;
+use rclinc_client::{Client, ImageState};
 use rclinc_core::{ClipText, Command, PeerAddr};
 use rclinc_shell::{Inputs, Report, Screen, compare};
-use rclinc_ui_model::{Action, Fields, Input, Permit, Squares, Step, Tab, View};
+use rclinc_ui_model::{Action, Clip, Fields, Input, Permit, Squares, Step, Tab, View};
 use tokio::{sync::watch, time::timeout};
 
 use crate::{
@@ -89,6 +89,8 @@ pub async fn run(name: &str, hands: Hands) -> anyhow::Result<String> {
         "stay" => stay(hands, with).await,
         "returned" => returned(hands).await,
         "button" => button(hands).await,
+        "image" => image(hands).await,
+        "metered" => metered(hands).await,
         "private" => private(hands).await,
         "lose_key" => lose_key(hands).await,
         "key_lost" => key_lost(hands).await,
@@ -282,6 +284,55 @@ async fn button(hands: Hands) -> anyhow::Result<String> {
     let gone = |view: &View| !contains(BUTTON)(view);
     hands.trial.page("no button any more", gone).await?;
     Ok("it was sent, and the button has gone".to_owned())
+}
+
+/// An image comes from the computer while the app is in front.
+async fn image(hands: Hands) -> anyhow::Result<String> {
+    online(&hands, 1).await?;
+    // The newest one may come again right after connecting.
+    let before = newest_image(&hands).await;
+    at("in front");
+    let arrival = eventually_within(LONG, "an image in the clipboard", async || {
+        let now = newest_image(&hands).await?;
+        let is_new = before.as_ref().is_none_or(|(hash, _)| *hash != now.0);
+        let is_there = hands.system.glance().clip == Some(Clip::Image);
+        (is_new && now.1 == ImageState::Here && is_there).then_some(())
+    });
+    arrival.await?;
+    Ok("the clipboard has it".to_owned())
+}
+
+/// An image comes while the traffic costs money. It is only fetched when the user wants it.
+async fn metered(hands: Hands) -> anyhow::Result<String> {
+    online(&hands, 1).await?;
+    eventually("a network that costs money", async || {
+        let network = hands.system.facts().network;
+        network.is_some_and(|it| it.metered).then_some(())
+    })
+    .await?;
+    let before = newest_image(&hands).await.map(|(hash, _)| hash);
+    at("metered");
+    let arrival = eventually_within(LONG, "an image that is elsewhere", async || {
+        let (hash, state) = newest_image(&hands).await?;
+        let is_waiting = state == ImageState::Available && before.as_ref() != Some(&hash);
+        is_waiting.then_some(hash)
+    });
+    let hash = arrival.await?;
+    let offer = hands.trial.page("the offer", contains("Tap to get it"));
+    offer.await?;
+    hands.press(Action::Copy(hash.clone()));
+    eventually("the image", async || {
+        (newest_image(&hands).await? == (hash.clone(), ImageState::Here)).then_some(())
+    })
+    .await?;
+    Ok("it waited for the user, and then it came".to_owned())
+}
+
+/// The newest copy, if it is an image.
+async fn newest_image(hands: &Hands) -> Option<(String, ImageState)> {
+    let history = hands.client.history(false).await.ok()?;
+    let newest = history.into_iter().next()?;
+    Some((newest.hash, newest.image?.state))
 }
 
 /// What was copied is marked as private.

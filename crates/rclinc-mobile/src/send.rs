@@ -8,6 +8,8 @@ use rclinc_core::{ClipText, Command, Direction, MAX_TEXT_BYTES};
 use rclinc_ui_model::Outcome;
 use tokio::time::{interval, timeout};
 
+use crate::clipboard::Board;
+
 /// Android may just have started the app, and then the node needs a moment.
 const START: Duration = Duration::from_secs(15);
 
@@ -30,6 +32,12 @@ pub struct Parcel {
 pub enum Content {
     /// A text, which may be empty.
     Text(String),
+    /// The bytes of a PNG file within the limits.
+    Image(Vec<u8>),
+    /// An image that exceeds them.
+    TooLarge,
+    /// The user has decided against sending it.
+    Canceled,
     /// Neither a text nor an image.
     Other,
     /// There is nothing.
@@ -43,20 +51,41 @@ pub(crate) fn is_new(data_dir: &Path) -> bool {
         .contains(&true)
 }
 
-/// Sends it, and says what has become of it.
-pub(crate) async fn send(client: &Client, parcel: Parcel) -> Outcome {
+/// Why nothing can be sent now, if there is a reason.
+pub(crate) async fn refusal(client: &Client, is_private: bool) -> Option<Outcome> {
+    status(client, is_private).await.err()
+}
+
+/// How things are, unless something speaks against sending anything.
+async fn status(client: &Client, is_private: bool) -> Result<StatusReport, Outcome> {
     if is_new(client.data_dir()) {
-        return Outcome::NotSetUp;
+        return Err(Outcome::NotSetUp);
     }
     let Some(status) = poll(START, client, |_| true).await else {
-        return Outcome::Failed("the node has not answered".to_owned());
+        return Err(Outcome::Failed("the node has not answered".to_owned()));
     };
-    let text = match check(&status, parcel) {
-        Ok(text) => text,
+    may_send(&status, is_private)?;
+    Ok(status)
+}
+
+/// Sends it, and says what has become of it.
+pub(crate) async fn send(client: &Client, board: &Board, parcel: Parcel) -> Outcome {
+    let status = match status(client, parcel.is_private).await {
+        Ok(status) => status,
         Err(outcome) => return outcome,
     };
-    if let Err(error) = client.execute(Command::Push(text)).await {
-        return Outcome::Failed(error.to_string());
+    match check(&status, parcel) {
+        Ok(Load::Text(text)) => {
+            if let Err(error) = client.execute(Command::Push(text)).await {
+                return Outcome::Failed(error.to_string());
+            }
+        }
+        Ok(Load::Image(png)) => {
+            if !board.send_image(png) {
+                return Outcome::Other;
+            }
+        }
+        Err(outcome) => return outcome,
     }
     let patience = match status.members {
         // There is nobody to wait for.
@@ -67,21 +96,37 @@ pub(crate) async fn send(client: &Client, parcel: Parcel) -> Outcome {
     connected.map_or(Outcome::Waiting, |status| Outcome::Sent(status.online))
 }
 
+/// What can be sent.
+#[derive(Debug, PartialEq, Eq)]
+enum Load {
+    Text(ClipText),
+    /// A PNG file.
+    Image(Vec<u8>),
+}
+
 /// Whether anything speaks against sending this.
-fn check(status: &StatusReport, parcel: Parcel) -> Result<ClipText, Outcome> {
+fn check(status: &StatusReport, parcel: Parcel) -> Result<Load, Outcome> {
+    may_send(status, parcel.is_private)?;
+    match parcel.content {
+        Content::Text(text) if text.is_empty() => Err(Outcome::Empty),
+        Content::Text(text) if text.len() > MAX_TEXT_BYTES => Err(Outcome::TooLarge),
+        Content::Text(text) => Ok(Load::Text(ClipText::new(text))),
+        Content::Image(_) if status.images != Some(true) => Err(Outcome::ImagesOff),
+        Content::Image(png) => Ok(Load::Image(png)),
+        Content::TooLarge => Err(Outcome::ImageTooLarge),
+        Content::Canceled => Err(Outcome::Canceled),
+        Content::Other => Err(Outcome::Other),
+        Content::Nothing => Err(Outcome::Empty),
+    }
+}
+
+/// Whether anything speaks against sending at all.
+fn may_send(status: &StatusReport, is_private: bool) -> Result<(), Outcome> {
     if status.group != GroupReport::Member {
         return Err(Outcome::NotSetUp);
     }
-    if parcel.is_private {
+    if is_private {
         return Err(Outcome::Private);
-    }
-    let text = match parcel.content {
-        Content::Text(text) if !text.is_empty() => text,
-        Content::Text(_) | Content::Nothing => return Err(Outcome::Empty),
-        Content::Other => return Err(Outcome::Other),
-    };
-    if text.len() > MAX_TEXT_BYTES {
-        return Err(Outcome::TooLarge);
     }
     if status.pause.is_some() {
         return Err(Outcome::Paused);
@@ -89,7 +134,7 @@ fn check(status: &StatusReport, parcel: Parcel) -> Result<ClipText, Outcome> {
     if status.direction == Direction::ReceiveOnly {
         return Err(Outcome::ReceiveOnly);
     }
-    Ok(ClipText::new(text))
+    Ok(())
 }
 
 /// Asks until the answer fits, or gives up.
@@ -157,10 +202,22 @@ mod tests {
             (text(""), Outcome::Empty),
             (parcel(Content::Nothing), Outcome::Empty),
             (parcel(Content::Other), Outcome::Other),
+            (parcel(Content::TooLarge), Outcome::ImageTooLarge),
+            (parcel(Content::Canceled), Outcome::Canceled),
             (text(&(long + "x")), Outcome::TooLarge),
         ] {
             assert_eq!(check(&status, parcel), Err(outcome));
         }
+    }
+
+    #[test]
+    fn images_are_only_sent_if_the_user_shares_them() {
+        let image = || parcel(Content::Image(vec![1]));
+        let mut status = status();
+        status.images = Some(true);
+        assert_eq!(check(&status, image()), Ok(Load::Image(vec![1])));
+        status.images = Some(false);
+        assert_eq!(check(&status, image()), Err(Outcome::ImagesOff));
     }
 
     #[test]

@@ -9,6 +9,7 @@ cd "$(dirname "$0")/.."
 serial=${RCLINC_EMULATOR:?start this with scripts/emulator.sh}
 app=io.github.vito_lin_dev.rclinc
 apk=${RCLINC_APK:-crates/rclinc-mobile/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk}
+tester_apk=${RCLINC_TESTER_APK:-crates/rclinc-mobile/gen/android/tester/build/outputs/apk/debug/tester-debug.apk}
 : "${ANDROID_HOME:?is not set, see docs/ANDROID.md}"
 
 adb() {
@@ -101,10 +102,17 @@ leaves_nothing() {
 program=${RCLINC_PROGRAM:-target/debug/rclinc}
 work=$(mktemp -d)
 daemon=
+xvfb=
+# The screen of the computer, if there is one.
+screen=
 finish() {
     if [ -n "$daemon" ]; then
         kill "$daemon" 2>/dev/null || true
         wait "$daemon" 2>/dev/null || true
+    fi
+    if [ -n "$xvfb" ]; then
+        kill "$xvfb" 2>/dev/null || true
+        wait "$xvfb" 2>/dev/null || true
     fi
     rm -rf "$work"
 }
@@ -117,15 +125,22 @@ computer() {
 start_computer() {
     [ -z "$daemon" ] || return 0
     mkdir -p "$work/data"
-    cat >"$work/data/config.toml" <<-'CONFIG'
-		clipboard.backend = "none"
+    if [ "$(uname)" = Linux ] && command -v Xvfb >/dev/null && command -v xclip >/dev/null; then
+        # A screen of its own, so the clipboard of whoever runs this is left alone.
+        Xvfb -displayfd 3 -noreset 3>"$work/display" 2>/dev/null &
+        xvfb=$!
+        eventually "a screen" test -s "$work/display"
+        screen=:$(cat "$work/display")
+    fi
+    cat >"$work/data/config.toml" <<-CONFIG
+		clipboard.backend = "$([ -n "$screen" ] && echo x11 || echo none)"
 		notify.enabled = false
 		discovery.mdns = false
 		discovery.dns = false
 		relay.mode = "disabled"
 		network.bind = "127.0.0.1:0"
 	CONFIG
-    HOME=$work "$program" --data-dir "$work/data" daemon 2>"$work/log" &
+    DISPLAY=$screen HOME=$work "$program" --data-dir "$work/data" daemon 2>"$work/log" &
     daemon=$!
     eventually "the start of the computer" computer id --addr
     computer init --name computer >/dev/null
@@ -357,9 +372,28 @@ kill_cached() {
     is_gone
 }
 
-# Another app copies a text. Only builds for tests can do this, and without the mark of rclinc.
+# Lets the other app do something, and waits until it says $2. Leaves that line in "line".
+tester() {
+    local end=$((SECONDS + 90)) doing=$1 wanted=$2
+    shift 2
+    adb logcat -c
+    adb shell "am force-stop $app.tester; \
+        am start -W -n $app.tester/.TesterActivity --es do $doing $*" >/dev/null
+    while true; do
+        line=$(adb logcat -d -s tester:I AndroidRuntime:E |
+            grep -m1 -E "$wanted|FATAL EXCEPTION" || true)
+        case $line in
+            *'FATAL EXCEPTION'*) fail "the other app, for $doing" ;;
+            ?*) return ;;
+        esac
+        [ "$SECONDS" -lt "$end" ] || fail "the other app never said \"$wanted\" for $doing"
+        sleep 0.5
+    done
+}
+
+# Another app copies a text.
 copy() {
-    adb shell "am start -W -n $app/.MainActivity --es copy '$1' --ez private ${2:-false}" >/dev/null
+    tester copy copied "--es text '$1' --ez private ${2:-false}"
 }
 
 # Sharing in another app (needs "pair").
@@ -368,9 +402,8 @@ test_share() {
     adb shell "am start -W -a android.intent.action.SEND -t text/plain -n $app/.SendActivity \
         --es android.intent.extra.TEXT 'RCLINC_TEST_MARKER_shared'" >/dev/null
     eventually "the shared text" computer_has 'RCLINC_TEST_MARKER_shared'
-    adb shell "am start -W -a android.intent.action.PROCESS_TEXT -t text/plain \
-        -n $app/.SendActivity --es android.intent.extra.PROCESS_TEXT 'RCLINC_TEST_MARKER_selected'" \
-        >/dev/null
+    # The app in which the text was selected gets nothing back.
+    tester select 'got nothing back' "--es text 'RCLINC_TEST_MARKER_selected'"
     eventually "the selected text" computer_has 'RCLINC_TEST_MARKER_selected'
     leaves_nothing share
     echo "ok   share, from another app and from a selection"
@@ -391,18 +424,21 @@ test_button() {
     echo "ok   button: $line"
 }
 
+# Presses the tile in the quick settings.
+tap_tile() {
+    adb shell cmd statusbar add-tile "$app/$app.SendTile"
+    adb shell cmd statusbar expand-settings
+    adb shell cmd statusbar click-tile "$app/$app.SendTile"
+}
+
 # The quick settings (needs "pair").
 test_tile() {
-    adb shell cmd statusbar add-tile "$app/$app.SendTile"
     adb shell am force-stop "$app"
     copy 'RCLINC_TEST_MARKER_with the tile'
     go_home
     eventually "another app in front" not_in_front
-    adb shell cmd statusbar expand-settings
-    adb shell cmd statusbar click-tile "$app/$app.SendTile"
+    tap_tile
     eventually "the text" computer_has 'RCLINC_TEST_MARKER_with the tile'
-    adb shell cmd statusbar remove-tile "$app/$app.SendTile"
-    adb shell cmd statusbar collapse
     leaves_nothing tile
     echo "ok   tile"
 }
@@ -414,6 +450,159 @@ test_private() {
     adb shell am force-stop "$app"
     self_test private
     ! computer_has 'RCLINC_TEST_MARKER_private' || fail "private: it was sent"
+}
+
+# --- Images. The computer needs a screen for its clipboard, which only Linux has without a user.
+
+# Puts an image into the clipboard of the computer that is different from all others, and prints
+# the hash of the file.
+computer_copies_image() {
+    python3 -I - "$work/image.png" <<'PYTHON'
+import os, struct, sys, zlib
+def part(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+width, height = 200, 100
+rows = b"".join(b"\0" + os.urandom(width * 3) for _ in range(height))
+with open(sys.argv[1], "wb") as file:
+    file.write(b"\x89PNG\r\n\x1a\n"
+        + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + part(b"tEXt", b"Comment\0RCLINC_TEST_MARKER_image")
+        + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+PYTHON
+    DISPLAY=$screen xclip -selection clipboard -t image/png -i "$work/image.png"
+    sha256sum "$work/image.png" | cut -d' ' -f1
+}
+
+computer_image() {
+    DISPLAY=$screen timeout 5 xclip -selection clipboard -t image/png -o 2>/dev/null
+}
+
+computer_has_image() {
+    [ "$(computer_image | sha256sum | cut -d' ' -f1)" = "$1" ]
+}
+
+# Width and height of the image in the clipboard of the computer.
+computer_image_size() {
+    computer_image | python3 -I -c '
+import struct, sys
+print(*struct.unpack(">II", sys.stdin.buffer.read(24)[16:24]), sep="x")'
+}
+
+# What came last is an image with this size.
+is_image_size() {
+    [ "$(computer_image_size)" = "$1" ]
+}
+
+# How many copies the computer knows.
+count_copies() {
+    computer history --json | python3 -I -c 'import json, sys; print(len(json.load(sys.stdin)["entries"]))'
+}
+
+no_screen() {
+    [ -z "$screen" ] && echo "--   $1: needs xvfb and xclip"
+}
+
+# From the computer into another app on the phone, which gets the same file (needs "pair").
+test_image() {
+    local hash address copies
+    no_screen image && return
+    adb shell am force-stop "$app"
+    launch image
+    await image 'at: in front'
+    hash=$(computer_copies_image)
+    await image 'self-test: passed'
+    leaves_nothing image
+    tester paste "pastes an image $hash"
+    address=${line##* from }
+    echo "ok   image: the other app has pasted the same file"
+
+    # Sending it back makes no new item (S28).
+    copies=$(count_copies)
+    tap_tile
+    eventually "the small window" in_front ClipActivity
+    eventually "the end of it" not_in_front
+    from_computer 'after the image'
+    [ "$(count_copies)" -eq $((copies + 1)) ] || fail "image: it became a new item"
+
+    # Nobody gets at it without the system: neither with the address of before nor with others (S35).
+    for address in "$address" "content://$app.picture/0123456789abcdef0123456789abcdef" \
+        "content://$app.picture/"; do
+        tester probe 'is refused' "--es address '$address'"
+        echo "ok   image: ${line#*: }"
+    done
+}
+
+# From other apps on the phone to the computer (needs "pair").
+test_send_image() {
+    local hash
+    no_screen send_image && return
+    adb shell am force-stop "$app"
+    tester share_image offers
+    hash=$(sed 's/.*offers \([0-9a-f]*\).*/\1/' <<<"$line")
+    eventually "the shared image" computer_has_image "$hash"
+    tester copy_image copied
+    hash=$(adb logcat -d -s tester:I | sed -n 's/.*offers \([0-9a-f]*\).*/\1/p')
+    go_home
+    eventually "another app in front" not_in_front
+    tap_tile
+    eventually "the copied image" computer_has_image "$hash"
+    # A photo is in another format and becomes a PNG of the same size.
+    tester share_image offers '--es kind photo'
+    eventually "the photo" is_image_size 1600x1200
+    echo "ok   send_image, from another app, the clipboard and as a photo"
+}
+
+# An image that is too large leads to a question (needs "pair").
+test_large_image() {
+    local copies size
+    no_screen large_image && return
+    copies=$(count_copies)
+    tester share_image offers '--es kind large'
+    # It would remember the answer.
+    tap remember
+    tap no
+    eventually "the answer" not_in_front
+    [ "$(count_copies)" -eq "$copies" ] || fail "large_image: it was sent"
+    tester share_image offers '--es kind large'
+    tap yes
+    eventually "a smaller copy" is_smaller_copy
+    size=$(computer_image_size)
+    adb shell "run-as $app cat no_backup/rclinc/config.toml" | grep -q 'large_images = "shrink"' ||
+        fail "large_image: the answer was forgotten"
+    # Now it does not ask any more.
+    tester share_image offers '--es kind large'
+    eventually "another smaller copy" has_copies $((copies + 2))
+    echo "ok   large_image: became $size"
+}
+
+is_smaller_copy() {
+    local size
+    size=$(computer_image_size)
+    [ "${size%x*}" -gt 2000 ] && [ "${size%x*}" -lt 4000 ]
+}
+
+has_copies() {
+    [ "$(count_copies)" -eq "$1" ]
+}
+
+# Images wait for the user where the traffic costs money (needs "pair").
+test_metered() {
+    no_screen metered && return
+    meter true
+    adb shell am force-stop "$app"
+    launch metered
+    await metered 'at: metered'
+    computer_copies_image >/dev/null
+    await metered 'self-test: passed'
+    meter false
+    echo "ok   metered: $line"
+}
+
+meter() {
+    local network
+    adb shell cmd netpolicy list wifi-networks | tr -d '\r' | cut -d';' -f1 | while read -r network; do
+        [ -z "$network" ] || adb shell cmd netpolicy set metered-network "$network" "$1" </dev/null
+    done
 }
 
 # Sharing before the first setup leads there.
@@ -535,9 +724,11 @@ test_local_network() {
 tests=("$@")
 if [ ${#tests[@]} -eq 0 ]; then
     tests=(screens welcome pair reconnect receive stay ignored return share button tile private
+        image send_image large_image metered
         secure check scan camera early backup key local_network)
 fi
 adb install -r -g "$apk" >/dev/null
+adb install -r "$tester_apk" >/dev/null
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 echo "== Android $(adb shell getprop ro.build.version.release | tr -d '\r'), API $api"
 # Starting it in here keeps it for all tests.

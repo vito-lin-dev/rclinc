@@ -51,6 +51,13 @@ fn report(
         ("background", background(facts, keeps)),
         ("notifications", notifications(facts, keeps)),
     ];
+    if keeps && facts.model.to_lowercase().starts_with("asus ") {
+        // ASUS describes this at https://www.asus.com/support/faq/1054036/. No app can read it.
+        found.push((
+            "asus",
+            ok("see \"Auto-start Manager\" in the system settings"),
+        ));
+    }
     if let Ok(node) = node {
         found.extend([
             ("key", ok(format!("sealed by the Keystore ({})", facts.key))),
@@ -435,5 +442,23 @@ mod tests {
         assert_eq!(levels(&facts, &config), ["ok", "warn", "ok"]);
         facts.background.restricted = true;
         assert_eq!(levels(&facts, &config), ["warn", "warn", "ok"]);
+    }
+
+    /// Their phones have a switch of their own for what may run in the background.
+    #[test]
+    fn owners_of_a_phone_from_asus_learn_about_its_switch() {
+        let mut config = Config::default();
+        let has_hint = |model: &str, config: &Config| {
+            let facts = Facts {
+                model: model.to_owned(),
+                ..facts()
+            };
+            let report = report(&facts, &Ok(node()), Some(config), Behind::Works);
+            report.checks.iter().any(|check| check.check == "asus")
+        };
+        assert!(!has_hint("asus ASUS_AI2202", &config));
+        config.mobile.keep_connected = true;
+        assert!(has_hint("asus ASUS_AI2202", &config));
+        assert!(!has_hint("Google Pixel 6", &config));
     }
 }

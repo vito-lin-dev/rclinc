@@ -12,15 +12,15 @@ use std::{
 };
 
 use rclinc_client::{Client, ClientError};
-use rclinc_core::{ClipText, Command};
+use rclinc_core::{ClipText, Command, ImageData};
 use rclinc_mobile_lib::{
-    About, App, Facts, Glance, System, Unreadable,
+    About, App, Facts, Glance, NetworkFacts, System, Unreadable,
     scanner::{self, Picture},
     send::{Content, Parcel},
 };
 use rclinc_shell::Screen;
 use rclinc_ui_model::{
-    Action, Block, Clip, Fields, Grant, Input, Notice, Permit, Phone, Squares, Step, View,
+    Action, Block, Clip, Fields, Grant, Input, Notice, Permit, Phone, Squares, Step, View, samples,
 };
 use rclinc_update::Checker;
 use tokio::time::timeout;
@@ -45,6 +45,10 @@ struct FakePhone {
     reads: AtomicUsize,
     kept: Mutex<Vec<Option<Notice>>>,
     is_behind: AtomicBool,
+    images: Mutex<Vec<Vec<u8>>>,
+    /// How often the small window was opened.
+    senders: AtomicUsize,
+    has_image: AtomicBool,
 }
 
 impl System for FakePhone {
@@ -54,15 +58,30 @@ impl System for FakePhone {
         Ok(())
     }
 
+    fn write_image(&self, png: &[u8], _mark: &str) -> Result<(), String> {
+        self.images.lock().unwrap().push(png.to_owned());
+        Ok(())
+    }
+
+    fn open_sender(&self) -> Result<(), String> {
+        self.senders.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
     fn glance(&self) -> Glance {
         let is_there = !self.is_behind.load(Ordering::Relaxed);
         let copied = self.copied.lock().unwrap().is_some();
+        let has_image = self.has_image.load(Ordering::Relaxed);
         Glance {
             now: 1_000_000,
             is_visible: is_there,
             is_focused: is_there,
-            clip: (copied && is_there).then_some(Clip::Sendable),
-            copied: copied.then_some(1),
+            clip: match (is_there, has_image) {
+                (false, _) => None,
+                (true, true) => Some(Clip::Image),
+                (true, false) => copied.then_some(Clip::Sendable),
+            },
+            copied: (copied || has_image).then_some(1),
             mark: None,
         }
     }
@@ -457,6 +476,82 @@ fn what_arrives_in_the_background_waits_or_the_phone_stays_connected() {
     }
     let settings = fs::read_to_string(two.directory.path().join("config.toml")).unwrap();
     assert!(settings.contains("keep_connected = false"), "{settings}");
+}
+
+fn image(png: &ImageData) -> Parcel {
+    Parcel {
+        content: Content::Image(png.as_bytes().to_owned()),
+        ..text("")
+    }
+}
+
+/// The bytes stay the same on the whole way, and so do the pixels.
+#[test]
+fn images_travel_in_both_directions() {
+    let two = two();
+    pair(&two);
+    let png = samples::picture();
+    let receipt = two.app.send(image(&png));
+    assert_eq!(receipt.title, "Sent to 1 device.");
+    let written = |phone: &FakePhone| phone.images.lock().unwrap().clone();
+    let sent = png.as_bytes().to_owned();
+    two.runtime.block_on(async {
+        eventually(async || written(&two.other) == [sent.clone()]).await;
+    });
+    // What has come from another device and is sent again does not become a new item (S28).
+    assert!(two.computer.send(image(&png)).body.is_empty());
+    two.runtime.block_on(async {
+        let push = Command::Push(ClipText::new("afterwards".to_owned()));
+        two.computer.client().execute(push).await.unwrap();
+        let client = two.app.client();
+        eventually(async || client.history(false).await.unwrap().len() == 2).await;
+    });
+    assert!(written(&two.phone).is_empty());
+
+    let broken = ImageData::new(vec![1, 2, 3]);
+    let receipt = two.app.send(image(&broken));
+    assert!(receipt.body.contains("texts and images"), "{receipt:?}");
+}
+
+#[test]
+fn a_network_that_costs_money_gets_images_on_request() {
+    let two = two();
+    pair(&two);
+    let network = |is_metered| {
+        two.phone.facts.lock().unwrap().network = Some(NetworkFacts {
+            kind: "cellular".to_owned(),
+            metered: is_metered,
+            ..NetworkFacts::default()
+        });
+        two.app.changed();
+    };
+    network(true);
+    let written = || two.phone.images.lock().unwrap().len();
+    two.runtime.block_on(async {
+        // The app looks at the network within a moment. This text comes after that.
+        eventually(async || two.app.saves_data()).await;
+        // That one waits for an answer in a thread of its own.
+        tokio::task::block_in_place(|| two.computer.send(image(&samples::picture())));
+        eventually(async || shown(&two.app).contains("Tap to get it")).await;
+        assert_eq!(written(), 0);
+        let history = two.app.client().history(false).await.unwrap();
+        press(&two.app, Action::Copy(history[0].hash.clone()));
+        eventually(async || written() == 1).await;
+    });
+}
+
+#[test]
+fn an_image_is_sent_by_the_small_window() {
+    let two = two();
+    pair(&two);
+    two.phone.has_image.store(true, Ordering::Relaxed);
+    two.app.changed();
+    two.runtime.block_on(async {
+        eventually(async || shown(&two.app).contains("Send clipboard")).await;
+        press(&two.app, Action::SendClipboard);
+        eventually(async || two.phone.senders.load(Ordering::Relaxed) == 1).await;
+    });
+    assert_eq!(two.phone.reads.load(Ordering::Relaxed), 0);
 }
 
 fn squares(app: &App) -> Option<Squares> {

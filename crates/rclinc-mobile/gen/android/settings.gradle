@@ -1,3 +1,4 @@
 include ':app'
+include ':tester'
 
 apply from: 'tauri.settings.gradle'

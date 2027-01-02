@@ -72,12 +72,20 @@ class Phone(private val context: Context) {
 
     fun writeText(text: String, mark: String): String? = attempt { clipboard.write(text, mark) }
 
+    fun writeImage(png: ByteArray, mark: String): String? = attempt { clipboard.write(png, mark) }
+
+    /** Lets a small window send the clipboard. */
+    fun openSender(): String? = attempt {
+        val window = checkNotNull(window.get()) { "there is no window" }
+        window.startActivity(Intent(window, ClipActivity::class.java))
+    }
+
     fun glance(): String {
         val isVisible = window.get() != null || isBorrowed
         return clipboard.glance(isVisible, isFocused || isBorrowed).toString()
     }
 
-    fun readClipboard(): String = clipboard.read().toString()
+    fun readClipboard(): String = clipboard.read().parcel().toString()
 
     fun showNotice(title: String, body: String): String? = attempt { notices.tell(title, body) }
 

@@ -198,6 +198,13 @@ jobs:
           name: rclinc-android-debug
           path: crates/rclinc-mobile/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
           if-no-files-found: error
+      # Plays the other apps in the emulator.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tester-for-the-emulator
+          path: crates/rclinc-mobile/gen/android/tester/build/outputs/apk/debug/tester-debug.apk
+          if-no-files-found: error
+          retention-days: 1
       - name: What this is for
         run: |
           echo 'rclinc-android-debug is only for tests. It is not a release and cannot be' \
@@ -240,6 +247,15 @@ jobs:
         with:
           name: rclinc-for-the-emulator
           path: computer
+      - uses: actions/download-artifact@v5
+        with:
+          name: tester-for-the-emulator
+          path: apk
+      # The computer needs a clipboard for the tests with images.
+      - name: Install a screen that nobody sees
+        run: |
+          sudo apt-get update --quiet
+          sudo apt-get install --yes --no-install-recommends xvfb xclip
       - name: Let everybody use the virtualisation of the processor
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -249,6 +265,7 @@ jobs:
       - name: Tests
         env:
           RCLINC_APK: apk/app-universal-debug.apk
+          RCLINC_TESTER_APK: apk/tester-debug.apk
           RCLINC_PROGRAM: computer/rclinc
           RCLINC_EMULATOR_MEMORY: 4096
         # An artifact forgets which files are programs.

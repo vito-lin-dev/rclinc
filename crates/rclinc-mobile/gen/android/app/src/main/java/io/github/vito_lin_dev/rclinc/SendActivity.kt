@@ -1,7 +1,9 @@
 package io.github.vito_lin_dev.rclinc
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 
 /**
  * Sends what another app shares, or a text that the user has selected there. Any app can open this,
@@ -15,15 +17,16 @@ class SendActivity : ResultActivity() {
             Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
             else -> null
         }
-        val parcel = parcel(
-            text = text?.toString(),
-            isPrivate = intent.clipData?.description?.isPrivate() == true,
-            copied = null,
-            hasOther = intent.hasExtra(Intent.EXTRA_STREAM),
-        )
+        val isPrivate = intent.clipData?.description?.isPrivate() == true
+        val stream = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+        // Some apps add a text to the image that they share.
+        val image = stream?.takeIf { intent.type?.startsWith("image/") == true }
+        val parcel = parcel(text?.toString(), isPrivate, other = stream?.let { "other" })
         // Turning the phone opens this window again, but the user has only shared once.
         if (savedInstanceState == null) {
-            carryOut { Native.send(parcel.toString()) }
+            carryOut {
+                image?.let { sendImage(it, isPrivate, null) } ?: Native.send(parcel.toString())
+            }
         } else {
             finish()
         }

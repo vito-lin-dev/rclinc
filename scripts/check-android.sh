@@ -46,7 +46,7 @@ ANDROID_NATIVE_API_LEVEL=29 TARGET_AR="$compiler/llvm-ar" \
 echo "== lints and tests of the part in Kotlin"
 cd gen/android
 # Cargo has made the library above already.
-./gradlew --quiet :app:lintUniversalDebug :app:testUniversalDebugUnitTest \
+./gradlew --quiet :app:lintUniversalDebug :app:testUniversalDebugUnitTest :tester:assembleDebug \
     -x rustBuildUniversalDebug -x rustBuildArm64Debug -x rustBuildX86_64Debug \
     -x rustBuildArmDebug -x rustBuildX86Debug
 apk=$PWD/app/build/outputs/apk/universal/debug/app-universal-debug.apk
@@ -79,4 +79,4 @@ uses FOREGROUND_SERVICE_CONNECTED_DEVICE
 uses INTERNET
 uses POST_NOTIFICATIONS'
 diff <(echo "$expected") <(echo "$found") || { echo "the manifest has something else" >&2; exit 1; }
-ls -l "$apk"
+ls -l "$apk" "$PWD/tester/build/outputs/apk/debug/tester-debug.apk"

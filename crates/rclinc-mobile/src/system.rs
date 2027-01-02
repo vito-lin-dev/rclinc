@@ -16,6 +16,12 @@ pub trait System: Send + Sync + 'static {
     /// Puts a text into the clipboard, with a mark that makes it known again. In the background,
     /// Android may ignore that and still say that all is well.
     fn write_text(&self, text: &str, mark: &str) -> Result<(), String>;
+    /// Puts an image in the format PNG into the clipboard. Otherwise like
+    /// [`System::write_text`].
+    fn write_image(&self, png: &[u8], mark: &str) -> Result<(), String>;
+    /// Opens the small window that sends the clipboard, like the tile does. Images need it: they
+    /// may have to be converted, and then there may be a question.
+    fn open_sender(&self) -> Result<(), String>;
     /// Looks at the app and the clipboard without reading it, so nobody is told.
     fn glance(&self) -> Glance;
     /// Reads the clipboard. Android tells the user.

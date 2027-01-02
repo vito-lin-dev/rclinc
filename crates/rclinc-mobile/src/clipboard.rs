@@ -13,8 +13,12 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use rclinc_clipboard::{BackendStatus, ClipboardBackend, Done, Health, WriteError};
-use rclinc_core::ClipText;
+use rclinc_clipboard::{
+    BackendStatus, ClipboardBackend, ClipboardChange, CopiedImage, Done, Health, OnChange,
+    WriteError,
+};
+use rclinc_core::{ClipText, Image, ImageData, Sensitivity};
+use rclinc_node::DataSaver;
 use rclinc_ui_model::{Clip, arrival};
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +52,13 @@ struct Lesson {
     behind: Behind,
 }
 
+/// Something from another device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Copy {
+    Text(ClipText),
+    Image(Image),
+}
+
 /// The board between the node, the page and the system.
 pub(crate) struct Board {
     system: Arc<dyn System>,
@@ -72,12 +83,23 @@ struct State {
     /// When something was copied that has been sent since.
     sent: Option<u64>,
     lesson: Lesson,
+    /// Tells the node what was copied here. There is a new one whenever it starts.
+    node: Option<Node>,
+    /// Whether the traffic may cost money now.
+    is_metered: bool,
+    /// Whether the user wants images nevertheless.
+    pays: bool,
     /// Makes the marks different from each other.
     count: u64,
 }
 
+struct Node {
+    report: OnChange,
+    saver: DataSaver,
+}
+
 struct Waiting {
-    text: ClipText,
+    copy: Copy,
     at: u64,
     /// Whether the user has been told about it.
     told: bool,
@@ -85,8 +107,21 @@ struct Waiting {
 
 struct Written {
     mark: String,
-    text: ClipText,
+    copy: Copy,
     at: u64,
+}
+
+impl State {
+    /// Tells the node whether images have to wait for the user.
+    fn limit(&self) {
+        if let Some(node) = &self.node {
+            node.saver.set(self.saves_data());
+        }
+    }
+
+    fn saves_data(&self) -> bool {
+        self.is_metered && !self.pays
+    }
 }
 
 impl Board {
@@ -125,13 +160,56 @@ impl Board {
         self.state().keeps = keeps;
     }
 
+    /// The node has started.
+    pub(crate) fn set_node(&self, report: OnChange, saver: DataSaver) {
+        let mut state = self.state();
+        state.node = Some(Node { report, saver });
+        state.limit();
+    }
+
+    /// Whether the traffic may cost money now.
+    pub(crate) fn set_metered(&self, is_metered: bool) {
+        let mut state = self.state();
+        state.is_metered = is_metered;
+        state.limit();
+    }
+
+    /// Whether the user wants images at once even then.
+    pub(crate) fn set_pays(&self, pays: bool) {
+        let mut state = self.state();
+        state.pays = pays;
+        state.limit();
+    }
+
+    /// Whether images wait until the user asks for them.
+    pub(crate) fn saves_data(&self) -> bool {
+        self.state().saves_data()
+    }
+
+    /// Passes on an image that the user wants to send. One that has come from another device is
+    /// known there and does not become a new item (S28). Returns whether it is a valid one.
+    pub(crate) fn send_image(&self, png: Vec<u8>) -> bool {
+        let Some(image) = CopiedImage::from_png(ImageData::new(png)) else {
+            return false;
+        };
+        let state = self.state();
+        if let Some(node) = &state.node {
+            (node.report)(ClipboardChange {
+                text: ClipText::new(String::new()),
+                image: Some(image),
+                sensitivity: Sensitivity::NotSensitive,
+            });
+        }
+        state.node.is_some()
+    }
+
     /// What is known about writing while the app is not in front.
     pub(crate) fn behind(&self) -> Behind {
         self.state().lesson.behind
     }
 
     /// Something has come from another device.
-    fn arrived(&self, text: &ClipText) -> Result<(), String> {
+    fn arrived(&self, copy: &Copy) -> Result<(), String> {
         let glance = self.system.glance();
         let mut state = self.state();
         if glance.is_visible {
@@ -142,15 +220,15 @@ impl Board {
                 tracing::info!("what was just copied on this phone stays in the clipboard");
                 return Ok(());
             }
-            return self.write(&mut state, text, &glance);
+            return self.write(&mut state, copy, &glance);
         }
         if state.keeps && state.lesson.behind != Behind::Ignored {
-            self.write(&mut state, text, &glance)?;
+            self.write(&mut state, copy, &glance)?;
             return Ok(());
         }
         let told = state.keeps;
         state.waiting = Some(Waiting {
-            text: text.clone(),
+            copy: copy.clone(),
             at: glance.now,
             told,
         });
@@ -161,15 +239,18 @@ impl Board {
         Ok(())
     }
 
-    fn write(&self, state: &mut State, text: &ClipText, glance: &Glance) -> Result<(), String> {
+    fn write(&self, state: &mut State, copy: &Copy, glance: &Glance) -> Result<(), String> {
         state.count += 1;
         let mark = format!("{}-{}", glance.now, state.count);
         self.forget(state);
-        let result = self.system.write_text(text.as_str(), &mark);
+        let result = match copy {
+            Copy::Text(text) => self.system.write_text(text.as_str(), &mark),
+            Copy::Image(image) => self.system.write_image(image.data().as_bytes(), &mark),
+        };
         state.problem = result.clone().err();
         state.unproven = (result.is_ok() && !glance.is_visible).then(|| Written {
             mark,
-            text: text.clone(),
+            copy: copy.clone(),
             at: glance.now,
         });
         result
@@ -191,7 +272,7 @@ impl Board {
             return Ok(false);
         };
         self.system.withdraw();
-        self.write(&mut state, &waiting.text, &glance)
+        self.write(&mut state, &waiting.copy, &glance)
             .map(|()| true)
     }
 
@@ -215,12 +296,12 @@ impl Board {
             if it.told {
                 self.system.withdraw();
             }
-            (it.text, it.at)
+            (it.copy, it.at)
         });
-        if let Some((text, at)) = waiting.or(missed)
+        if let Some((copy, at)) = waiting.or(missed)
             && (glance.mark.is_some() || glance.copied.is_none_or(|copied| copied < at))
         {
-            if let Err(problem) = self.write(&mut state, &text, &glance) {
+            if let Err(problem) = self.write(&mut state, &copy, &glance) {
                 tracing::warn!("cannot write to the clipboard: {problem}");
             }
             return None;
@@ -233,7 +314,7 @@ impl Board {
 
     /// Finds out whether the last text that was written in the background has got there. Returns
     /// it if not.
-    fn learn(&self, state: &mut State, glance: &Glance) -> Option<(ClipText, u64)> {
+    fn learn(&self, state: &mut State, glance: &Glance) -> Option<(Copy, u64)> {
         let written = state.unproven.take()?;
         let behind = if glance.mark.as_ref() == Some(&written.mark) {
             Behind::Works
@@ -257,7 +338,7 @@ impl Board {
                 tracing::warn!("cannot remember that: {error}");
             }
         }
-        (behind == Behind::Ignored).then_some((written.text, written.at))
+        (behind == Behind::Ignored).then_some((written.copy, written.at))
     }
 
     /// What is in the clipboard has been sent.
@@ -281,7 +362,20 @@ pub(crate) struct PhoneClipboard(pub(crate) Arc<Board>);
 
 impl ClipboardBackend for PhoneClipboard {
     fn write(&self, text: &ClipText) -> Result<(), WriteError> {
-        self.0.arrived(text).map_err(WriteError)
+        let copy = Copy::Text(text.clone());
+        self.0.arrived(&copy).map_err(WriteError)
+    }
+
+    fn handles_images(&self) -> bool {
+        true
+    }
+
+    fn write_image_then(&self, image: &Image, written: Done) -> Result<(), WriteError> {
+        let copy = Copy::Image(image.clone());
+        self.0.arrived(&copy).map_err(WriteError)?;
+        // Nobody reports a copy but the user, and that is always later.
+        written();
+        Ok(())
     }
 
     fn settle(&self, done: Done) {
@@ -362,6 +456,14 @@ mod tests {
             Ok(())
         }
 
+        fn write_image(&self, png: &[u8], mark: &str) -> Result<(), String> {
+            self.write_text(&format!("{} bytes", png.len()), mark)
+        }
+
+        fn open_sender(&self) -> Result<(), String> {
+            Ok(())
+        }
+
         fn offer(&self, notice: &Notice) -> Result<(), String> {
             self.offers.lock().unwrap().push(notice.clone());
             Ok(())
@@ -436,7 +538,7 @@ mod tests {
         setting.phone.wait(1_000);
         setting
             .board
-            .arrived(&ClipText::new(text.to_owned()))
+            .arrived(&Copy::Text(ClipText::new(text.to_owned())))
             .unwrap();
         setting.phone.wait(1_000);
     }

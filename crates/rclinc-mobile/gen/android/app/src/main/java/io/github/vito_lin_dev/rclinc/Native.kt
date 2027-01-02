@@ -36,6 +36,24 @@ object Native {
      */
     external fun send(parcel: String): String
 
+    /** Sends a PNG file that [fits]. [copied] is 0 if it is not from the clipboard. */
+    external fun sendImage(png: ByteArray, copied: Long): String
+
+    /** Whether rclinc can share this PNG file as it is. */
+    external fun fits(png: ByteArray): Boolean
+
+    /** Why nothing can be sent now, or null. Like [send], this can take some seconds. */
+    external fun refusal(isPrivate: Boolean): String?
+
+    /** What to do with images that are too large: "ask", "shrink" or "refuse". */
+    external fun largeImages(): String
+
+    /** What to ask about one: a `Question` of `rclinc_ui_model`. */
+    external fun aboutLargeImage(): String
+
+    /** The user does not want to be asked again. */
+    external fun rememberLargeImages(shrink: Boolean)
+
     /** Puts what has arrived in the background into the clipboard. Returns what to tell. */
     external fun copyArrived(): String
 

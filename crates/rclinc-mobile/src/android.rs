@@ -9,11 +9,14 @@ use jni::{
     Env, JValue, JavaVM, jni_sig, jni_str, native_method,
     objects::{Global, JByteArray, JObject, JString},
     strings::JNIStr,
+    sys::jlong,
 };
+use rclinc_clipboard::CopiedImage;
+use rclinc_core::ImageData;
 use rclinc_shell::SelfTest;
-use rclinc_ui_model::{Action, Fields, Input, Notice, Permit, Platform, Receipt};
+use rclinc_ui_model::{Action, Fields, Input, LargeImages, Notice, Permit, Platform, Receipt};
 use rclinc_update::Checker;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tauri::{AppHandle, RunEvent, WebviewWindowBuilder, Wry};
 
 use zeroize::Zeroizing;
@@ -170,6 +173,27 @@ impl System for Phone {
         self.call(jni_str!("openSettings"), &[])
     }
 
+    fn write_image(&self, png: &[u8], mark: &str) -> Result<(), String> {
+        let call = |env: &mut Env<'_>| {
+            let (png, mark) = (env.byte_array_from_slice(png)?, env.new_string(mark)?);
+            let signature = jni_sig!((png: jbyte[], mark: JString) -> JString);
+            let values = [(&png).into(), (&mark).into()];
+            let problem = env.call_method(&self.0, jni_str!("writeImage"), signature, &values);
+            let problem = env.cast_local::<JString>(problem?.l()?)?;
+            let problem = (!problem.is_null()).then(|| problem.try_to_string(env));
+            problem.transpose()
+        };
+        let problem = JavaVM::singleton().and_then(|vm| vm.attach_current_thread(call));
+        match problem.map_err(|error| error.to_string())? {
+            Some(problem) => Err(problem),
+            None => Ok(()),
+        }
+    }
+
+    fn open_sender(&self) -> Result<(), String> {
+        self.call(jni_str!("openSender"), &[])
+    }
+
     fn write_text(&self, text: &str, mark: &str) -> Result<(), String> {
         self.call(jni_str!("writeText"), &[text, mark])
     }
@@ -192,7 +216,8 @@ impl System for Phone {
 #[derive(Deserialize)]
 struct Given {
     text: Option<String>,
-    has_other: bool,
+    /// Nothing, "too_large", "canceled" or "other" if there is something else.
+    other: Option<String>,
     is_private: bool,
     copied: Option<u64>,
 }
@@ -200,10 +225,12 @@ struct Given {
 impl From<Given> for Parcel {
     fn from(given: Given) -> Self {
         Self {
-            content: match given.text {
-                Some(text) => Content::Text(text),
-                None if given.has_other => Content::Other,
-                None => Content::Nothing,
+            content: match (given.text, given.other.as_deref()) {
+                (Some(text), _) => Content::Text(text),
+                (None, None) => Content::Nothing,
+                (None, Some("too_large")) => Content::TooLarge,
+                (None, Some("canceled")) => Content::Canceled,
+                (None, Some(_)) => Content::Other,
             },
             is_private: given.is_private,
             copied: given.copied,
@@ -248,6 +275,36 @@ const _: jni::NativeMethod = native_method! {
 
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn send_image(png: jbyte[], copied: jlong) -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn fits(png: jbyte[]) -> jboolean,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn refusal(is_private: jboolean) -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn large_images() -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn about_large_image() -> JString,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
+    extern fn remember_large_images(shrink: jboolean),
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.vito_lin_dev.rclinc.Native",
     extern fn copy_arrived() -> JString,
 };
 
@@ -268,7 +325,88 @@ fn send<'local>(
         // Neither happens: the app starts before any window, and Kotlin has made the other one.
         _ => Receipt::default(),
     };
-    env.new_string(serde_json::to_string(&receipt).unwrap_or_default())
+    json(env, &receipt)
+}
+
+/// Sends a PNG file that [`fits`]. `copied` is when it was copied, or 0 if it is not from the
+/// clipboard.
+fn send_image<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    png: JByteArray<'local>,
+    copied: jlong,
+) -> jni::errors::Result<JString<'local>> {
+    let parcel = Parcel {
+        content: Content::Image(env.convert_byte_array(png)?),
+        // That was asked before the image was read.
+        is_private: false,
+        copied: u64::try_from(copied).ok().filter(|time| *time > 0),
+    };
+    let receipt = APP.get().map(|app| app.send(parcel)).unwrap_or_default();
+    json(env, &receipt)
+}
+
+/// Whether rclinc can share this PNG file as it is.
+fn fits<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    png: JByteArray<'local>,
+) -> jni::errors::Result<bool> {
+    let png = ImageData::new(env.convert_byte_array(png)?);
+    Ok(matches!(
+        CopiedImage::from_png(png),
+        Some(CopiedImage::Read { .. })
+    ))
+}
+
+/// See [`App::refusal`]. Returns null if there is no reason.
+fn refusal<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+    is_private: bool,
+) -> jni::errors::Result<JString<'local>> {
+    match APP.get().and_then(|app| app.refusal(is_private)) {
+        Some(receipt) => json(env, &receipt),
+        None => Ok(JString::null()),
+    }
+}
+
+/// "ask", "shrink" or "refuse".
+fn large_images<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+) -> jni::errors::Result<JString<'local>> {
+    let choice = APP.get().map(App::large_images).unwrap_or_default();
+    env.new_string(choice.name())
+}
+
+/// See [`App::about_large_image`].
+fn about_large_image<'local>(
+    env: &mut Env<'local>,
+    _this: JObject<'local>,
+) -> jni::errors::Result<JString<'local>> {
+    json(env, &APP.get().map(App::about_large_image))
+}
+
+/// The user does not want to be asked again.
+fn remember_large_images<'local>(
+    _env: &mut Env<'local>,
+    _this: JObject<'local>,
+    shrink: bool,
+) -> jni::errors::Result<()> {
+    let choice = match shrink {
+        true => LargeImages::Shrink,
+        false => LargeImages::Refuse,
+    };
+    tell(Input::Act(Action::SetLargeImages(choice), Fields::new()));
+    Ok(())
+}
+
+fn json<'local>(
+    env: &mut Env<'local>,
+    what: &impl Serialize,
+) -> jni::errors::Result<JString<'local>> {
+    env.new_string(serde_json::to_string(what).unwrap_or_default())
 }
 
 /// See [`App::copy_arrived`].
@@ -277,7 +415,7 @@ fn copy_arrived<'local>(
     _this: JObject<'local>,
 ) -> jni::errors::Result<JString<'local>> {
     let receipt = APP.get().map(App::copy_arrived).unwrap_or_default();
-    env.new_string(serde_json::to_string(&receipt).unwrap_or_default())
+    json(env, &receipt)
 }
 
 /// The user has pressed the button of the notification that is always there.

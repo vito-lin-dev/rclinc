@@ -66,6 +66,7 @@
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -97,6 +98,12 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Rclinc.Result" />
+        <!-- Android lets the app in which the user pastes an image read it, and only that one. -->
+        <provider
+            android:name=".PictureProvider"
+            android:authorities="${applicationId}.picture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".KeepService"
             android:exported="false"
